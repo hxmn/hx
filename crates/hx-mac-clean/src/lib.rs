@@ -2,6 +2,7 @@
 
 pub mod apps;
 pub mod bundle_id;
+pub mod delete;
 pub mod locations;
 pub mod model;
 pub mod scan;
@@ -9,6 +10,7 @@ pub mod survey;
 
 pub use apps::{InstalledApps, discover_apps};
 pub use bundle_id::{BundleId, vendor_of};
+pub use delete::{DeleteError, delete};
 pub use locations::{
     LEFTOVER_LOCATIONS, LeftoverLocation, PROTECTED_PREFIXES, STALE_LOCATIONS, StaleLocation,
     is_protected,
