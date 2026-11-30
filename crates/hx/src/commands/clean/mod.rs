@@ -7,7 +7,7 @@ use std::fs;
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use hx_clean::{
     Artifact, GitCheck, RuleSet, ScanOptions, ScanWarning, SkipReason, Skipped, check_git,
@@ -59,19 +59,31 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
         hidden: args.hidden,
         exclude: default_excludes(),
     };
-    let discovery = discover(&roots, &rules, &opts)?;
+    let show_progress = io::stderr().is_terminal();
+    let progress = spinner(show_progress, "Scanning for projects…".to_string());
+    let discovery = discover(&roots, &rules, &opts);
+    progress.finish_and_clear();
+    let discovery = discovery?;
 
     let now = SystemTime::now();
     let mut artifacts = discovery.artifacts;
     if let Some(min_age) = args.older_than {
         retain_older_than(&mut artifacts, now, min_age);
     }
+    let progress = spinner(
+        show_progress,
+        format!(
+            "Measuring {}…",
+            plural(artifacts.len(), "directory", "directories")
+        ),
+    );
     let GitCheck {
         kept: mut artifacts,
         skipped,
         git_missing,
     } = check_git(artifacts);
     measure(&mut artifacts);
+    progress.finish_and_clear();
     sort(&mut artifacts);
 
     let cwd = std::env::current_dir().ok().and_then(canonical);
@@ -120,8 +132,15 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     let mut deleted = 0;
     let mut deleted_bytes = 0;
     let mut failed = 0;
-    for &index in &selected {
+    let progress = spinner(show_progress, String::new());
+    for (done, &index) in selected.iter().enumerate() {
         let artifact = &artifacts[index];
+        progress.set_message(format!(
+            "Deleting {}/{}: {}",
+            done + 1,
+            selected.len(),
+            ctx.path(&artifact.path)
+        ));
         match hx_clean::delete(artifact) {
             Ok(()) => {
                 deleted += 1;
@@ -129,16 +148,30 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
             }
             Err(err) => {
                 failed += 1;
-                eprintln!("error: cannot delete {}: {err}", ctx.path(&artifact.path));
+                progress.suspend(|| {
+                    eprintln!("error: cannot delete {}: {err}", ctx.path(&artifact.path));
+                });
             }
         }
     }
+    progress.finish_and_clear();
     println!("{}", render::deleted_line(deleted, deleted_bytes, failed));
     Ok(if failed == 0 {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)
     })
+}
+
+/// A spinner on stderr, or a hidden one when `enabled` is false.
+fn spinner(enabled: bool, message: String) -> indicatif::ProgressBar {
+    if !enabled {
+        return indicatif::ProgressBar::hidden();
+    }
+    let bar = indicatif::ProgressBar::new_spinner();
+    bar.enable_steady_tick(Duration::from_millis(100));
+    bar.set_message(message);
+    bar
 }
 
 /// Largest first; ties by path.
