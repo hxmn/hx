@@ -49,3 +49,11 @@ fn changelog_flags_conflict() {
         .assert()
         .code(2);
 }
+
+#[test]
+fn agents_help_prints_reference() {
+    hx().arg("--agents-help")
+        .assert()
+        .success()
+        .stdout(predicate::str::starts_with("# hx agent reference"));
+}

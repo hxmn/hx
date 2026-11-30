@@ -1,0 +1,34 @@
+# hx agent reference
+
+hx (Hyper eXperience) automates routine developer-environment tasks. This is
+the machine-oriented reference; `hx --help` is the version for people.
+
+## Conventions
+
+- hx asks questions only when stdin, stdout and stderr are all terminals.
+  Otherwise a command that would ask exits with code 2 and changes nothing.
+  Pass the flag that answers the question (`--yes`) or avoids it
+  (`--dry-run`).
+- Results go to stdout. Prompts, progress, notes and warnings go to stderr.
+- With `--json`, a command prints exactly one JSON object on stdout.
+- Destructive commands accept `--dry-run`. Run that first, read the result,
+  then run the same command with `--yes`.
+
+## Exit codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | Success. Includes "nothing to do", a dry run, and a prompt answered "no". |
+| 1 | Runtime failure: I/O error, invalid config file, or an operation failed. |
+| 2 | Invalid invocation: unknown flag, bad value, or a missing `--yes`/`--dry-run` outside a terminal. |
+| 130 | Interrupted with Ctrl-C. |
+
+## Global flags
+
+| Flag | Effect |
+|------|--------|
+| `--help`, `-h` | Help for people. Also `hx <command> --help`. |
+| `--agents-help` | This reference. `hx <command> --agents-help` prints only that command's section. |
+| `--version`, `-V` | Prints `hx <version>`. |
+| `--changelog` | Changelog entry for the running version, as Markdown. |
+| `--full-changelog` | The complete changelog, as Markdown. |

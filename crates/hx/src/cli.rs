@@ -5,7 +5,8 @@ use clap::Parser;
     name = "hx",
     version,
     about = "Hyper eXperience: automation for routine developer-environment tasks",
-    arg_required_else_help = true
+    arg_required_else_help = true,
+    after_help = "AI agents: run `hx --agents-help` for the machine-oriented reference."
 )]
 pub struct Cli {
     /// Print the changelog entry for this version and exit
@@ -15,6 +16,10 @@ pub struct Cli {
     /// Print the complete changelog and exit
     #[arg(long)]
     pub full_changelog: bool,
+
+    /// Print the reference written for AI agents (Markdown) and exit
+    #[arg(long, global = true)]
+    pub agents_help: bool,
 }
 
 #[cfg(test)]
