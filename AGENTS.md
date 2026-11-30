@@ -1,0 +1,116 @@
+# AGENTS.md
+
+Guidance for AI coding agents working in this repository. For what hx does
+from a user's point of view, see `README.md` and `hx --agents-help`.
+
+## Project
+
+hx (Hyper eXperience) is a Rust CLI that automates routine
+developer-environment tasks. The first command is `hx clean`, which finds and
+deletes regenerable build and dependency directories. More commands will
+follow, each built the same way.
+
+- Rust stable, edition 2024, Cargo workspace (resolver 3).
+- `unsafe` is forbidden workspace-wide.
+- Linux and macOS are supported; Windows is not promised.
+
+## Commands
+
+```bash
+make check                          # the gate: fmt-check, clippy -D warnings, tests
+make fmt                            # format before committing
+make run ARGS="clean --dry-run"     # run the debug build
+make                                # list every target
+```
+
+`make check` must pass with no warnings at all, including Cargo's
+unused-dependency warnings, before every commit.
+
+## Layout
+
+```
+crates/hx/          binary: clap types, dispatch, rendering, prompts, exit codes
+  src/cli.rs          every flag and subcommand
+  src/main.rs         meta flags first, then config, then the command
+  src/config.rs       root Config assembled from each command's section
+  src/meta/           --changelog, --full-changelog, --agents-help
+  src/commands/<cmd>/ one module per command (clean: mod, render, prompt, report)
+  agents-help/        Markdown reference for agents, embedded in the binary
+  tests/              end-to-end tests with assert_cmd
+crates/hx-core/     shared helpers: human-readable formatting, config loading
+crates/hx-clean/    domain logic of hx clean: rules, scan, filter, git guard, measure, delete
+docs/adrs/          architecture decision records
+docs/plans/         plans and handoffs, one per user story
+CHANGELOG.md        Keep a Changelog; embedded in the binary
+```
+
+## Architecture rules
+
+These come from `docs/adrs/0001-workspace-and-crate-boundaries.md`.
+
+- Domain crates (`hx-<command>`, `hx-core`) do no terminal I/O: no
+  `println!`, `eprintln!`, prompts or progress bars. They take and return
+  plain values. All output lives in `crates/hx`.
+- Domain crates do not depend on each other. A helper two commands need
+  moves to `hx-core`.
+- Each domain crate owns its config section as a `serde` type with
+  `deny_unknown_fields`; `crates/hx/src/config.rs` assembles them.
+- One module per responsibility. A file whose non-test code nears 300 lines
+  should be split.
+- Dependencies are declared once in `[workspace.dependencies]` and used as
+  `name.workspace = true`. Add one only in the change that first uses it.
+
+## CLI conventions
+
+Every command must keep these; `hx --agents-help` promises them to users.
+
+- Results go to stdout. Prompts, progress, notes and warnings go to stderr.
+- Prompt only when stdin, stdout and stderr are all terminals. Otherwise a
+  command that would ask exits 2 and changes nothing.
+- Destructive commands have `--dry-run` and `--yes`. `--json` prints exactly
+  one JSON object on stdout and requires one of them.
+- Exit codes: 0 success, 1 runtime failure, 2 invalid invocation (raise with
+  `cli::usage_error` so it looks like a clap error), 130 interrupted.
+- Help for people is clap's `--help`; help for agents is the hand-written
+  Markdown in `crates/hx/agents-help/`.
+
+## Adding or changing a flag or command
+
+1. Update `crates/hx/src/cli.rs`.
+2. Document it in `crates/hx/agents-help/` (`overview.md` for global flags
+   and the command list, `<command>.md` for the command). Unit tests in
+   `src/meta/agents_help.rs` fail when a long flag, command or built-in
+   `hx clean` rule is missing from those files.
+3. For a new command: a new `crates/hx-<command>` crate, a
+   `crates/hx/src/commands/<command>/` module, a `Topic` in
+   `meta/agents_help.rs`, and a config section if it is configurable.
+4. Write an ADR in `docs/adrs/` for any decision with real alternatives, and
+   a plan in `docs/plans/` for a new user story.
+
+## Testing
+
+- Domain logic gets unit tests on temporary directories (`tempfile`);
+  `crates/hx/tests/` holds thin end-to-end tests.
+- Never run a deleting `hx clean` (without `--dry-run`) outside a directory
+  you created with `tempfile` or `mktemp -d`. It deletes permanently, and the
+  machine you run on holds real projects.
+- Do not change process environment variables in tests (`set_var` is
+  `unsafe` in edition 2024). Pass values as arguments, or set them on the
+  child process in `assert_cmd` tests.
+- End-to-end tests go through a helper that points `XDG_CONFIG_HOME` at an
+  empty temp directory and removes `HX_CONFIG`, so a real config never leaks
+  in.
+- Tests that need git return early when `git` is not installed. File sizes
+  depend on the filesystem: compare sizes, never assert exact byte counts.
+- The interactive prompt cannot be driven by `assert_cmd`. Test its logic
+  through the `Prompter` trait with a scripted fake.
+
+## Commits and releases
+
+- One logical change per commit, each passing `make check` on its own.
+- Conventional Commits: `feat(clean): …`, `fix(cli): …`, `docs: …`,
+  `build: …`, `chore: …`. Scopes in use: `cli`, `core`, `clean`.
+- User-visible changes get a line under `## [Unreleased]` in `CHANGELOG.md`.
+- A release is the last commit, `release: hx X.Y.Z`, containing only the
+  version in the root `Cargo.toml`, the new `CHANGELOG.md` section and
+  `Cargo.lock`. A test fails if the version has no changelog section.
