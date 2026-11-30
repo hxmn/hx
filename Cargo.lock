@@ -433,6 +433,7 @@ name = "hx-mac-clean"
 version = "0.1.0"
 dependencies = [
  "plist",
+ "rayon",
  "tempfile",
 ]
 
