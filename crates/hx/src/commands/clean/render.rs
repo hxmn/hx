@@ -2,23 +2,11 @@
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::time::{Duration, SystemTime};
 
 use hx_clean::Artifact;
-use hx_core::human::{display_path, format_age, format_size};
+use hx_core::human::format_size;
 
-/// What row text depends on besides the artifact itself.
-pub struct RenderContext<'a> {
-    pub now: SystemTime,
-    pub cwd: Option<&'a Path>,
-    pub home: Option<&'a Path>,
-}
-
-impl RenderContext<'_> {
-    pub fn path(&self, path: &Path) -> String {
-        display_path(path, self.cwd, self.home)
-    }
-}
+use crate::ui::text::{RenderContext, plural};
 
 pub struct Table {
     pub header: String,
@@ -33,7 +21,7 @@ pub fn table(artifacts: &[Artifact], ctx: &RenderContext) -> Table {
             [
                 format_size(a.size_bytes),
                 a.dir_name.clone(),
-                modified(a.last_modified, ctx.now),
+                ctx.age(a.last_modified),
                 ctx.path(&a.project),
             ]
         })
@@ -58,18 +46,6 @@ pub fn table(artifacts: &[Artifact], ctx: &RenderContext) -> Table {
             .map(|[size, dir, modified, project]| line(size, dir, modified, project))
             .collect(),
     }
-}
-
-fn modified(last_modified: Option<SystemTime>, now: SystemTime) -> String {
-    match last_modified {
-        None => "unknown".to_string(),
-        Some(time) => format_age(now.duration_since(time).unwrap_or(Duration::ZERO)),
-    }
-}
-
-/// `plural(1, "directory", "directories")` is `1 directory`.
-pub fn plural(count: usize, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
 }
 
 pub fn total_size(artifacts: &[Artifact]) -> u64 {
@@ -100,6 +76,7 @@ pub fn deleted_line(deleted: usize, bytes: u64, failed: usize) -> String {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::time::{Duration, SystemTime};
 
     const DAY: Duration = Duration::from_secs(86_400);
 

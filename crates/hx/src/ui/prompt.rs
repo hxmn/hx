@@ -1,11 +1,14 @@
-//! Asking which directories to delete (plan 4.5).
+//! Asking which listed rows to delete.
+//!
+//! The flow is the same for every destructive command: delete everything,
+//! edit the selection in a checklist, or cancel. Only the nouns differ, and
+//! they come from a [`Wording`].
 
 use std::io::{self, BufRead, Write};
 
-use hx_clean::Artifact;
 use hx_core::human::format_size;
 
-use super::render::plural;
+use super::text::plural;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AllChoice {
@@ -23,7 +26,7 @@ pub enum Picked {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Selection {
-    /// Indices into the artifact list, ascending.
+    /// Indices into the listed rows, ascending.
     Delete(Vec<usize>),
     Cancelled,
     Interrupted,
@@ -47,15 +50,15 @@ pub fn parse_yes(line: &str) -> bool {
     matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
-/// The flow of section 4.5. `rows[i]` is the table row of `artifacts[i]`.
+/// Asks about the listed rows. `sizes[i]` is the size of `rows[i]`.
 pub fn select(
     prompter: &mut dyn Prompter,
-    artifacts: &[Artifact],
+    sizes: &[u64],
     rows: &[String],
 ) -> anyhow::Result<Selection> {
-    let total: u64 = artifacts.iter().map(|a| a.size_bytes).sum();
-    match prompter.confirm_all(artifacts.len(), total)? {
-        AllChoice::Yes => return Ok(Selection::Delete((0..artifacts.len()).collect())),
+    let total: u64 = sizes.iter().sum();
+    match prompter.confirm_all(sizes.len(), total)? {
+        AllChoice::Yes => return Ok(Selection::Delete((0..sizes.len()).collect())),
         AllChoice::No => return Ok(Selection::Cancelled),
         AllChoice::Edit => {}
     }
@@ -68,7 +71,7 @@ pub fn select(
         return Ok(Selection::Cancelled);
     }
     indices.sort_unstable();
-    let bytes: u64 = indices.iter().map(|&i| artifacts[i].size_bytes).sum();
+    let bytes: u64 = indices.iter().map(|&i| sizes[i]).sum();
     if prompter.confirm_selected(indices.len(), bytes)? {
         Ok(Selection::Delete(indices))
     } else {
@@ -76,7 +79,38 @@ pub fn select(
     }
 }
 
-pub struct TerminalPrompter;
+/// The nouns of one command's questions.
+#[derive(Debug, Clone, Copy)]
+pub struct Wording {
+    /// One listed row: `directory`.
+    pub one: &'static str,
+    /// Several listed rows: `directories`.
+    pub many: &'static str,
+    /// Title of the checklist.
+    pub pick: &'static str,
+}
+
+impl Wording {
+    pub fn all_question(&self, count: usize, bytes: u64) -> String {
+        format!(
+            "Delete all {} ({})? [y]es / [e]dit selection / [N]o: ",
+            plural(count, self.one, self.many),
+            format_size(bytes),
+        )
+    }
+
+    pub fn selected_question(&self, count: usize, bytes: u64) -> String {
+        format!(
+            "Delete {} ({})? [y/N]: ",
+            plural(count, self.one, self.many),
+            format_size(bytes),
+        )
+    }
+}
+
+pub struct TerminalPrompter {
+    pub wording: Wording,
+}
 
 impl TerminalPrompter {
     fn ask(question: &str) -> io::Result<String> {
@@ -91,16 +125,12 @@ impl TerminalPrompter {
 
 impl Prompter for TerminalPrompter {
     fn confirm_all(&mut self, count: usize, bytes: u64) -> anyhow::Result<AllChoice> {
-        let question = format!(
-            "Delete all {} ({})? [y]es / [e]dit selection / [N]o: ",
-            plural(count, "directory", "directories"),
-            format_size(bytes),
-        );
+        let question = self.wording.all_question(count, bytes);
         Ok(parse_all_choice(&Self::ask(&question)?))
     }
 
     fn pick(&mut self, rows: &[String]) -> anyhow::Result<Picked> {
-        let picked = inquire::MultiSelect::new("Select directories to delete", rows.to_vec())
+        let picked = inquire::MultiSelect::new(self.wording.pick, rows.to_vec())
             .with_all_selected_by_default()
             .with_page_size(15)
             .raw_prompt();
@@ -115,11 +145,7 @@ impl Prompter for TerminalPrompter {
     }
 
     fn confirm_selected(&mut self, count: usize, bytes: u64) -> anyhow::Result<bool> {
-        let question = format!(
-            "Delete {} ({})? [y/N]: ",
-            plural(count, "directory", "directories"),
-            format_size(bytes),
-        );
+        let question = self.wording.selected_question(count, bytes);
         Ok(parse_yes(&Self::ask(&question)?))
     }
 }
@@ -127,7 +153,6 @@ impl Prompter for TerminalPrompter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     /// Returns pre-set answers and records what it was asked.
     #[derive(Default)]
@@ -157,26 +182,10 @@ mod tests {
         }
     }
 
-    fn artifacts() -> (Vec<Artifact>, Vec<String>) {
-        let artifacts: Vec<Artifact> = [100, 20, 4]
-            .iter()
-            .enumerate()
-            .map(|(i, &size)| Artifact {
-                path: PathBuf::from(format!("/p{i}/target")),
-                dir_name: "target".into(),
-                rule: "rust".into(),
-                project: PathBuf::from(format!("/p{i}")),
-                last_modified: None,
-                size_bytes: size,
-            })
-            .collect();
-        let rows = (0..artifacts.len()).map(|i| format!("row {i}")).collect();
-        (artifacts, rows)
-    }
-
     fn run(prompter: &mut Scripted) -> Selection {
-        let (artifacts, rows) = artifacts();
-        select(prompter, &artifacts, &rows).unwrap()
+        let sizes = [100, 20, 4];
+        let rows: Vec<String> = (0..sizes.len()).map(|i| format!("row {i}")).collect();
+        select(prompter, &sizes, &rows).unwrap()
     }
 
     #[test]
@@ -292,5 +301,35 @@ mod tests {
         };
         assert_eq!(run(&mut prompter), Selection::Interrupted);
         assert!(prompter.asked_selected.is_none());
+    }
+
+    #[test]
+    fn wording_builds_both_questions() {
+        let directories = Wording {
+            one: "directory",
+            many: "directories",
+            pick: "Select directories to delete",
+        };
+        assert_eq!(
+            directories.all_question(3, 2048),
+            "Delete all 3 directories (2.0 KiB)? [y]es / [e]dit selection / [N]o: "
+        );
+        assert_eq!(
+            directories.selected_question(1, 512),
+            "Delete 1 directory (512 B)? [y/N]: "
+        );
+        let items = Wording {
+            one: "item",
+            many: "items",
+            pick: "Select items to delete",
+        };
+        assert_eq!(
+            items.all_question(1, 0),
+            "Delete all 1 item (0 B)? [y]es / [e]dit selection / [N]o: "
+        );
+        assert_eq!(
+            items.selected_question(2, 1024),
+            "Delete 2 items (1.0 KiB)? [y/N]: "
+        );
     }
 }

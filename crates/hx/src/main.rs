@@ -2,6 +2,7 @@ mod cli;
 mod commands;
 mod config;
 mod meta;
+mod ui;
 
 use std::process::ExitCode;
 

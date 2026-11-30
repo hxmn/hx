@@ -1,6 +1,5 @@
 //! `hx clean`: the pipeline of plan section 4.2.
 
-mod prompt;
 mod render;
 mod report;
 
@@ -8,7 +7,7 @@ use std::fs;
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use hx_clean::{
     Artifact, GitCheck, RuleSet, ScanOptions, ScanWarning, SkipReason, Skipped, check_git,
@@ -17,42 +16,18 @@ use hx_clean::{
 
 use crate::cli::{CleanArgs, usage_error};
 use crate::config::Config;
-use prompt::{Selection, TerminalPrompter};
-use render::{RenderContext, plural};
+use crate::ui::mode::{Mode, all_terminals, resolve_mode};
+use crate::ui::progress::spinner;
+use crate::ui::prompt::{self, Selection, TerminalPrompter, Wording};
+use crate::ui::text::{RenderContext, plural};
 use report::{Outcome, Report, ReportInput};
 
-/// What happens after the listing.
-#[derive(Debug, PartialEq, Eq)]
-enum Mode {
-    DryRun,
-    DeleteAll,
-    Interactive,
-}
-
-/// The mode table of plan 4.2. `Err` is a usage error message.
-fn resolve_mode(
-    dry_run: bool,
-    yes: bool,
-    json: bool,
-    all_terminals: bool,
-) -> Result<Mode, &'static str> {
-    if dry_run {
-        Ok(Mode::DryRun)
-    } else if yes {
-        Ok(Mode::DeleteAll)
-    } else if json {
-        Err("--json requires --dry-run or --yes")
-    } else if all_terminals {
-        Ok(Mode::Interactive)
-    } else {
-        Err("not running in a terminal: pass --dry-run to list or --yes to delete without asking")
-    }
-}
-
-/// hx prompts only when stdin, stdout and stderr are all terminals.
-fn all_terminals() -> bool {
-    io::stdin().is_terminal() && io::stdout().is_terminal() && io::stderr().is_terminal()
-}
+/// The nouns of the questions `hx clean` asks.
+const WORDING: Wording = Wording {
+    one: "directory",
+    many: "directories",
+    pick: "Select directories to delete",
+};
 
 pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     let mode = resolve_mode(args.dry_run, args.yes, args.json, all_terminals())
@@ -129,7 +104,9 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
         Mode::DeleteAll => (0..artifacts.len()).collect(),
         Mode::Interactive => {
             io::stdout().flush()?;
-            match prompt::select(&mut TerminalPrompter, &artifacts, &table.rows)? {
+            let sizes: Vec<u64> = artifacts.iter().map(|a| a.size_bytes).collect();
+            let mut prompter = TerminalPrompter { wording: WORDING };
+            match prompt::select(&mut prompter, &sizes, &table.rows)? {
                 Selection::Delete(indices) => indices,
                 Selection::Cancelled => {
                     println!("Nothing deleted.");
@@ -194,17 +171,6 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     })
 }
 
-/// A spinner on stderr, or a hidden one when `enabled` is false.
-fn spinner(enabled: bool, message: String) -> indicatif::ProgressBar {
-    if !enabled {
-        return indicatif::ProgressBar::hidden();
-    }
-    let bar = indicatif::ProgressBar::new_spinner();
-    bar.enable_steady_tick(Duration::from_millis(100));
-    bar.set_message(message);
-    bar
-}
-
 /// Largest first; ties by path.
 fn sort(artifacts: &mut [Artifact]) {
     artifacts.sort_by(|a, b| {
@@ -262,54 +228,6 @@ fn print_notes(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn dry_run_mode() {
-        for terminal in [false, true] {
-            for json in [false, true] {
-                assert_eq!(resolve_mode(true, false, json, terminal), Ok(Mode::DryRun));
-            }
-        }
-    }
-
-    #[test]
-    fn yes_mode() {
-        for terminal in [false, true] {
-            for json in [false, true] {
-                assert_eq!(
-                    resolve_mode(false, true, json, terminal),
-                    Ok(Mode::DeleteAll)
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn terminal_without_flags_is_interactive() {
-        assert_eq!(
-            resolve_mode(false, false, false, true),
-            Ok(Mode::Interactive)
-        );
-    }
-
-    #[test]
-    fn no_terminal_without_flags_is_usage_error() {
-        let message = resolve_mode(false, false, false, false).unwrap_err();
-        assert!(
-            message.starts_with("not running in a terminal"),
-            "{message}"
-        );
-    }
-
-    #[test]
-    fn json_without_mode_flag_is_usage_error() {
-        for terminal in [false, true] {
-            assert_eq!(
-                resolve_mode(false, false, true, terminal),
-                Err("--json requires --dry-run or --yes")
-            );
-        }
-    }
 
     #[test]
     fn sort_is_largest_first_then_path() {
