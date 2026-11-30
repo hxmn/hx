@@ -74,9 +74,12 @@ inner_markers = []              # directly inside the directory; exact name
 ## Build and test
 
 ```bash
-cargo build
-cargo test --workspace
+make build      # debug build
+make check      # format check, clippy and tests: run before every commit
+make install    # install hx with cargo
 ```
+
+`make` alone lists every target.
 
 Design decisions are recorded in [`docs/adrs/`](docs/adrs/), and plans in
 [`docs/plans/`](docs/plans/).
