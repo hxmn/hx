@@ -1,0 +1,12 @@
+[package]
+name = "hx-core"
+description = "Helpers shared by hx commands"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true

@@ -1,0 +1,201 @@
+//! Human-readable formatting and parsing of sizes, ages and paths.
+
+use std::path::Path;
+use std::time::Duration;
+
+const SECONDS_PER_DAY: u64 = 86_400;
+const SIZE_UNITS: [&str; 4] = ["KiB", "MiB", "GiB", "TiB"];
+
+/// Formats a byte count with binary units: `512 B`, `1.5 KiB`, `12.4 GiB`.
+pub fn format_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut unit = 0;
+    let mut divisor: u64 = 1024;
+    while unit + 1 < SIZE_UNITS.len() && bytes / divisor >= 1024 {
+        unit += 1;
+        divisor *= 1024;
+    }
+    format!("{:.1} {}", bytes as f64 / divisor as f64, SIZE_UNITS[unit])
+}
+
+/// Formats an age as `today`, `N days ago`, `N months ago` or `N years ago`.
+pub fn format_age(age: Duration) -> String {
+    let days = age.as_secs() / SECONDS_PER_DAY;
+    let (count, unit) = match days {
+        0 => return "today".to_string(),
+        1..30 => (days, "day"),
+        30..365 => (days / 30, "month"),
+        _ => (days / 365, "year"),
+    };
+    if count == 1 {
+        format!("1 {unit} ago")
+    } else {
+        format!("{count} {unit}s ago")
+    }
+}
+
+/// An age string that is not a whole number followed by `d`, `w`, `m` or `y`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "invalid age \"{0}\": expected a whole number followed by d, w, m or y, \
+     for example 30d, 8w, 6m or 1y"
+)]
+pub struct ParseAgeError(pub String);
+
+/// Parses `30d`, `8w`, `6m` (30 days each) or `1y` (365 days).
+pub fn parse_age(text: &str) -> Result<Duration, ParseAgeError> {
+    let error = || ParseAgeError(text.to_string());
+    let unit = text.chars().last().ok_or_else(error)?;
+    let number = &text[..text.len() - unit.len_utf8()];
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(error());
+    }
+    let days_per_unit: u64 = match unit {
+        'd' => 1,
+        'w' => 7,
+        'm' => 30,
+        'y' => 365,
+        _ => return Err(error()),
+    };
+    let seconds = number
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(days_per_unit))
+        .and_then(|days| days.checked_mul(SECONDS_PER_DAY))
+        .ok_or_else(error)?;
+    Ok(Duration::from_secs(seconds))
+}
+
+/// Shows `path` relative to `cwd` when it lies inside it, else with the home
+/// directory shortened to `~`, else as is.
+pub fn display_path(path: &Path, cwd: Option<&Path>, home: Option<&Path>) -> String {
+    if let Some(cwd) = cwd {
+        if path == cwd {
+            return ".".to_string();
+        }
+        if let Ok(relative) = path.strip_prefix(cwd) {
+            return relative.display().to_string();
+        }
+    }
+    if let Some(home) = home {
+        if path == home {
+            return "~".to_string();
+        }
+        if let Ok(relative) = path.strip_prefix(home) {
+            return format!("~/{}", relative.display());
+        }
+    }
+    path.display().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY: u64 = SECONDS_PER_DAY;
+    const TIB: u64 = 1024 * 1024 * 1024 * 1024;
+
+    #[test]
+    fn format_size_table() {
+        let cases = [
+            (0, "0 B"),
+            (1023, "1023 B"),
+            (1024, "1.0 KiB"),
+            (1536, "1.5 KiB"),
+            (1_048_576, "1.0 MiB"),
+            (13_314_398_618, "12.4 GiB"),
+            (3 * TIB, "3.0 TiB"),
+            (5000 * TIB, "5000.0 TiB"),
+        ];
+        for (bytes, expected) in cases {
+            assert_eq!(format_size(bytes), expected, "bytes = {bytes}");
+        }
+    }
+
+    #[test]
+    fn format_age_table() {
+        let cases = [
+            (0, "today"),
+            (DAY - 1, "today"),
+            (DAY, "1 day ago"),
+            (29 * DAY, "29 days ago"),
+            (30 * DAY, "1 month ago"),
+            (59 * DAY, "1 month ago"),
+            (60 * DAY, "2 months ago"),
+            (364 * DAY, "12 months ago"),
+            (365 * DAY, "1 year ago"),
+            (800 * DAY, "2 years ago"),
+        ];
+        for (seconds, expected) in cases {
+            assert_eq!(
+                format_age(Duration::from_secs(seconds)),
+                expected,
+                "seconds = {seconds}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_age_table() {
+        let ok = [("30d", 30), ("8w", 56), ("6m", 180), ("1y", 365), ("0d", 0)];
+        for (text, days) in ok {
+            assert_eq!(
+                parse_age(text),
+                Ok(Duration::from_secs(days * DAY)),
+                "text = {text:?}"
+            );
+        }
+        let bad = [
+            "",
+            "d",
+            "30",
+            "30x",
+            "-1d",
+            "1.5d",
+            " 30d",
+            "30D",
+            "99999999999999999999d",
+        ];
+        for text in bad {
+            assert_eq!(
+                parse_age(text),
+                Err(ParseAgeError(text.to_string())),
+                "text = {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_age_error_message() {
+        assert_eq!(
+            parse_age("6x").unwrap_err().to_string(),
+            "invalid age \"6x\": expected a whole number followed by d, w, m or y, \
+             for example 30d, 8w, 6m or 1y"
+        );
+    }
+
+    #[test]
+    fn display_path_table() {
+        let cwd = Some(Path::new("/home/u/src"));
+        let home = Some(Path::new("/home/u"));
+        let cases = [
+            ("/home/u/src", cwd, home, "."),
+            ("/home/u/src/foo/target", cwd, home, "foo/target"),
+            ("/home/u", cwd, home, "~"),
+            ("/home/u/other/p", cwd, home, "~/other/p"),
+            ("/opt/p", cwd, home, "/opt/p"),
+            ("/home/u/src/foo", None, home, "~/src/foo"),
+            ("/home/u/src/foo", None, None, "/home/u/src/foo"),
+            ("/home/user2/p", None, home, "/home/user2/p"),
+        ];
+        for (path, cwd, home, expected) in cases {
+            assert_eq!(
+                display_path(Path::new(path), cwd, home),
+                expected,
+                "path = {path}"
+            );
+        }
+    }
+}
