@@ -11,7 +11,9 @@ workspace = true
 [dependencies]
 plist.workspace = true
 rayon.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+toml.workspace = true
