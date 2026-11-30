@@ -2,18 +2,21 @@
 
 const OVERVIEW: &str = include_str!("../../agents-help/overview.md");
 const CLEAN: &str = include_str!("../../agents-help/clean.md");
+const MAC_CLEAN: &str = include_str!("../../agents-help/mac-clean.md");
 
 /// Which part of the reference to print.
 pub enum Topic {
     /// The overview followed by every command section.
     Overview,
     Clean,
+    MacClean,
 }
 
 pub fn render(topic: Topic) -> String {
     match topic {
-        Topic::Overview => format!("{OVERVIEW}\n{CLEAN}"),
+        Topic::Overview => format!("{OVERVIEW}\n{CLEAN}\n{MAC_CLEAN}"),
         Topic::Clean => CLEAN.to_string(),
+        Topic::MacClean => MAC_CLEAN.to_string(),
     }
 }
 
@@ -70,9 +73,49 @@ mod tests {
     }
 
     #[test]
+    fn mac_clean_section_documents_every_flag() {
+        let cli = Cli::command();
+        let mac_clean = cli.find_subcommand("mac-clean").unwrap();
+        for flag in long_flags(mac_clean) {
+            assert!(
+                MAC_CLEAN.contains(&flag),
+                "mac-clean.md does not mention {flag}"
+            );
+        }
+    }
+
+    #[test]
+    fn mac_clean_section_lists_every_kind_and_location() {
+        for kind in hx_mac_clean::Kind::ALL {
+            let name = format!("`{}`", kind.name());
+            assert!(
+                MAC_CLEAN.contains(&name),
+                "mac-clean.md does not list kind {name}"
+            );
+        }
+        let leftover = hx_mac_clean::LEFTOVER_LOCATIONS.iter().map(|l| l.dir);
+        let stale = hx_mac_clean::STALE_LOCATIONS.iter().map(|l| l.dir);
+        for dir in leftover.chain(stale) {
+            let path = format!("`~/{dir}`");
+            assert!(
+                MAC_CLEAN.contains(&path),
+                "mac-clean.md does not list location {path}"
+            );
+        }
+        for prefix in hx_mac_clean::PROTECTED_PREFIXES {
+            let name = format!("`{prefix}`");
+            assert!(
+                MAC_CLEAN.contains(&name),
+                "mac-clean.md does not list protected prefix {name}"
+            );
+        }
+    }
+
+    #[test]
     fn overview_topic_includes_every_section() {
         let text = render(Topic::Overview);
         assert!(text.starts_with("# hx agent reference"));
         assert!(text.contains("\n## hx clean\n"));
+        assert!(text.contains("\n## hx mac-clean\n"));
     }
 }

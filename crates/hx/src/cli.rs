@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
+use hx_mac_clean::Kind;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -38,6 +39,9 @@ pub struct Cli {
 pub enum Command {
     /// Find and delete regenerable build and dependency directories
     Clean(CleanArgs),
+    /// Find and delete leftovers of uninstalled apps and stale files in a macOS home directory
+    #[command(name = "mac-clean")]
+    MacClean(MacCleanArgs),
 }
 
 #[derive(Debug, Args)]
@@ -77,8 +81,59 @@ pub struct CleanArgs {
     pub hidden: bool,
 }
 
+#[derive(Debug, Args)]
+#[command(after_help = "\
+Examples:
+  hx mac-clean                                  scan your home directory, then ask
+  hx mac-clean --dry-run                        list only, delete nothing
+  hx mac-clean --kind cache,xcode               only stale caches and Xcode files
+  hx mac-clean --kind leftover --older-than 0d  leftovers of apps removed recently
+
+Kinds: leftover (data of apps that are no longer installed), cache, log,
+xcode (build output and device support files), installer (.dmg and .pkg
+files in Downloads). Leftovers are found by a rule of thumb: read the list
+before you confirm. Deletion is permanent.")]
+pub struct MacCleanArgs {
+    /// Only these kinds, separated by commas: leftover, cache, log, xcode, installer [default: all]
+    #[arg(long = "kind", value_name = "KIND", value_delimiter = ',', value_parser = parse_kind_arg)]
+    pub kinds: Vec<Kind>,
+
+    /// Only items not modified for at least AGE: a number and d, w, m or y (30d, 8w, 6m, 1y)
+    #[arg(long, value_name = "AGE", default_value = "30d", value_parser = parse_age_arg)]
+    pub older_than: Duration,
+
+    /// Smallest cache, log, Xcode or installer item to list: bytes, or a number and K, M or G
+    #[arg(long, value_name = "SIZE", default_value = "1M", value_parser = parse_size_arg)]
+    pub min_size: u64,
+
+    /// Scan DIR instead of your home directory (needs --apps)
+    #[arg(long, value_name = "DIR", requires = "apps")]
+    pub home: Option<PathBuf>,
+
+    /// Look for installed apps in DIR instead of /Applications and ~/Applications (repeatable)
+    #[arg(long, value_name = "DIR")]
+    pub apps: Vec<PathBuf>,
+
+    /// List what would be deleted and delete nothing
+    #[arg(short = 'n', long, conflicts_with = "yes")]
+    pub dry_run: bool,
+
+    /// Delete everything listed without asking
+    #[arg(short = 'y', long)]
+    pub yes: bool,
+}
+
 fn parse_age_arg(text: &str) -> Result<Duration, String> {
     hx_core::human::parse_age(text).map_err(|err| err.to_string())
+}
+
+fn parse_size_arg(text: &str) -> Result<u64, String> {
+    hx_core::human::parse_size(text).map_err(|err| err.to_string())
+}
+
+fn parse_kind_arg(text: &str) -> Result<Kind, String> {
+    Kind::from_name(text)
+        .ok_or_else(|| format!("unknown kind \"{text}\": expected one of {}", Kind::names()))
 }
 
 /// Reports an invalid combination of arguments the way clap does and exits

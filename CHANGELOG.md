@@ -6,6 +6,27 @@ All notable changes to hx are documented in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `hx mac-clean` looks through a macOS home directory for leftovers of apps
+  that are no longer installed and for caches, logs, Xcode build output and
+  installers in Downloads that nothing has modified for a while. It shows
+  each one's size and age and deletes the ones you confirm.
+- An app counts as uninstalled when no app in `/Applications` or
+  `~/Applications` shares the first two labels of its bundle identifier.
+  Its files are offered once none of them has changed for 30 days.
+- Deletion is permanent, as in `hx clean`. Symlinks are never followed, and
+  files of macOS itself (`com.apple.*`) are never offered.
+- `--kind` limits the search to some kinds. `--older-than <AGE>` (default
+  `30d`) and `--min-size <SIZE>` (default `1M`) set what is old enough and
+  large enough to list.
+- `--dry-run` lists without deleting; `--yes` deletes without asking.
+- `--home <DIR>` and `--apps <DIR>` point the command at another home
+  directory and other app directories. Systems other than macOS require
+  them.
+- A `[mac-clean]` config section can turn kinds off, name entries that are
+  never listed, and add directories with installed apps.
+
 ## [0.1.0] - 2026-11-30
 
 ### Added

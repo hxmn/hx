@@ -25,6 +25,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     if cli.agents_help {
         let topic = match cli.command {
             Some(Command::Clean(_)) => Topic::Clean,
+            Some(Command::MacClean(_)) => Topic::MacClean,
             None => Topic::Overview,
         };
         print!("{}", meta::agents_help::render(topic));
@@ -50,5 +51,6 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     let config = config::load(cli.config.as_deref())?;
     match command {
         Command::Clean(args) => commands::clean::run(&args, &config),
+        Command::MacClean(args) => commands::mac_clean::run(&args, &config),
     }
 }

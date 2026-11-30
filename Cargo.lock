@@ -399,6 +399,7 @@ dependencies = [
  "clap",
  "hx-clean",
  "hx-core",
+ "hx-mac-clean",
  "indicatif",
  "inquire",
  "predicates",

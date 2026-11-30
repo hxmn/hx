@@ -8,6 +8,8 @@ use std::path::Path;
 pub struct Config {
     #[serde(default)]
     pub clean: hx_clean::CleanConfig,
+    #[serde(default, rename = "mac-clean")]
+    pub mac_clean: hx_mac_clean::MacCleanConfig,
 }
 
 /// Loads the config from `explicit`, or from the default location.
