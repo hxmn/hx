@@ -61,6 +61,92 @@ inner_markers = []              # directly inside the directory; exact name
 
 `hx --agents-help` lists the built-in rules.
 
+## `hx mac-clean`
+
+`hx mac-clean` looks through your macOS home directory for leftovers of apps
+that are no longer installed, and for caches, logs, Xcode build output and
+installers that nothing has modified for a month. It shows each one's size
+and age and deletes the ones you confirm.
+
+```console
+$ hx mac-clean
+      SIZE  KIND       MODIFIED      PATH
+   8.2 GiB  xcode      5 months ago  ~/Library/Developer/Xcode/DerivedData/Shop-bxkqzt
+   1.3 GiB  leftover   1 year ago    ~/Library/Application Support/com.example.Editor
+ 612.0 MiB  cache      3 months ago  ~/Library/Caches/Homebrew
+ 148.3 MiB  installer  8 months ago  ~/Downloads/Editor-2.1.dmg
+   4.0 KiB  leftover   1 year ago    ~/Library/Preferences/com.example.Editor.plist
+
+Found 5 items (10.2 GiB).
+Delete all 5 items (10.2 GiB)? [y]es / [e]dit selection / [N]o:
+```
+
+Answer `y` to delete everything listed, `e` to untick some rows in a
+checklist first, or press Enter to cancel.
+
+Common invocations:
+
+```bash
+hx mac-clean                         # scan your home directory, then ask
+hx mac-clean --dry-run               # list only, delete nothing
+hx mac-clean --kind cache,xcode      # only some kinds
+hx mac-clean --older-than 0d         # also what changed recently
+hx mac-clean --min-size 100M         # only the big caches, logs and builds
+```
+
+| Kind | What it is |
+|------|------------|
+| `leftover` | Preferences, saved state, containers, support files, caches and logs named after the bundle identifier of an app that is no longer installed |
+| `cache` | Entries of `~/Library/Caches` |
+| `log` | Entries of `~/Library/Logs` |
+| `xcode` | Entries of Xcode's `DerivedData`, device support and simulator cache directories |
+| `installer` | `.dmg` and `.pkg` files in `~/Downloads` |
+
+`--yes` deletes without asking and `--json` prints a machine-readable report;
+see `hx mac-clean --help`.
+
+### Safety
+
+Deletion is permanent: there is no trash and no undo. Caches, logs and Xcode
+files come back when their tools need them. Leftovers do not, and they are
+found by a rule of thumb, so read the list before you confirm:
+
+- An app counts as uninstalled when no app in `/Applications` or
+  `~/Applications` shares the first two labels of its bundle identifier
+  (`com.example`). One installed app of a vendor protects everything of that
+  vendor.
+- Its files are offered only when a preferences file, saved state or
+  container proves the identifier belonged to an app, and none of the
+  vendor's files has changed for 30 days (`--older-than`).
+- An app you keep somewhere else and have not opened for a month looks
+  uninstalled. Add its folder to `app_dirs`, or its identifier to `ignore`,
+  in the config file.
+- Files of macOS itself (`com.apple.*`) are never offered, and symlinks are
+  never followed.
+
+To leave leftovers out altogether, run
+`hx mac-clean --kind cache,log,xcode,installer`, or put
+`disable = ["leftover"]` in the config file.
+
+macOS limits what a terminal may read and delete in `~/Library`. If
+`hx mac-clean` warns that items could not be read, or fails to delete some,
+give your terminal Full Disk Access in System Settings > Privacy & Security.
+
+On systems other than macOS the command needs `--home <DIR>` and
+`--apps <DIR>`, which point it at a macOS home directory and app directory
+mounted from elsewhere.
+
+### Configuration
+
+```toml
+[mac-clean]
+disable = ["installer"]                      # kinds that are not searched
+ignore = ["com.example.tool", "Homebrew"]    # entry names that are never listed
+app_dirs = ["/Volumes/Data/Applications"]    # more directories with installed apps
+```
+
+`hx mac-clean --agents-help` has the exact rules and the list of directories.
+
 ## Other flags
 
 | Flag | Prints |

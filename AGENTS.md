@@ -6,9 +6,10 @@ from a user's point of view, see `README.md` and `hx --agents-help`.
 ## Project
 
 hx (Hyper eXperience) is a Rust CLI that automates routine
-developer-environment tasks. The first command is `hx clean`, which finds and
-deletes regenerable build and dependency directories. More commands will
-follow, each built the same way.
+developer-environment tasks. `hx clean` finds and deletes regenerable build
+and dependency directories. `hx mac-clean` finds and deletes leftovers of
+uninstalled apps and stale files in a macOS home directory.
+More commands will follow, each built the same way.
 
 - Rust stable, edition 2024, Cargo workspace (resolver 3).
 - `unsafe` is forbidden workspace-wide.
@@ -34,11 +35,14 @@ crates/hx/          binary: clap types, dispatch, rendering, prompts, exit codes
   src/main.rs         meta flags first, then config, then the command
   src/config.rs       root Config assembled from each command's section
   src/meta/           --changelog, --full-changelog, --agents-help
-  src/commands/<cmd>/ one module per command (clean: mod, render, prompt, report)
+  src/commands/<cmd>/ one module per command (clean: mod, render, report;
+                      mac_clean: mod, dirs, render, report)
+  src/ui/             shared by commands: mode table, prompts, spinner, text
   agents-help/        Markdown reference for agents, embedded in the binary
   tests/              end-to-end tests with assert_cmd
 crates/hx-core/     shared helpers: human-readable formatting, config loading
 crates/hx-clean/    domain logic of hx clean: rules, scan, filter, git guard, measure, delete
+crates/hx-mac-clean/ domain logic of hx mac-clean: locations, installed apps, scan, delete
 docs/adrs/          architecture decision records
 docs/plans/         plans and handoffs, one per user story
 CHANGELOG.md        Keep a Changelog; embedded in the binary
@@ -79,8 +83,9 @@ Every command must keep these; `hx --agents-help` promises them to users.
 1. Update `crates/hx/src/cli.rs`.
 2. Document it in `crates/hx/agents-help/` (`overview.md` for global flags
    and the command list, `<command>.md` for the command). Unit tests in
-   `src/meta/agents_help.rs` fail when a long flag, command or built-in
-   `hx clean` rule is missing from those files.
+   `src/meta/agents_help.rs` fail when a long flag, command, built-in
+   `hx clean` rule, or `hx mac-clean` kind, location or protected prefix is
+   missing from those files.
 3. For a new command: a new `crates/hx-<command>` crate, a
    `crates/hx/src/commands/<command>/` module, a `Topic` in
    `meta/agents_help.rs`, and a config section if it is configurable.
@@ -94,6 +99,10 @@ Every command must keep these; `hx --agents-help` promises them to users.
 - Never run a deleting `hx clean` (without `--dry-run`) outside a directory
   you created with `tempfile` or `mktemp -d`. It deletes permanently, and the
   machine you run on holds real projects.
+- Never run `hx mac-clean` on a real home directory. Always pass `--home` and
+  `--apps` with directories you created with `tempfile` or `mktemp -d`. It
+  deletes permanently, and on a Mac a run without them works on the owner's
+  own `~/Library`.
 - Do not change process environment variables in tests (`set_var` is
   `unsafe` in edition 2024). Pass values as arguments, or set them on the
   child process in `assert_cmd` tests.
@@ -109,7 +118,8 @@ Every command must keep these; `hx --agents-help` promises them to users.
 
 - One logical change per commit, each passing `make check` on its own.
 - Conventional Commits: `feat(clean): …`, `fix(cli): …`, `docs: …`,
-  `build: …`, `chore: …`. Scopes in use: `cli`, `core`, `clean`.
+  `build: …`, `chore: …`. Scopes in use: `cli`, `core`, `clean`,
+  `mac-clean`.
 - User-visible changes get a line under `## [Unreleased]` in `CHANGELOG.md`.
 - A release is the last commit, `release: hx X.Y.Z`, containing only the
   version in the root `Cargo.toml`, the new `CHANGELOG.md` section and
