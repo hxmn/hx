@@ -309,3 +309,144 @@ fn clean_agents_help_prints_only_clean_section() {
             .and(predicate::str::contains("## hx clean")),
     );
 }
+
+fn json_of(cmd: &mut assert_cmd::Command) -> serde_json::Value {
+    let assert = cmd.assert().success().stderr("");
+    serde_json::from_slice(&assert.get_output().stdout).unwrap()
+}
+
+#[test]
+fn json_dry_run_report() {
+    let hx = Hx::new();
+    let root = fixture();
+    let report = json_of(&mut hx.clean(root.path(), &["--dry-run", "--json"]));
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["dry_run"], true);
+    let artifacts = report["artifacts"].as_array().unwrap();
+    assert_eq!(artifacts.len(), 3);
+    assert!(artifacts.iter().all(|a| a["status"] == "would_delete"));
+    // The largest comes first; the two small ones can sort either way
+    // depending on the filesystem.
+    let first = artifacts[0]["path"].as_str().unwrap();
+    assert!(first.ends_with("fresh/target"), "{first}");
+    let mut rules: Vec<&str> = artifacts
+        .iter()
+        .map(|a| a["rule"].as_str().unwrap())
+        .collect();
+    rules.sort();
+    assert_eq!(rules, ["node", "python-venv", "rust"]);
+    assert_eq!(report["summary"]["found"], 3);
+    let venv = artifacts
+        .iter()
+        .find(|a| a["dir"] == ".venv")
+        .expect("no .venv entry");
+    assert!(venv["last_modified_unix"].is_null(), "{venv}");
+    for dir in artifact_dirs(root.path()) {
+        assert!(dir.exists(), "{} was deleted", dir.display());
+    }
+}
+
+#[test]
+fn json_yes_report() {
+    let hx = Hx::new();
+    let root = fixture();
+    let report = json_of(&mut hx.clean(root.path(), &["--yes", "--json"]));
+    assert_eq!(report["dry_run"], false);
+    let artifacts = report["artifacts"].as_array().unwrap();
+    assert!(artifacts.iter().all(|a| a["status"] == "deleted"));
+    assert_eq!(report["summary"]["deleted"], 3);
+    assert_eq!(report["summary"]["failed"], 0);
+    for dir in artifact_dirs(root.path()) {
+        assert!(!dir.exists(), "{} still exists", dir.display());
+    }
+}
+
+#[test]
+fn json_empty_tree_report() {
+    let hx = Hx::new();
+    let root = tempfile::tempdir().unwrap();
+    let report = json_of(&mut hx.clean(root.path(), &["--dry-run", "--json"]));
+    assert_eq!(report["artifacts"], serde_json::json!([]));
+    assert_eq!(report["summary"]["found"], 0);
+}
+
+#[test]
+fn json_requires_mode_flag() {
+    let hx = Hx::new();
+    let root = fixture();
+    hx.clean(root.path(), &["--json"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains(
+            "--json requires --dry-run or --yes",
+        ));
+    for dir in artifact_dirs(root.path()) {
+        assert!(dir.exists(), "{} was deleted", dir.display());
+    }
+}
+
+/// Makes `dir` read-only so its children cannot be removed, runs `f`, then
+/// restores the permissions so the temp dir can be cleaned up. Returns false
+/// when permissions are not enforced (running as root).
+#[cfg(unix)]
+fn with_read_only(dir: &Path, f: impl FnOnce()) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let enforced = fs::write(dir.join("probe"), b"").is_err();
+    if enforced {
+        f();
+    }
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+    enforced
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_deletion_is_reported_and_exits_1() {
+    let hx = Hx::new();
+    let root = fixture();
+    let r = root.path();
+    let ran = with_read_only(&r.join("stale"), || {
+        let assert = hx.clean(r, &["--yes"]).assert().code(1);
+        let output = assert.get_output();
+        let out = String::from_utf8_lossy(&output.stdout);
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(out.contains("Deleted 2 directories"), "{out}");
+        assert!(out.contains("; 1 failed."), "{out}");
+        assert!(err.contains("error: cannot delete"), "{err}");
+        assert!(err.contains("node_modules"), "{err}");
+    });
+    if !ran {
+        eprintln!("permissions not enforced; skipping");
+        return;
+    }
+    assert!(r.join("stale/node_modules").exists());
+    assert!(!r.join("fresh/target").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_deletion_in_json_report() {
+    let hx = Hx::new();
+    let root = fixture();
+    let r = root.path();
+    with_read_only(&r.join("stale"), || {
+        let assert = hx
+            .clean(r, &["--yes", "--json"])
+            .assert()
+            .code(1)
+            .stderr("");
+        let report: serde_json::Value =
+            serde_json::from_slice(&assert.get_output().stdout).unwrap();
+        assert_eq!(report["summary"]["failed"], 1);
+        assert_eq!(report["summary"]["deleted"], 2);
+        let failed = report["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["status"] == "failed")
+            .expect("no failed entry");
+        assert_eq!(failed["dir"], "node_modules");
+        assert!(failed["error"].is_string(), "{failed}");
+    });
+}

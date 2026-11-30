@@ -2,6 +2,7 @@
 
 mod prompt;
 mod render;
+mod report;
 
 use std::fs;
 use std::io::{self, IsTerminal, Write};
@@ -18,6 +19,7 @@ use crate::cli::{CleanArgs, usage_error};
 use crate::config::Config;
 use prompt::{Selection, TerminalPrompter};
 use render::{RenderContext, plural};
+use report::{Outcome, Report, ReportInput};
 
 /// What happens after the listing.
 #[derive(Debug, PartialEq, Eq)]
@@ -28,11 +30,18 @@ enum Mode {
 }
 
 /// The mode table of plan 4.2. `Err` is a usage error message.
-fn resolve_mode(dry_run: bool, yes: bool, all_terminals: bool) -> Result<Mode, &'static str> {
+fn resolve_mode(
+    dry_run: bool,
+    yes: bool,
+    json: bool,
+    all_terminals: bool,
+) -> Result<Mode, &'static str> {
     if dry_run {
         Ok(Mode::DryRun)
     } else if yes {
         Ok(Mode::DeleteAll)
+    } else if json {
+        Err("--json requires --dry-run or --yes")
     } else if all_terminals {
         Ok(Mode::Interactive)
     } else {
@@ -46,8 +55,12 @@ fn all_terminals() -> bool {
 }
 
 pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
-    let mode = resolve_mode(args.dry_run, args.yes, all_terminals())
+    let mode = resolve_mode(args.dry_run, args.yes, args.json, all_terminals())
         .unwrap_or_else(|message| usage_error(message));
+    // With --json, stdout carries only the report and stderr only fatal
+    // errors.
+    let human = !args.json;
+    let show_progress = human && io::stderr().is_terminal();
 
     let rules = RuleSet::from_config(&config.clean)?;
     let roots = if args.paths.is_empty() {
@@ -59,7 +72,6 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
         hidden: args.hidden,
         exclude: default_excludes(),
     };
-    let show_progress = io::stderr().is_terminal();
     let progress = spinner(show_progress, "Scanning for projects…".to_string());
     let discovery = discover(&roots, &rules, &opts);
     progress.finish_and_clear();
@@ -96,25 +108,24 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
         home: home.as_deref(),
     };
 
-    if artifacts.is_empty() {
-        println!("Nothing to clean.");
-        print_notes(&skipped, git_missing, &discovery.warnings, &ctx);
-        return Ok(ExitCode::SUCCESS);
-    }
     let table = render::table(&artifacts, &ctx);
-    println!("{}", table.header);
-    for row in &table.rows {
-        println!("{row}");
-    }
-    println!();
-    println!("{}", render::found_line(&artifacts));
-    print_notes(&skipped, git_missing, &discovery.warnings, &ctx);
-
-    let selected: Vec<usize> = match mode {
-        Mode::DryRun => {
-            println!("Dry run: nothing deleted.");
+    if human {
+        if artifacts.is_empty() {
+            println!("Nothing to clean.");
+            print_notes(&skipped, git_missing, &discovery.warnings, &ctx);
             return Ok(ExitCode::SUCCESS);
         }
+        println!("{}", table.header);
+        for row in &table.rows {
+            println!("{row}");
+        }
+        println!();
+        println!("{}", render::found_line(&artifacts));
+        print_notes(&skipped, git_missing, &discovery.warnings, &ctx);
+    }
+
+    let selected: Vec<usize> = match mode {
+        Mode::DryRun => Vec::new(),
         Mode::DeleteAll => (0..artifacts.len()).collect(),
         Mode::Interactive => {
             io::stdout().flush()?;
@@ -129,9 +140,7 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
         }
     };
 
-    let mut deleted = 0;
-    let mut deleted_bytes = 0;
-    let mut failed = 0;
+    let mut outcomes = vec![Outcome::WouldDelete; artifacts.len()];
     let progress = spinner(show_progress, String::new());
     for (done, &index) in selected.iter().enumerate() {
         let artifact = &artifacts[index];
@@ -141,22 +150,44 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
             selected.len(),
             ctx.path(&artifact.path)
         ));
-        match hx_clean::delete(artifact) {
-            Ok(()) => {
-                deleted += 1;
-                deleted_bytes += artifact.size_bytes;
-            }
+        outcomes[index] = match hx_clean::delete(artifact) {
+            Ok(()) => Outcome::Deleted,
             Err(err) => {
-                failed += 1;
-                progress.suspend(|| {
-                    eprintln!("error: cannot delete {}: {err}", ctx.path(&artifact.path));
-                });
+                if human {
+                    progress.suspend(|| {
+                        eprintln!("error: cannot delete {}: {err}", ctx.path(&artifact.path));
+                    });
+                }
+                Outcome::Failed(err.to_string())
             }
-        }
+        };
     }
     progress.finish_and_clear();
-    println!("{}", render::deleted_line(deleted, deleted_bytes, failed));
-    Ok(if failed == 0 {
+
+    let report = Report::new(&ReportInput {
+        dry_run: mode == Mode::DryRun,
+        roots: &discovery.roots,
+        git_missing,
+        artifacts: &artifacts,
+        outcomes: &outcomes,
+        skipped: &skipped,
+        warnings: &discovery.warnings,
+        now,
+    });
+    if human {
+        if mode == Mode::DryRun {
+            println!("Dry run: nothing deleted.");
+        } else {
+            let summary = &report.summary;
+            println!(
+                "{}",
+                render::deleted_line(summary.deleted, summary.deleted_bytes, summary.failed)
+            );
+        }
+    } else {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    }
+    Ok(if report.summary.failed == 0 {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)
@@ -235,29 +266,49 @@ mod tests {
     #[test]
     fn dry_run_mode() {
         for terminal in [false, true] {
-            assert_eq!(resolve_mode(true, false, terminal), Ok(Mode::DryRun));
+            for json in [false, true] {
+                assert_eq!(resolve_mode(true, false, json, terminal), Ok(Mode::DryRun));
+            }
         }
     }
 
     #[test]
     fn yes_mode() {
         for terminal in [false, true] {
-            assert_eq!(resolve_mode(false, true, terminal), Ok(Mode::DeleteAll));
+            for json in [false, true] {
+                assert_eq!(
+                    resolve_mode(false, true, json, terminal),
+                    Ok(Mode::DeleteAll)
+                );
+            }
         }
     }
 
     #[test]
     fn terminal_without_flags_is_interactive() {
-        assert_eq!(resolve_mode(false, false, true), Ok(Mode::Interactive));
+        assert_eq!(
+            resolve_mode(false, false, false, true),
+            Ok(Mode::Interactive)
+        );
     }
 
     #[test]
     fn no_terminal_without_flags_is_usage_error() {
-        let message = resolve_mode(false, false, false).unwrap_err();
+        let message = resolve_mode(false, false, false, false).unwrap_err();
         assert!(
             message.starts_with("not running in a terminal"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn json_without_mode_flag_is_usage_error() {
+        for terminal in [false, true] {
+            assert_eq!(
+                resolve_mode(false, false, true, terminal),
+                Err("--json requires --dry-run or --yes")
+            );
+        }
     }
 
     #[test]

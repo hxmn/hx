@@ -68,6 +68,10 @@ pub struct CleanArgs {
     #[arg(short = 'y', long)]
     pub yes: bool,
 
+    /// Print one JSON report on stdout (requires --dry-run or --yes)
+    #[arg(long)]
+    pub json: bool,
+
     /// Also search inside hidden directories (names starting with a dot)
     #[arg(long)]
     pub hidden: bool,

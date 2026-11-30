@@ -8,7 +8,7 @@ Deletion is permanent; there is no trash and no undo.
 ### Synopsis
 
 ```
-hx clean [PATH]... [--older-than <AGE>] [--hidden] [--dry-run | --yes]
+hx clean [PATH]... [--older-than <AGE>] [--hidden] [--dry-run | --yes] [--json]
 ```
 
 ### Arguments and flags
@@ -19,6 +19,7 @@ hx clean [PATH]... [--older-than <AGE>] [--hidden] [--dry-run | --yes]
 | `--older-than <AGE>` | Keep only projects last modified at least AGE ago. AGE is a whole number and a unit: `d` days, `w` weeks, `m` months (30 days), `y` years (365 days). Examples: `30d`, `8w`, `6m`, `1y`. Note that `m` is months, not minutes. |
 | `--dry-run`, `-n` | List what would be deleted. Deletes nothing. |
 | `--yes`, `-y` | Delete everything listed, without asking. Cannot be combined with `--dry-run`. |
+| `--json` | Print one JSON report on stdout instead of the table. Requires `--dry-run` or `--yes`. |
 | `--hidden` | Also search inside hidden directories. Off by default so tool-managed trees such as `~/.cache` or `~/.nvm` are left alone. |
 
 Outside a terminal, one of `--dry-run` or `--yes` is required. Without it the
@@ -26,8 +27,8 @@ command exits with code 2 and deletes nothing.
 
 ### Workflow for agents
 
-1. List: `hx clean <PATH> --dry-run`
-2. Read the listed rows. Narrow the listing with `PATH` and
+1. List: `hx clean <PATH> --dry-run --json`
+2. Read `artifacts` in the report. Narrow the listing with `PATH` and
    `--older-than` until it contains only what should be deleted. There is no
    flag for choosing single directories; to target one project, pass that
    project's directory as `PATH`.
@@ -82,6 +83,47 @@ unknown, and the project never passes `--older-than`.
 Sizes are disk usage, not apparent file size. Files hard-linked from
 elsewhere (pnpm, uv) are counted in full, so the space actually freed can be
 smaller than reported.
+
+### JSON report
+
+```json
+{
+  "schema_version": 1,
+  "dry_run": true,
+  "roots": ["/home/u/sources"],
+  "git_available": true,
+  "artifacts": [
+    {
+      "path": "/home/u/sources/foo/target",
+      "project": "/home/u/sources/foo",
+      "dir": "target",
+      "rule": "rust",
+      "size_bytes": 13314398618,
+      "last_modified_unix": 1764000000,
+      "age_days": 371,
+      "status": "would_delete",
+      "error": null
+    }
+  ],
+  "skipped": [
+    { "path": "/home/u/sources/legacy/build", "reason": "git_tracked", "detail": null }
+  ],
+  "warnings": [
+    { "path": "/home/u/sources/locked", "message": "Permission denied (os error 13)" }
+  ],
+  "summary": { "found": 1, "found_bytes": 13314398618, "deleted": 0, "deleted_bytes": 0, "failed": 0 }
+}
+```
+
+- `artifacts` is sorted by `size_bytes`, largest first.
+- `status` is `would_delete` in a dry run, otherwise `deleted` or `failed`;
+  `error` holds the reason for `failed`.
+- `last_modified_unix` and `age_days` are `null` when the age is unknown.
+- `skipped[].reason` is `git_tracked` or `git_check_failed`.
+- `warnings` lists directories that could not be read during the scan.
+- `git_available` is `false` when git could not be started; the tracked-file
+  check was then not applied.
+- The exit code is 1 when `summary.failed` is greater than 0.
 
 ### Configuration
 
