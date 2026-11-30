@@ -21,7 +21,8 @@ hx clean [PATH]... [--older-than <AGE>] [--hidden] [--dry-run | --yes]
 | `--yes`, `-y` | Delete everything listed, without asking. Cannot be combined with `--dry-run`. |
 | `--hidden` | Also search inside hidden directories. Off by default so tool-managed trees such as `~/.cache` or `~/.nvm` are left alone. |
 
-One of `--dry-run` or `--yes` is required.
+Outside a terminal, one of `--dry-run` or `--yes` is required. Without it the
+command exits with code 2 and deletes nothing.
 
 ### Workflow for agents
 

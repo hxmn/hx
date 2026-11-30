@@ -1,8 +1,10 @@
 //! `hx clean`: the pipeline of plan section 4.2.
 
+mod prompt;
 mod render;
 
 use std::fs;
+use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::SystemTime;
@@ -14,6 +16,7 @@ use hx_clean::{
 
 use crate::cli::{CleanArgs, usage_error};
 use crate::config::Config;
+use prompt::{Selection, TerminalPrompter};
 use render::{RenderContext, plural};
 
 /// What happens after the listing.
@@ -21,21 +24,30 @@ use render::{RenderContext, plural};
 enum Mode {
     DryRun,
     DeleteAll,
+    Interactive,
 }
 
 /// The mode table of plan 4.2. `Err` is a usage error message.
-fn resolve_mode(dry_run: bool, yes: bool) -> Result<Mode, &'static str> {
+fn resolve_mode(dry_run: bool, yes: bool, all_terminals: bool) -> Result<Mode, &'static str> {
     if dry_run {
         Ok(Mode::DryRun)
     } else if yes {
         Ok(Mode::DeleteAll)
+    } else if all_terminals {
+        Ok(Mode::Interactive)
     } else {
-        Err("pass --dry-run to list or --yes to delete without asking")
+        Err("not running in a terminal: pass --dry-run to list or --yes to delete without asking")
     }
 }
 
+/// hx prompts only when stdin, stdout and stderr are all terminals.
+fn all_terminals() -> bool {
+    io::stdin().is_terminal() && io::stdout().is_terminal() && io::stderr().is_terminal()
+}
+
 pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
-    let mode = resolve_mode(args.dry_run, args.yes).unwrap_or_else(|message| usage_error(message));
+    let mode = resolve_mode(args.dry_run, args.yes, all_terminals())
+        .unwrap_or_else(|message| usage_error(message));
 
     let rules = RuleSet::from_config(&config.clean)?;
     let roots = if args.paths.is_empty() {
@@ -92,6 +104,17 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
         Mode::DeleteAll => (0..artifacts.len()).collect(),
+        Mode::Interactive => {
+            io::stdout().flush()?;
+            match prompt::select(&mut TerminalPrompter, &artifacts, &table.rows)? {
+                Selection::Delete(indices) => indices,
+                Selection::Cancelled => {
+                    println!("Nothing deleted.");
+                    return Ok(ExitCode::SUCCESS);
+                }
+                Selection::Interrupted => return Ok(ExitCode::from(130)),
+            }
+        }
     };
 
     let mut deleted = 0;
@@ -178,17 +201,30 @@ mod tests {
 
     #[test]
     fn dry_run_mode() {
-        assert_eq!(resolve_mode(true, false), Ok(Mode::DryRun));
+        for terminal in [false, true] {
+            assert_eq!(resolve_mode(true, false, terminal), Ok(Mode::DryRun));
+        }
     }
 
     #[test]
     fn yes_mode() {
-        assert_eq!(resolve_mode(false, true), Ok(Mode::DeleteAll));
+        for terminal in [false, true] {
+            assert_eq!(resolve_mode(false, true, terminal), Ok(Mode::DeleteAll));
+        }
     }
 
     #[test]
-    fn no_mode_flag_is_usage_error() {
-        assert!(resolve_mode(false, false).is_err());
+    fn terminal_without_flags_is_interactive() {
+        assert_eq!(resolve_mode(false, false, true), Ok(Mode::Interactive));
+    }
+
+    #[test]
+    fn no_terminal_without_flags_is_usage_error() {
+        let message = resolve_mode(false, false, false).unwrap_err();
+        assert!(
+            message.starts_with("not running in a terminal"),
+            "{message}"
+        );
     }
 
     #[test]

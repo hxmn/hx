@@ -20,6 +20,7 @@ serde = { version = "1", features = ["derive"] }
 toml = "1.2"
 rayon = "1.12"
 anyhow = "1"
+inquire = "0.9"
 hx-core = { path = "crates/hx-core" }
 hx-clean = { path = "crates/hx-clean" }
 tempfile = "3.27"

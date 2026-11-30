@@ -141,10 +141,13 @@ fn hidden_flag_enters_hidden_directories() {
 }
 
 #[test]
-fn no_mode_flag_is_usage_error() {
+fn without_terminal_requires_a_mode_flag() {
     let hx = Hx::new();
     let root = fixture();
-    hx.clean(root.path(), &[]).assert().code(2);
+    hx.clean(root.path(), &[])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("not running in a terminal"));
     for dir in artifact_dirs(root.path()) {
         assert!(dir.exists(), "{} was deleted", dir.display());
     }
