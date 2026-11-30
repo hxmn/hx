@@ -4,6 +4,7 @@ pub mod apps;
 pub mod bundle_id;
 pub mod locations;
 pub mod model;
+pub mod survey;
 
 pub use apps::{InstalledApps, discover_apps};
 pub use bundle_id::{BundleId, vendor_of};
@@ -12,3 +13,4 @@ pub use locations::{
     is_protected,
 };
 pub use model::{Item, Kind, ScanWarning};
+pub use survey::{Survey, is_older_than, survey};
