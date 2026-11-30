@@ -32,3 +32,10 @@ the machine-oriented reference; `hx --help` is the version for people.
 | `--version`, `-V` | Prints `hx <version>`. |
 | `--changelog` | Changelog entry for the running version, as Markdown. |
 | `--full-changelog` | The complete changelog, as Markdown. |
+| `--config <FILE>` | Config file to use; also read from `HX_CONFIG`. Default: `$XDG_CONFIG_HOME/hx/config.toml`, else `~/.config/hx/config.toml`. A missing default file is fine; a missing named file is an error. |
+
+## Commands
+
+| Command | Purpose |
+|---------|---------|
+| `hx clean` | Find and delete regenerable build and dependency directories. |

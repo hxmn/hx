@@ -1,38 +1,53 @@
 mod cli;
+mod commands;
+mod config;
 mod meta;
 
 use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser};
 
-use cli::Cli;
+use cli::{Cli, Command};
 use meta::agents_help::Topic;
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    match run(Cli::parse()) {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     if cli.agents_help {
-        print!("{}", meta::agents_help::render(Topic::Overview));
-        return ExitCode::SUCCESS;
+        let topic = match cli.command {
+            Some(Command::Clean(_)) => Topic::Clean,
+            None => Topic::Overview,
+        };
+        print!("{}", meta::agents_help::render(topic));
+        return Ok(ExitCode::SUCCESS);
     }
     if cli.changelog {
         let version = env!("CARGO_PKG_VERSION");
-        return match meta::changelog::current(meta::changelog::CHANGELOG, version) {
-            Some(entry) => {
-                println!("{entry}");
-                ExitCode::SUCCESS
-            }
-            None => {
-                eprintln!("error: the changelog has no entry for this version");
-                ExitCode::from(1)
-            }
-        };
+        let entry = meta::changelog::current(meta::changelog::CHANGELOG, version)
+            .ok_or_else(|| anyhow::anyhow!("the changelog has no entry for this version"))?;
+        println!("{entry}");
+        return Ok(ExitCode::SUCCESS);
     }
     if cli.full_changelog {
         print!("{}", meta::changelog::CHANGELOG);
-        return ExitCode::SUCCESS;
+        return Ok(ExitCode::SUCCESS);
     }
-    // Flags were given but no command: show help on stderr and exit 2, the
-    // same as clap does for no arguments at all.
-    eprint!("{}", Cli::command().render_help());
-    ExitCode::from(2)
+    let Some(command) = cli.command else {
+        // Flags were given but no command: show help on stderr and exit 2,
+        // the same as clap does for no arguments at all.
+        eprint!("{}", Cli::command().render_help());
+        return Ok(ExitCode::from(2));
+    };
+    let config = config::load(cli.config.as_deref())?;
+    match command {
+        Command::Clean(args) => commands::clean::run(&args, &config),
+    }
 }
