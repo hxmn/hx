@@ -10,7 +10,7 @@ permanent; there is no trash and no undo.
 
 ```
 hx mac-clean [--kind <KIND>[,<KIND>]...] [--older-than <AGE>] [--min-size <SIZE>]
-             [--home <DIR> --apps <DIR>...] [--dry-run | --yes]
+             [--home <DIR> --apps <DIR>...] [--dry-run | --yes] [--json]
 ```
 
 ### Arguments and flags
@@ -24,6 +24,7 @@ hx mac-clean [--kind <KIND>[,<KIND>]...] [--older-than <AGE>] [--min-size <SIZE>
 | `--apps <DIR>` | Search DIR for installed apps. Repeatable. When given, only these directories are searched; `/Applications`, `~/Applications` and the config file's `app_dirs` are not. Each DIR must exist. |
 | `--dry-run`, `-n` | List what would be deleted. Deletes nothing. |
 | `--yes`, `-y` | Delete everything listed, without asking. Cannot be combined with `--dry-run`. |
+| `--json` | Print one JSON report on stdout instead of the table. Requires `--dry-run` or `--yes`. |
 
 Outside a terminal, one of `--dry-run` or `--yes` is required. Without it the
 command exits with code 2 and deletes nothing.
@@ -34,10 +35,11 @@ directory mounted from another machine.
 
 ### Workflow for agents
 
-1. List: `hx mac-clean --dry-run`
-2. Read the listing. Narrow it with `--kind`, `--older-than` and `--min-size`
-   until it contains only what should go. There is no flag for choosing
-   single items; to keep one, add its name to `ignore` in the config file.
+1. List: `hx mac-clean --dry-run --json`
+2. Read `items` in the report. Narrow the listing with `--kind`,
+   `--older-than` and `--min-size` until it contains only what should go.
+   There is no flag for choosing single items; to keep one, add its name to
+   `ignore` in the config file.
 3. Delete: run the same command with `--yes` in place of `--dry-run`.
 
 Do not run `hx mac-clean --yes` unless the user asked you to clean their Mac.
@@ -98,7 +100,8 @@ An entry is listed as `leftover` when all of these hold:
    is never a leftover.
 4. Nothing that carries an identifier of that vendor was modified for at
    least `--older-than`. One recent change holds back every leftover of the
-   vendor. The number held back is printed in a note on stderr.
+   vendor. The number held back is printed in a note on stderr and is
+   `summary.fresh_leftovers` in the JSON report.
 
 Data stored under an app's display name (`~/Library/Application Support/Editor`)
 is not recognised and stays.
@@ -120,8 +123,9 @@ for longer than `--older-than` looks uninstalled. Add its directory to
   `net.java.` or `com.oracle.`. They belong to macOS or to runtimes that have
   no app bundle.
 - Names in `ignore` in the config file.
-- Entries that could not be read completely. They are counted in a warning.
-  On macOS the terminal may need Full Disk Access to read all of `~/Library`.
+- Entries that could not be read completely. They are counted in a warning
+  and listed under `warnings` in the JSON report. On macOS the terminal may
+  need Full Disk Access to read all of `~/Library`.
 
 ### Deletion
 
@@ -143,6 +147,48 @@ first. `MODIFIED` is the newest modification time inside the item; for a
 leftover it is the newest one among everything of the same vendor. Paths are
 shown relative to the scanned home directory, as `~/...`. Sizes are disk
 usage, not apparent file size.
+
+### JSON report
+
+```json
+{
+  "schema_version": 1,
+  "dry_run": false,
+  "home": "/Users/u",
+  "app_dirs": ["/Applications", "/Users/u/Applications"],
+  "apps_found": 87,
+  "kinds": ["leftover", "cache", "log", "xcode", "installer"],
+  "leftovers_searched": true,
+  "items": [
+    {
+      "path": "/Users/u/Library/Application Support/com.example.Editor",
+      "kind": "leftover",
+      "bundle_id": "com.example.Editor",
+      "size_bytes": 734003200,
+      "last_modified_unix": 1767900000,
+      "age_days": 371,
+      "status": "deleted",
+      "error": null
+    }
+  ],
+  "warnings": [
+    { "path": "/Users/u/Library/Containers/com.example.Old", "message": "unreadable entries: 2" }
+  ],
+  "summary": { "found": 1, "found_bytes": 734003200, "deleted": 1, "deleted_bytes": 734003200, "failed": 0, "fresh_leftovers": 0 }
+}
+```
+
+- `items` is sorted by `size_bytes`, largest first.
+- `status` is `would_delete` in a dry run, otherwise `deleted` or `failed`;
+  `error` holds the reason for `failed`.
+- `bundle_id` is set for leftovers and `null` for the other kinds.
+- `last_modified_unix` and `age_days` are `null` when the time is unknown.
+- `kinds` lists the kinds that were searched.
+- `leftovers_searched` is `false` when the `leftover` kind was not searched:
+  it was not among `kinds`, or `apps_found` is 0.
+- `warnings` lists what could not be read; those entries are not in `items`.
+- `summary.fresh_leftovers` counts leftovers held back by rule 4 above.
+- The exit code is 1 when `summary.failed` is greater than 0.
 
 ### Configuration
 

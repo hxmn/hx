@@ -522,6 +522,133 @@ fn mac_clean_agents_help_prints_only_its_section() {
     );
 }
 
+fn json_of(cmd: &mut assert_cmd::Command) -> serde_json::Value {
+    let assert = cmd.assert().success().stderr("");
+    serde_json::from_slice(&assert.get_output().stdout).unwrap()
+}
+
+#[test]
+fn json_dry_run_report() {
+    let hx = Hx::new();
+    let fixture = fixture();
+    let report = json_of(&mut hx.mac_clean(&fixture, &["--dry-run", "--json"]));
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["dry_run"], true);
+    assert_eq!(report["apps_found"], 1);
+    assert_eq!(report["leftovers_searched"], true);
+    let home = fs::canonicalize(fixture.home()).unwrap();
+    assert_eq!(report["home"], home.to_string_lossy().as_ref());
+
+    let items = report["items"].as_array().unwrap();
+    assert_eq!(items.len(), 7);
+    assert!(items.iter().all(|item| item["status"] == "would_delete"));
+    // The largest comes first.
+    let first = items[0]["path"].as_str().unwrap();
+    assert!(first.ends_with("DerivedData/Proj-abc"), "{first}");
+    let mut kinds: Vec<&str> = items
+        .iter()
+        .map(|item| item["kind"].as_str().unwrap())
+        .collect();
+    kinds.sort();
+    assert_eq!(
+        kinds,
+        [
+            "cache",
+            "installer",
+            "leftover",
+            "leftover",
+            "leftover",
+            "log",
+            "xcode"
+        ]
+    );
+    for item in items {
+        let expected = if item["kind"] == "leftover" {
+            serde_json::json!("com.gone.editor")
+        } else {
+            serde_json::Value::Null
+        };
+        assert_eq!(item["bundle_id"], expected, "{item}");
+        assert!(item["age_days"].as_u64().unwrap() >= 399, "{item}");
+    }
+    assert_eq!(report["summary"]["found"], 7);
+    assert_eq!(report["summary"]["deleted"], 0);
+    assert_all_in_place(&fixture);
+}
+
+#[test]
+fn json_yes_report() {
+    let hx = Hx::new();
+    let fixture = fixture();
+    let report = json_of(&mut hx.mac_clean(&fixture, &["--yes", "--json"]));
+    assert_eq!(report["dry_run"], false);
+    let items = report["items"].as_array().unwrap();
+    assert_eq!(items.len(), 7);
+    assert!(items.iter().all(|item| item["status"] == "deleted"));
+    for item in items {
+        assert!(
+            !Path::new(item["path"].as_str().unwrap()).exists(),
+            "{item}"
+        );
+    }
+    assert_eq!(report["summary"]["deleted"], 7);
+    assert_eq!(report["summary"]["failed"], 0);
+    for path in KEPT {
+        assert!(fixture.home().join(path).exists(), "{path} is gone");
+    }
+}
+
+#[test]
+fn json_report_carries_what_the_notes_say() {
+    let hx = Hx::new();
+    let fixture = fixture();
+    write(&fixture.library().join("Caches/com.gone.helper/blob"), 100);
+    let report =
+        json_of(&mut hx.mac_clean(&fixture, &["--kind", "leftover,log", "--dry-run", "--json"]));
+    assert_eq!(report["kinds"], serde_json::json!(["leftover", "log"]));
+    assert_eq!(report["summary"]["fresh_leftovers"], 3);
+    assert_eq!(report["summary"]["found"], 1);
+
+    let empty = fixture.tmp.path().join("no-apps");
+    fs::create_dir(&empty).unwrap();
+    let mut cmd = hx.cmd();
+    cmd.arg("mac-clean")
+        .arg("--home")
+        .arg(fixture.home())
+        .arg("--apps")
+        .arg(&empty)
+        .args(["--dry-run", "--json"]);
+    let report = json_of(&mut cmd);
+    assert_eq!(report["apps_found"], 0);
+    assert_eq!(report["leftovers_searched"], false);
+}
+
+#[test]
+fn json_empty_home_report() {
+    let hx = Hx::new();
+    let fixture = Fixture {
+        tmp: tempfile::tempdir().unwrap(),
+    };
+    fs::create_dir_all(fixture.library()).unwrap();
+    write_app(&fixture.apps(), "Player.app", "com.kept.player");
+    let report = json_of(&mut hx.mac_clean(&fixture, &["--yes", "--json"]));
+    assert_eq!(report["items"], serde_json::json!([]));
+    assert_eq!(report["summary"]["found"], 0);
+}
+
+#[test]
+fn json_requires_mode_flag() {
+    let hx = Hx::new();
+    let fixture = fixture();
+    hx.mac_clean(&fixture, &["--json"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains(
+            "--json requires --dry-run or --yes",
+        ));
+    assert_all_in_place(&fixture);
+}
+
 /// Makes `dir` read-only so its entries cannot be removed, runs `f`, then
 /// restores the permissions so the temp dir can be cleaned up. Returns false
 /// when permissions are not enforced (running as root).
@@ -567,4 +694,31 @@ fn failed_deletion_is_reported_and_exits_1() {
             .join("Preferences/com.gone.editor.plist")
             .exists()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_deletion_in_json_report() {
+    let hx = Hx::new();
+    let fixture = fixture();
+    let old_app = fixture.library().join("Logs/OldApp");
+    with_read_only(&old_app, || {
+        let assert = hx
+            .mac_clean(&fixture, &["--yes", "--json"])
+            .assert()
+            .code(1)
+            .stderr("");
+        let report: serde_json::Value =
+            serde_json::from_slice(&assert.get_output().stdout).unwrap();
+        assert_eq!(report["summary"]["failed"], 1);
+        assert_eq!(report["summary"]["deleted"], 6);
+        let failed = report["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["status"] == "failed")
+            .expect("no failed entry");
+        assert_eq!(failed["kind"], "log");
+        assert!(failed["error"].is_string(), "{failed}");
+    });
 }

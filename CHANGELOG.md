@@ -21,6 +21,8 @@ All notable changes to hx are documented in this file. The format follows
   `30d`) and `--min-size <SIZE>` (default `1M`) set what is old enough and
   large enough to list.
 - `--dry-run` lists without deleting; `--yes` deletes without asking.
+- `--json` prints a machine-readable report, together with `--dry-run` or
+  `--yes`.
 - `--home <DIR>` and `--apps <DIR>` point the command at another home
   directory and other app directories. Systems other than macOS require
   them.

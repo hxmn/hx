@@ -20,7 +20,7 @@ use crate::ui::progress::spinner;
 use crate::ui::prompt::{self, Selection, TerminalPrompter, Wording};
 use crate::ui::text::{RenderContext, plural};
 use dirs::{DirInputs, Dirs};
-use report::{Outcome, Summary};
+use report::{Outcome, Report, ReportInput};
 
 /// The nouns of the questions `hx mac-clean` asks.
 const WORDING: Wording = Wording {
@@ -30,7 +30,7 @@ const WORDING: Wording = Wording {
 };
 
 pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
-    let mode = resolve_mode(args.dry_run, args.yes, false, all_terminals())
+    let mode = resolve_mode(args.dry_run, args.yes, args.json, all_terminals())
         .unwrap_or_else(|message| usage_error(message));
     let Dirs {
         home,
@@ -43,7 +43,10 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
         config_app_dirs: &config.mac_clean.app_dirs,
     })
     .unwrap_or_else(|message| usage_error(message));
-    let show_progress = io::stderr().is_terminal();
+    // With --json, stdout carries only the report and stderr only fatal
+    // errors.
+    let human = !args.json;
+    let show_progress = human && io::stderr().is_terminal();
 
     let kinds = effective_kinds(&args.kinds, config.mac_clean.enabled_kinds()?);
     let home =
@@ -89,19 +92,21 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
 
     let items = &found.items;
     let table = render::table(items, &ctx);
-    if items.is_empty() {
-        println!("Nothing to clean.");
+    if human {
+        if items.is_empty() {
+            println!("Nothing to clean.");
+            print_notes(&notes);
+            return Ok(ExitCode::SUCCESS);
+        }
+        println!("{}", table.header);
+        for row in &table.rows {
+            println!("{row}");
+        }
+        println!();
+        let total: u64 = items.iter().map(|item| item.size_bytes).sum();
+        println!("{}", render::found_line(items.len(), total));
         print_notes(&notes);
-        return Ok(ExitCode::SUCCESS);
     }
-    println!("{}", table.header);
-    for row in &table.rows {
-        println!("{row}");
-    }
-    println!();
-    let total: u64 = items.iter().map(|item| item.size_bytes).sum();
-    println!("{}", render::found_line(items.len(), total));
-    print_notes(&notes);
 
     let selected: Vec<usize> = match mode {
         Mode::DryRun => Vec::new(),
@@ -134,17 +139,34 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
         outcomes[index] = match hx_mac_clean::delete(&home, &item.path) {
             Ok(()) => Outcome::Deleted,
             Err(err) => {
-                progress.suspend(|| {
-                    eprintln!("error: cannot delete {}: {err}", ctx.path(&item.path));
-                });
+                if human {
+                    progress.suspend(|| {
+                        eprintln!("error: cannot delete {}: {err}", ctx.path(&item.path));
+                    });
+                }
                 Outcome::Failed(err.to_string())
             }
         };
     }
     progress.finish_and_clear();
 
-    let summary = Summary::new(items, &outcomes, found.fresh_leftovers);
-    if mode == Mode::DryRun {
+    let report = Report::new(&ReportInput {
+        dry_run: mode == Mode::DryRun,
+        home: &home,
+        app_dirs: &app_dirs,
+        apps_found: apps.bundles(),
+        kinds: &kinds,
+        leftovers_searched: found.leftovers_searched,
+        items,
+        outcomes: &outcomes,
+        warnings: &found.warnings,
+        fresh_leftovers: found.fresh_leftovers,
+        now,
+    });
+    let summary = &report.summary;
+    if !human {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else if mode == Mode::DryRun {
         println!("Dry run: nothing deleted.");
     } else {
         println!(
