@@ -68,6 +68,34 @@ pub fn parse_age(text: &str) -> Result<Duration, ParseAgeError> {
     Ok(Duration::from_secs(seconds))
 }
 
+/// A size string that is not a whole number of bytes, or a whole number
+/// followed by `K`, `M` or `G`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "invalid size \"{0}\": expected a whole number of bytes, or a whole number \
+     followed by K, M or G, for example 500K, 1M or 2G"
+)]
+pub struct ParseSizeError(pub String);
+
+/// Parses `4096` (bytes), `500K` (KiB), `1M` (MiB) or `2G` (GiB).
+pub fn parse_size(text: &str) -> Result<u64, ParseSizeError> {
+    let error = || ParseSizeError(text.to_string());
+    let (number, multiplier): (&str, u64) = match text.as_bytes().last() {
+        Some(b'K') => (&text[..text.len() - 1], 1 << 10),
+        Some(b'M') => (&text[..text.len() - 1], 1 << 20),
+        Some(b'G') => (&text[..text.len() - 1], 1 << 30),
+        _ => (text, 1),
+    };
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(error());
+    }
+    number
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(multiplier))
+        .ok_or_else(error)
+}
+
 /// Shows `path` relative to `cwd` when it lies inside it, else with the home
 /// directory shortened to `~`, else as is.
 pub fn display_path(path: &Path, cwd: Option<&Path>, home: Option<&Path>) -> String {
@@ -173,6 +201,52 @@ mod tests {
             parse_age("6x").unwrap_err().to_string(),
             "invalid age \"6x\": expected a whole number followed by d, w, m or y, \
              for example 30d, 8w, 6m or 1y"
+        );
+    }
+
+    #[test]
+    fn parse_size_table() {
+        const KIB: u64 = 1024;
+        let ok = [
+            ("0", 0),
+            ("4096", 4096),
+            ("500K", 500 * KIB),
+            ("1M", KIB * KIB),
+            ("2G", 2 * KIB * KIB * KIB),
+            ("0M", 0),
+        ];
+        for (text, bytes) in ok {
+            assert_eq!(parse_size(text), Ok(bytes), "text = {text:?}");
+        }
+        let bad = [
+            "",
+            "K",
+            "1k",
+            "1m",
+            "1MB",
+            "1.5G",
+            "-1M",
+            " 1M",
+            "1 M",
+            "1T",
+            "99999999999999999999",
+            "99999999999999999G",
+        ];
+        for text in bad {
+            assert_eq!(
+                parse_size(text),
+                Err(ParseSizeError(text.to_string())),
+                "text = {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_size_error_message() {
+        assert_eq!(
+            parse_size("1k").unwrap_err().to_string(),
+            "invalid size \"1k\": expected a whole number of bytes, or a whole number \
+             followed by K, M or G, for example 500K, 1M or 2G"
         );
     }
 
