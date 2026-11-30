@@ -221,6 +221,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hx-clean"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "tempfile",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "hx-core"
 version = "0.0.0"
 dependencies = [
