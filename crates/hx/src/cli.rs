@@ -7,7 +7,15 @@ use clap::Parser;
     about = "Hyper eXperience: automation for routine developer-environment tasks",
     arg_required_else_help = true
 )]
-pub struct Cli {}
+pub struct Cli {
+    /// Print the changelog entry for this version and exit
+    #[arg(long, conflicts_with = "full_changelog")]
+    pub changelog: bool,
+
+    /// Print the complete changelog and exit
+    #[arg(long)]
+    pub full_changelog: bool,
+}
 
 #[cfg(test)]
 mod tests {

@@ -26,3 +26,26 @@ fn no_arguments_prints_help_and_exits_2() {
         .code(2)
         .stderr(predicate::str::contains("Usage:"));
 }
+
+#[test]
+fn changelog_prints_current_section() {
+    hx().arg("--changelog")
+        .assert()
+        .success()
+        .stdout(predicate::str::starts_with("## ["));
+}
+
+#[test]
+fn full_changelog_prints_whole_file() {
+    hx().arg("--full-changelog")
+        .assert()
+        .success()
+        .stdout(predicate::str::starts_with("# Changelog"));
+}
+
+#[test]
+fn changelog_flags_conflict() {
+    hx().args(["--changelog", "--full-changelog"])
+        .assert()
+        .code(2);
+}
