@@ -6,6 +6,8 @@ All notable changes to hx are documented in this file. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 ### Added
 
 - `hx mac-clean` looks through a macOS home directory for leftovers of apps
