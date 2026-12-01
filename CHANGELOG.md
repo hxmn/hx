@@ -10,6 +10,13 @@ All notable changes to hx are documented in this file. The format follows
 
 - `hx completion <SHELL>` prints a completion script for bash, zsh, fish,
   elvish or PowerShell.
+- Releases have static Linux builds (`x86_64-unknown-linux-musl` and
+  `aarch64-unknown-linux-musl`) that run on any distribution, and a
+  `.sha256` file next to each archive.
+
+### Changed
+
+- Release archives are named after the tag: `hx-v<version>-<target>.tar.gz`.
 
 ## [0.3.1] - 2026-12-01
 

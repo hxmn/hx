@@ -55,14 +55,16 @@ hx always shows you the list before it touches anything.
 
 **Prebuilt binaries.** Download the archive for your system from the
 [releases page](https://github.com/hxmn/hx/releases), check it against
-`SHA256SUMS`, unpack it and put `hx` on your `PATH`.
+`SHA256SUMS` (or its own `.sha256` file), unpack it and put `hx` on your `PATH`.
 
 | System | Archive |
 |--------|---------|
-| Linux x86_64 (glibc 2.35+) | `hx-<version>-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux aarch64 (glibc 2.35+) | `hx-<version>-aarch64-unknown-linux-gnu.tar.gz` |
-| macOS Apple silicon | `hx-<version>-aarch64-apple-darwin.tar.gz` |
-| macOS Intel | `hx-<version>-x86_64-apple-darwin.tar.gz` |
+| Linux x86_64, static (any distribution) | `hx-v<version>-x86_64-unknown-linux-musl.tar.gz` |
+| Linux aarch64, static (any distribution) | `hx-v<version>-aarch64-unknown-linux-musl.tar.gz` |
+| Linux x86_64 (glibc 2.35+) | `hx-v<version>-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux aarch64 (glibc 2.35+) | `hx-v<version>-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple silicon | `hx-v<version>-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `hx-v<version>-x86_64-apple-darwin.tar.gz` |
 
 **From source**, with a stable Rust toolchain:
 

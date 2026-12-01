@@ -2,6 +2,11 @@
 # for Linux and macOS, SHA-256 checksums, and the tag's section of
 # CHANGELOG.md as the release notes.
 #
+# Each archive is hx-v<version>-<target>.tar.gz, holding
+# hx-v<version>-<target>/hx, with its checksum next to it in
+# <archive>.sha256. The Homebrew formula in hxmn/homebrew-tap reads exactly
+# these names; keep them.
+#
 # This is the only workflow. Formatting, lints and tests run locally with
 # `make check` before every commit; they are not repeated here.
 #
@@ -28,6 +33,10 @@ jobs:
           # on older distributions than the newest runner would allow.
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04 }
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm }
+          # Static, so they run on any distribution whatever its glibc.
+          # Homebrew on Linux installs these.
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
           - { target: x86_64-apple-darwin, os: macos-15 }
           - { target: aarch64-apple-darwin, os: macos-15 }
     env:
@@ -53,22 +62,36 @@ jobs:
           rustup toolchain install stable --profile minimal --target "$TARGET"
           rustup default stable
 
+      - name: musl C compiler, for the C code BLAKE3 builds
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
       - name: Build
         shell: bash
         run: cargo build --release --locked -p hx --target "$TARGET"
 
+      - name: The static binary runs on an old distribution
+        if: contains(matrix.target, 'musl')
+        run: |
+          docker run --rm -v "$PWD/target/$TARGET/release:/bin-under-test:ro" \
+            debian:11 /bin-under-test/hx --version
+
       - name: Package
         shell: bash
         run: |
-          name="hx-$VERSION-$TARGET"
+          name="hx-v$VERSION-$TARGET"
           mkdir -p "dist/$name"
           cp "target/$TARGET/release/hx" README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
+          # macOS runners have shasum but not sha256sum; the output is the same.
+          (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256
           if-no-files-found: error
 
   release:

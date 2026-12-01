@@ -139,6 +139,8 @@ Every command must keep these; `hx --agents-help` promises them to users.
 - Publishing a release: once the release commit is on `origin/main`, tag it
   `vX.Y.Z` and push the tag. `.github/workflows/release.yml` checks that the
   tag matches the version, builds hx for x86_64 and aarch64 Linux (glibc
-  2.35+) and macOS, and creates the GitHub release with the archives,
-  `SHA256SUMS` and the version's `CHANGELOG.md` section. Create and push
+  2.35+, and static musl) and macOS, and creates the GitHub release with the
+  archives `hx-vX.Y.Z-<target>.tar.gz`, a `.sha256` file for each,
+  `SHA256SUMS` and the version's `CHANGELOG.md` section. The Homebrew
+  formula in `hxmn/homebrew-tap` depends on these archive and checksum names. Create and push
   tags only when the owner asks.
