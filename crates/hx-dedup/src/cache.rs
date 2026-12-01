@@ -245,7 +245,10 @@ mod tests {
         // No temporary file is left behind.
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.starts_with(r#"{"version":1,"files":{"/o/a":{"size":10,"#), "{text}");
+        assert!(
+            text.starts_with(r#"{"version":1,"files":{"/o/a":{"size":10,"#),
+            "{text}"
+        );
     }
 
     #[test]
@@ -285,7 +288,10 @@ mod tests {
         let (cache, problem) = HashCache::load(path.clone());
         assert!(cache.is_empty());
         let problem = problem.unwrap();
-        assert!(problem.message.starts_with("not a valid cache file"), "{problem}");
+        assert!(
+            problem.message.starts_with("not a valid cache file"),
+            "{problem}"
+        );
         fs::write(&path, r#"{"version":2,"files":{}}"#).unwrap();
         let (mut cache, problem) = HashCache::load(path.clone());
         assert_eq!(problem.unwrap().message, "unknown cache version 2");
