@@ -41,3 +41,4 @@ the machine-oriented reference; `hx --help` is the version for people.
 | `hx clean` | Find and delete regenerable build and dependency directories. |
 | `hx mac-clean` | Find and delete leftovers of uninstalled apps and stale caches, logs, Xcode files and installers in a macOS home directory. |
 | `hx dedup` | Delete files whose content already exists in another directory, or replace them with links to it. |
+| `hx completion` | `hx completion <SHELL>` prints a completion script for `bash`, `zsh`, `fish`, `elvish` or `powershell` on stdout. Reads no config file. |

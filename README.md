@@ -71,6 +71,13 @@ git clone https://github.com/hxmn/hx.git && cd hx
 make install    # cargo install --locked --path crates/hx
 ```
 
+**Shell completions.** `hx completion <shell>` prints the script for bash,
+zsh, fish, elvish or PowerShell, for example:
+
+```bash
+hx completion fish > ~/.config/fish/completions/hx.fish
+```
+
 > [!NOTE]
 > The Helix editor also installs a binary named `hx`. If you use Helix, put
 > one of them first on your `PATH`, or install this one under another name.

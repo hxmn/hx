@@ -27,7 +27,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Some(Command::Clean(_)) => Topic::Clean,
             Some(Command::MacClean(_)) => Topic::MacClean,
             Some(Command::Dedup(_)) => Topic::Dedup,
-            None => Topic::Overview,
+            Some(Command::Completion(_)) | None => Topic::Overview,
         };
         print!("{}", meta::agents_help::render(topic));
         return Ok(ExitCode::SUCCESS);
@@ -49,10 +49,21 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         eprint!("{}", Cli::command().render_help());
         return Ok(ExitCode::from(2));
     };
+    // Needs no config: a broken config file must not break shell startup.
+    if let Command::Completion(args) = &command {
+        clap_complete::generate(
+            args.shell,
+            &mut Cli::command(),
+            "hx",
+            &mut std::io::stdout(),
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
     let config = config::load(cli.config.as_deref())?;
     match command {
         Command::Clean(args) => commands::clean::run(&args, &config),
         Command::MacClean(args) => commands::mac_clean::run(&args, &config),
         Command::Dedup(args) => commands::dedup::run(&args),
+        Command::Completion(_) => unreachable!("handled before the config is loaded"),
     }
 }

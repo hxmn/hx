@@ -6,6 +6,11 @@ All notable changes to hx are documented in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `hx completion <SHELL>` prints a completion script for bash, zsh, fish,
+  elvish or PowerShell.
+
 ## [0.3.1] - 2026-12-01
 
 ### Added

@@ -51,6 +51,29 @@ fn changelog_flags_conflict() {
 }
 
 #[test]
+fn completion_prints_a_script_for_each_shell() {
+    for shell in ["bash", "zsh", "fish", "elvish", "powershell"] {
+        hx().args(["completion", shell])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("dedup"));
+    }
+}
+
+#[test]
+fn completion_ignores_a_broken_config() {
+    hx().args(["completion", "bash"])
+        .env("HX_CONFIG", "/nonexistent/hx/config.toml")
+        .assert()
+        .success();
+}
+
+#[test]
+fn completion_rejects_an_unknown_shell() {
+    hx().args(["completion", "tcsh"]).assert().code(2);
+}
+
+#[test]
 fn agents_help_prints_reference() {
     hx().arg("--agents-help")
         .assert()

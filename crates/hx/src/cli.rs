@@ -45,6 +45,8 @@ pub enum Command {
     MacClean(MacCleanArgs),
     /// Delete files whose content already exists in another directory, or replace them with links
     Dedup(DedupArgs),
+    /// Print a shell completion script on stdout
+    Completion(CompletionArgs),
 }
 
 #[derive(Debug, Args)]
@@ -173,6 +175,18 @@ pub struct DedupArgs {
     /// Print one JSON report on stdout (requires --dry-run or --yes)
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+#[command(after_help = "\
+Examples:
+  hx completion bash > ~/.local/share/bash-completion/completions/hx
+  hx completion zsh > ~/.zfunc/_hx        (a directory on your $fpath)
+  hx completion fish > ~/.config/fish/completions/hx.fish")]
+pub struct CompletionArgs {
+    /// Shell to complete for: bash, zsh, fish, elvish or powershell
+    #[arg(value_name = "SHELL")]
+    pub shell: clap_complete::Shell,
 }
 
 fn parse_age_arg(text: &str) -> Result<Duration, String> {
