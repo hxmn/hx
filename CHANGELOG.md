@@ -22,6 +22,8 @@ All notable changes to hx are documented in this file. The format follows
   never cause a wrong deletion.
 - `--dry-run` lists without changing anything; `--yes` acts without asking.
   `--min-size` and `--hidden` choose which files are compared.
+- `hx dedup --json` prints a machine-readable report, together with
+  `--dry-run` or `--yes`.
 
 ## [0.2.0] - 2026-11-30
 

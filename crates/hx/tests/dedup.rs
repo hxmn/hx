@@ -294,6 +294,79 @@ fn min_size_and_hidden() {
         .stdout(predicate::str::contains("Found 3 duplicates"));
 }
 
+fn json(output: &[u8]) -> serde_json::Value {
+    serde_json::from_slice(output).expect("stdout is one JSON object")
+}
+
+#[test]
+fn json_dry_run_report() {
+    let hx = Hx::new();
+    let t = trees();
+    let output = hx.dedup(&t, &["--dry-run", "--json"]).output().unwrap();
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let report = json(&output.stdout);
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["dry_run"], true);
+    assert_eq!(report["mode"], "delete");
+    assert_eq!(report["duplicates"], t.dups.to_str().unwrap());
+    assert_eq!(report["originals"][0], t.origs.to_str().unwrap());
+    assert_eq!(report["cache"], hx.cache_file().to_str().unwrap());
+    let files = report["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(
+        files[0]["path"],
+        t.dups.join("import/IMG_0001.jpg").to_str().unwrap()
+    );
+    assert_eq!(
+        files[0]["original"],
+        t.origs.join("2026/photo.jpg").to_str().unwrap()
+    );
+    assert_eq!(files[0]["status"], "would_delete");
+    let summary = &report["summary"];
+    assert_eq!(summary["duplicate_files"], 3);
+    assert_eq!(summary["original_files"], 2);
+    assert_eq!(summary["found"], 2);
+    assert_eq!(summary["found_bytes"], 21);
+    assert_eq!(summary["done"], 0);
+}
+
+#[test]
+fn json_report_after_acting() {
+    let hx = Hx::new();
+    let t = trees();
+    hx.dedup(&t, &["--dry-run", "--json"]).assert().success();
+    let output = hx
+        .dedup(&t, &["--yes", "--json", "--mode", "hardlink"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let report = json(&output.stdout);
+    assert_eq!(report["dry_run"], false);
+    assert_eq!(report["files"][1]["status"], "hardlinked");
+    // The dry run hashed everything needed; this run read nothing.
+    assert_eq!(report["summary"]["hashed"], 0);
+    assert_eq!(report["summary"]["cache_hits"], 4);
+    assert_eq!(report["summary"]["done"], 2);
+}
+
+#[test]
+fn json_needs_a_mode_flag_and_both_directories() {
+    let hx = Hx::new();
+    let t = trees();
+    hx.dedup(&t, &["--json"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains(
+            "--json requires --dry-run or --yes",
+        ));
+    hx.cmd()
+        .args(["dedup", "--json", "--dry-run"])
+        .assert()
+        .code(2)
+        .stdout(predicate::str::is_empty());
+}
+
 #[test]
 fn agents_help_for_dedup() {
     let hx = Hx::new();

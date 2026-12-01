@@ -11,7 +11,7 @@ undo.
 
 ```
 hx dedup [--duplicates <DIR>] [--originals <DIR>]... [--mode <MODE>]
-         [--min-size <SIZE>] [--hidden] [--dry-run | --yes]
+         [--min-size <SIZE>] [--hidden] [--dry-run | --yes] [--json]
 ```
 
 ### Arguments and flags
@@ -25,9 +25,10 @@ hx dedup [--duplicates <DIR>] [--originals <DIR>]... [--mode <MODE>]
 | `--hidden` | Also compare hidden files and the files in hidden directories (names starting with a dot), on both sides. |
 | `--dry-run`, `-n` | List the duplicates. Changes nothing. |
 | `--yes`, `-y` | Act on every duplicate listed, without asking. Cannot be combined with `--dry-run`. |
+| `--json` | Print one JSON report on stdout instead of the table. Requires `--dry-run` or `--yes`. Never asks for a directory. |
 
 When `--duplicates` or `--originals` is missing and stdin, stdout and stderr
-are all terminals, hx asks for it. Otherwise a missing directory is an
+are all terminals and `--json` is not given, hx asks for it. Otherwise a missing directory is an
 invalid invocation: exit code 2, nothing changed. Agents must always pass
 both flags.
 
@@ -40,8 +41,8 @@ itself.
 
 ### Workflow for agents
 
-1. List: `hx dedup --duplicates <DIR> --originals <DIR> --dry-run`
-2. Read the listing. Narrow it with `--min-size` if needed. There is no flag
+1. List: `hx dedup --duplicates <DIR> --originals <DIR> --dry-run --json`
+2. Read `files` in the report. Narrow it with `--min-size` if needed. There is no flag
    for choosing single files.
 3. Act: run the same command with `--yes` in place of `--dry-run`.
 
@@ -104,3 +105,48 @@ paths below the home directory as `~/...`. The last line says what was done:
 `Deleted N files (X)`, `Replaced N files with symlinks (X)` or
 `Replaced N files with hardlinks (X)`, then the number of removed empty
 directories and of failures, if any.
+
+### JSON report
+
+```json
+{
+  "schema_version": 1,
+  "dry_run": false,
+  "mode": "delete",
+  "duplicates": "/home/u/Downloads/phone-export",
+  "originals": ["/home/u/Pictures/library"],
+  "cache": "/home/u/.cache/hx/dedup-hashes.json",
+  "files": [
+    {
+      "path": "/home/u/Downloads/phone-export/IMG_0012.jpg",
+      "original": "/home/u/Pictures/library/2026/06/IMG_0012.jpg",
+      "size_bytes": 4299161,
+      "status": "deleted",
+      "error": null
+    }
+  ],
+  "warnings": [
+    { "path": "/home/u/Pictures/library/locked", "message": "Permission denied (os error 13)" }
+  ],
+  "summary": {
+    "duplicate_files": 120, "original_files": 48210, "hashed": 310, "cache_hits": 0,
+    "already_linked": 0, "found": 1, "found_bytes": 4299161,
+    "done": 1, "done_bytes": 4299161, "failed": 0, "removed_dirs": 0
+  }
+}
+```
+
+- `duplicates` and `originals` are the canonical directories; every path is
+  absolute.
+- `files` is sorted by `path`. `status` is `would_delete`, `would_symlink`
+  or `would_hardlink` in a dry run, otherwise `deleted`, `symlinked`,
+  `hardlinked` or `failed`; `error` holds the reason for `failed`.
+- `cache` is the cache file, or `null` when neither `XDG_CACHE_HOME` nor
+  `HOME` is set.
+- `warnings` lists what could not be read; those files are not compared.
+- `summary.duplicate_files` and `summary.original_files` count the files of
+  at least `--min-size` on each side. `hashed` counts files read to hash
+  them, `cache_hits` hashes taken from the cache, `already_linked` files left
+  out because they are hard links of an original, `removed_dirs` the empty
+  directories removed after deleting.
+- The exit code is 1 when `summary.failed` is greater than 0.

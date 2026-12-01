@@ -169,6 +169,10 @@ pub struct DedupArgs {
     /// Act on everything listed without asking
     #[arg(short = 'y', long)]
     pub yes: bool,
+
+    /// Print one JSON report on stdout (requires --dry-run or --yes)
+    #[arg(long)]
+    pub json: bool,
 }
 
 fn parse_age_arg(text: &str) -> Result<Duration, String> {

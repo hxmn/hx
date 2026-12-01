@@ -22,20 +22,23 @@ use crate::ui::progress::spinner;
 use crate::ui::prompt::{self, Selection, TerminalPrompter};
 use crate::ui::text::{RenderContext, plural};
 use ask::{AskDir, Dirs, TerminalAsker};
-use report::{Outcome, Summary};
+use report::{Outcome, Report, ReportInput, Summary};
 
 pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
     let terminals = all_terminals();
-    let run_mode = resolve_mode(args.dry_run, args.yes, false, terminals)
+    let run_mode = resolve_mode(args.dry_run, args.yes, args.json, terminals)
         .unwrap_or_else(|message| usage_error(message));
     let action = args.mode;
     let home = env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from);
-    let show_progress = io::stderr().is_terminal();
+    // With --json, stdout carries only the report and stderr only fatal
+    // errors, and nothing is asked.
+    let human = !args.json;
+    let show_progress = human && io::stderr().is_terminal();
 
     let mut asker = TerminalAsker { home: home.clone() };
-    let asker = terminals.then_some(&mut asker as &mut dyn AskDir);
+    let asker = (terminals && human).then_some(&mut asker as &mut dyn AskDir);
     let (duplicates, originals) =
         match ask::complete(args.duplicates.clone(), args.originals.clone(), asker)? {
             Dirs::Complete {
@@ -59,9 +62,9 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
         home.as_deref().map(Path::as_os_str),
     )
     .map(|dir| dir.join(CACHE_FILE_NAME));
-    let mut cache = match cache_path {
+    let mut cache = match &cache_path {
         Some(path) => {
-            let (cache, problem) = HashCache::load(path);
+            let (cache, problem) = HashCache::load(path.clone());
             if let Some(problem) = problem {
                 notes.push(format!("warning: ignored the hash cache: {problem}"));
             }
@@ -97,19 +100,21 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
     };
     let matches = &found.matches;
     let table = render::table(matches, &ctx);
-    if matches.is_empty() {
-        println!("No duplicates found.");
+    if human {
+        if matches.is_empty() {
+            println!("No duplicates found.");
+            print_notes(&notes);
+            return Ok(ExitCode::SUCCESS);
+        }
+        println!("{}", table.header);
+        for row in &table.rows {
+            println!("{row}");
+        }
+        println!();
+        let total: u64 = matches.iter().map(|m| m.size_bytes).sum();
+        println!("{}", render::found_line(matches.len(), total));
         print_notes(&notes);
-        return Ok(ExitCode::SUCCESS);
     }
-    println!("{}", table.header);
-    for row in &table.rows {
-        println!("{row}");
-    }
-    println!();
-    let total: u64 = matches.iter().map(|m| m.size_bytes).sum();
-    println!("{}", render::found_line(matches.len(), total));
-    print_notes(&notes);
 
     let selected: Vec<usize> = match run_mode {
         mode::Mode::DryRun => Vec::new(),
@@ -150,7 +155,9 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
                 Outcome::Done
             }
             Err(err) => {
-                progress.suspend(|| eprintln!("error: cannot {verb} {shown}: {err}"));
+                if human {
+                    progress.suspend(|| eprintln!("error: cannot {verb} {shown}: {err}"));
+                }
                 Outcome::Failed(err.to_string())
             }
         };
@@ -159,7 +166,19 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
     let removed_dirs = remove_emptied_dirs(&duplicates, &deleted);
 
     let summary = Summary::new(matches, &outcomes);
-    if run_mode == mode::Mode::DryRun {
+    if !human {
+        let report = Report::new(&ReportInput {
+            dry_run: run_mode == mode::Mode::DryRun,
+            mode: action,
+            duplicates: &duplicates,
+            originals: &originals,
+            cache: cache_path.as_deref(),
+            found: &found,
+            outcomes: &outcomes,
+            removed_dirs,
+        });
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else if run_mode == mode::Mode::DryRun {
         println!("Dry run: nothing changed.");
     } else {
         println!(
