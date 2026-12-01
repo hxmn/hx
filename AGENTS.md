@@ -27,7 +27,8 @@ make                                # list every target
 ```
 
 `make check` must pass with no warnings at all, including Cargo's
-unused-dependency warnings, before every commit.
+unused-dependency warnings, before every commit. It is the only CI: GitHub
+Actions runs no checks, only the release workflow.
 
 ## Layout
 
@@ -50,6 +51,8 @@ crates/hx-dedup/    domain logic of hx dedup: walk, hash, hash cache, find, appl
 docs/adrs/          architecture decision records
 docs/plans/         plans and handoffs, one per user story
 CHANGELOG.md        Keep a Changelog; embedded in the binary
+LICENSE-MIT, LICENSE-APACHE   dual license (MIT OR Apache-2.0)
+.github/workflows/release.yml builds and publishes a release for a pushed tag
 ```
 
 ## Architecture rules
@@ -133,3 +136,9 @@ Every command must keep these; `hx --agents-help` promises them to users.
 - A release is the last commit, `release: hx X.Y.Z`, containing only the
   version in the root `Cargo.toml`, the new `CHANGELOG.md` section and
   `Cargo.lock`. A test fails if the version has no changelog section.
+- Publishing a release: once the release commit is on `origin/main`, tag it
+  `vX.Y.Z` and push the tag. `.github/workflows/release.yml` checks that the
+  tag matches the version, builds hx for x86_64 and aarch64 Linux (glibc
+  2.35+) and macOS, and creates the GitHub release with the archives,
+  `SHA256SUMS` and the version's `CHANGELOG.md` section. Create and push
+  tags only when the owner asks.

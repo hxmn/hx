@@ -9,6 +9,8 @@ All notable changes to hx are documented in this file. The format follows
 ### Added
 
 - hx is licensed under MIT OR Apache-2.0.
+- Each GitHub release has prebuilt archives of hx for Linux and macOS
+  (x86_64 and aarch64) with SHA-256 checksums.
 
 ## [0.3.0] - 2026-12-01
 

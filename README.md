@@ -3,6 +3,18 @@
 hx (Hyper eXperience) is a command-line tool that automates routine
 developer-environment tasks.
 
+## Install
+
+Download the archive for your system from the
+[releases page](https://github.com/hxmn/hx/releases): Linux (x86_64 or
+aarch64, glibc 2.35 or newer) or macOS (Intel or Apple silicon). Check it
+against `SHA256SUMS`, unpack it and put `hx` on your `PATH`. Or build it
+from source with a stable Rust toolchain:
+
+```bash
+make install    # cargo install --locked --path crates/hx
+```
+
 ## `hx clean`
 
 `hx clean` finds directories that tools can regenerate (`target`,
