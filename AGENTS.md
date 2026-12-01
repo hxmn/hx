@@ -8,7 +8,9 @@ from a user's point of view, see `README.md` and `hx --agents-help`.
 hx (Hyper eXperience) is a Rust CLI that automates routine
 developer-environment tasks. `hx clean` finds and deletes regenerable build
 and dependency directories. `hx mac-clean` finds and deletes leftovers of
-uninstalled apps and stale files in a macOS home directory.
+uninstalled apps and stale files in a macOS home directory. `hx dedup`
+deletes files whose content already exists in another directory, or replaces
+them with links.
 More commands will follow, each built the same way.
 
 - Rust stable, edition 2024, Cargo workspace (resolver 3).
@@ -36,13 +38,15 @@ crates/hx/          binary: clap types, dispatch, rendering, prompts, exit codes
   src/config.rs       root Config assembled from each command's section
   src/meta/           --changelog, --full-changelog, --agents-help
   src/commands/<cmd>/ one module per command (clean: mod, render, report;
-                      mac_clean: mod, dirs, render, report)
+                      mac_clean: mod, dirs, render, report;
+                      dedup: mod, ask, dirs, render, report)
   src/ui/             shared by commands: mode table, prompts, spinner, text
   agents-help/        Markdown reference for agents, embedded in the binary
   tests/              end-to-end tests with assert_cmd
 crates/hx-core/     shared helpers: human-readable formatting, config loading
 crates/hx-clean/    domain logic of hx clean: rules, scan, filter, git guard, measure, delete
 crates/hx-mac-clean/ domain logic of hx mac-clean: locations, installed apps, scan, delete
+crates/hx-dedup/    domain logic of hx dedup: walk, hash, hash cache, find, apply
 docs/adrs/          architecture decision records
 docs/plans/         plans and handoffs, one per user story
 CHANGELOG.md        Keep a Changelog; embedded in the binary
@@ -84,8 +88,8 @@ Every command must keep these; `hx --agents-help` promises them to users.
 2. Document it in `crates/hx/agents-help/` (`overview.md` for global flags
    and the command list, `<command>.md` for the command). Unit tests in
    `src/meta/agents_help.rs` fail when a long flag, command, built-in
-   `hx clean` rule, or `hx mac-clean` kind, location or protected prefix is
-   missing from those files.
+   `hx clean` rule, `hx mac-clean` kind, location or protected prefix, or
+   `hx dedup` mode is missing from those files.
 3. For a new command: a new `crates/hx-<command>` crate, a
    `crates/hx/src/commands/<command>/` module, a `Topic` in
    `meta/agents_help.rs`, and a config section if it is configurable.
@@ -103,14 +107,19 @@ Every command must keep these; `hx --agents-help` promises them to users.
   `--apps` with directories you created with `tempfile` or `mktemp -d`. It
   deletes permanently, and on a Mac a run without them works on the owner's
   own `~/Library`.
+- Never run `hx dedup` without `--dry-run` on directories you did not create
+  with `tempfile` or `mktemp -d`, and always set `XDG_CACHE_HOME` to such a
+  directory: it deletes permanently, and otherwise writes its hash cache to
+  the real `~/.cache/hx`.
 - Do not change process environment variables in tests (`set_var` is
   `unsafe` in edition 2024). Pass values as arguments, or set them on the
   child process in `assert_cmd` tests.
 - End-to-end tests go through a helper that points `XDG_CONFIG_HOME` at an
   empty temp directory and removes `HX_CONFIG`, so a real config never leaks
-  in.
+  in. The `hx dedup` helper also points `XDG_CACHE_HOME` at a temp directory.
 - Tests that need git return early when `git` is not installed. File sizes
   depend on the filesystem: compare sizes, never assert exact byte counts.
+  (`hx dedup` reports file lengths, not disk usage; those are exact.)
 - The interactive prompt cannot be driven by `assert_cmd`. Test its logic
   through the `Prompter` trait with a scripted fake.
 
@@ -119,7 +128,7 @@ Every command must keep these; `hx --agents-help` promises them to users.
 - One logical change per commit, each passing `make check` on its own.
 - Conventional Commits: `feat(clean): …`, `fix(cli): …`, `docs: …`,
   `build: …`, `chore: …`. Scopes in use: `cli`, `core`, `clean`,
-  `mac-clean`.
+  `mac-clean`, `dedup`.
 - User-visible changes get a line under `## [Unreleased]` in `CHANGELOG.md`.
 - A release is the last commit, `release: hx X.Y.Z`, containing only the
   version in the root `Cargo.toml`, the new `CHANGELOG.md` section and

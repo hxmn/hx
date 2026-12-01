@@ -162,6 +162,7 @@ without a cache.
     src/commands/dedup/               +
       mod.rs                            run(): the pipeline
       ask.rs                            asking for missing directories
+      dirs.rs                           canonical, non-overlapping directories
       render.rs                         table and summary lines
       report.rs                         Outcome, Summary, JSON report
     tests/dedup.rs                    + end-to-end tests
@@ -179,9 +180,11 @@ without a cache.
 6. `refactor(cli): let the prompt name its action` — `Wording::verb`.
 7. `feat(cli): add hx dedup` — flags, prompts, table, agent reference,
    end-to-end tests, changelog.
-8. `feat(cli): add --json report to hx dedup`
-9. `docs: describe hx dedup in the README and AGENTS.md`
-10. `release: hx 0.3.0`
+8. `refactor(cli): move the directory checks of hx dedup into a module`
+   — keeps `mod.rs` well below 300 lines once `--json` is in.
+9. `feat(cli): add --json report to hx dedup`
+10. `docs: describe hx dedup in the README and AGENTS.md`
+11. `release: hx 0.3.0`
 
 ## 6. Testing
 

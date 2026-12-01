@@ -147,6 +147,60 @@ app_dirs = ["/Volumes/Data/Applications"]    # more directories with installed a
 
 `hx mac-clean --agents-help` has the exact rules and the list of directories.
 
+## `hx dedup`
+
+`hx dedup` compares two directories by content. Every file in the
+duplicates directory whose exact content also exists somewhere in the
+originals directory, under any name, is listed with its original; then it is
+deleted, or replaced with a link to the original.
+
+```console
+$ hx dedup
+? Directory with duplicates: ~/Downloads/phone-export
+? Directory with originals: ~/Pictures/library
+      SIZE  DUPLICATE                                ORIGINAL
+   4.1 MiB  ~/Downloads/phone-export/IMG_0012.jpg    ~/Pictures/library/2026/06/IMG_0012.jpg
+   3.8 MiB  ~/Downloads/phone-export/IMG_0013.jpg    ~/Pictures/library/2026/06/IMG_0013.jpg
+  12.0 MiB  ~/Downloads/phone-export/clip copy.mov   ~/Pictures/library/2026/06/clip.mov
+
+Found 3 duplicates (19.9 MiB).
+Delete all 3 files (19.9 MiB)? [y]es / [e]dit selection / [N]o:
+```
+
+Without arguments it asks for both directories. Common invocations:
+
+```bash
+hx dedup --duplicates ~/import --originals ~/Pictures             # list, then ask
+hx dedup --duplicates ~/import --originals ~/Pictures --dry-run   # list only
+hx dedup --duplicates ~/backup --originals ~/work --mode hardlink # link instead of delete
+```
+
+| `--mode` | What happens to a duplicate |
+|----------|-----------------------------|
+| `delete` (default) | It is deleted; directories this leaves empty are removed too. |
+| `symlink` | It becomes a symbolic link to its original. |
+| `hardlink` | It becomes a hard link to its original (same file system only). |
+
+`--originals` can be given more than once. `--min-size` skips small files
+(empty files are always skipped), `--hidden` includes dot-files, `--yes`
+acts without asking and `--json` prints a machine-readable report; see
+`hx dedup --help`.
+
+### Safety
+
+Originals are never changed. Symlinks are never followed. The two
+directories may not contain each other. Right before a duplicate is deleted
+or replaced, it is compared with its original byte for byte, so a file that
+changed in the meantime is left alone. Deletion is permanent: there is no
+trash and no undo.
+
+### Hash cache
+
+Hashes are cached in `~/.cache/hx/dedup-hashes.json` (or under
+`$XDG_CACHE_HOME`), so a second run over the same directories, such as
+`--dry-run` followed by `--yes`, reads only what changed. The cache is safe
+to delete.
+
 ## Other flags
 
 | Flag | Prints |
