@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
+use hx_dedup::Mode;
 use hx_mac_clean::Kind;
 
 #[derive(Debug, Parser)]
@@ -42,6 +43,8 @@ pub enum Command {
     /// Find and delete leftovers of uninstalled apps and stale files in a macOS home directory
     #[command(name = "mac-clean")]
     MacClean(MacCleanArgs),
+    /// Delete files whose content already exists in another directory, or replace them with links
+    Dedup(DedupArgs),
 }
 
 #[derive(Debug, Args)]
@@ -127,6 +130,47 @@ pub struct MacCleanArgs {
     pub json: bool,
 }
 
+#[derive(Debug, Args)]
+#[command(after_help = "\
+Examples:
+  hx dedup                                    ask for both directories, then ask
+  hx dedup --duplicates ~/import --originals ~/Pictures --dry-run
+  hx dedup --duplicates ~/import --originals ~/Pictures --mode hardlink
+
+A file below --duplicates is a duplicate when a file with exactly the same
+content exists anywhere below --originals; names do not matter. Every file
+is compared byte for byte right before it is changed. Hashes are cached in
+$XDG_CACHE_HOME/hx or ~/.cache/hx. Deletion is permanent.")]
+pub struct DedupArgs {
+    /// Directory to remove duplicates from [asked for when missing]
+    #[arg(long, value_name = "DIR")]
+    pub duplicates: Option<PathBuf>,
+
+    /// Directory with the files to keep; repeatable [asked for when missing]
+    #[arg(long, value_name = "DIR")]
+    pub originals: Vec<PathBuf>,
+
+    /// What happens to a duplicate: delete, symlink or hardlink (a link to its original)
+    #[arg(long, value_name = "MODE", default_value = "delete", value_parser = parse_mode_arg)]
+    pub mode: Mode,
+
+    /// Smallest file to compare: bytes, or a number and K, M or G
+    #[arg(long, value_name = "SIZE", default_value = "1", value_parser = parse_size_arg)]
+    pub min_size: u64,
+
+    /// Also compare hidden files and files in hidden directories (names starting with a dot)
+    #[arg(long)]
+    pub hidden: bool,
+
+    /// List what would be done and change nothing
+    #[arg(short = 'n', long, conflicts_with = "yes")]
+    pub dry_run: bool,
+
+    /// Act on everything listed without asking
+    #[arg(short = 'y', long)]
+    pub yes: bool,
+}
+
 fn parse_age_arg(text: &str) -> Result<Duration, String> {
     hx_core::human::parse_age(text).map_err(|err| err.to_string())
 }
@@ -138,6 +182,11 @@ fn parse_size_arg(text: &str) -> Result<u64, String> {
 fn parse_kind_arg(text: &str) -> Result<Kind, String> {
     Kind::from_name(text)
         .ok_or_else(|| format!("unknown kind \"{text}\": expected one of {}", Kind::names()))
+}
+
+fn parse_mode_arg(text: &str) -> Result<Mode, String> {
+    Mode::from_name(text)
+        .ok_or_else(|| format!("unknown mode \"{text}\": expected one of {}", Mode::names()))
 }
 
 /// Reports an invalid combination of arguments the way clap does and exits

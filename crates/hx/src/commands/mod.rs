@@ -2,4 +2,5 @@
 //! to its domain crate, and owns the command's terminal output.
 
 pub mod clean;
+pub mod dedup;
 pub mod mac_clean;

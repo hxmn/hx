@@ -6,6 +6,23 @@ All notable changes to hx are documented in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `hx dedup --duplicates <DIR> --originals <DIR>` finds every file below the
+  duplicates directory whose content also exists somewhere below the
+  originals directory, whatever its name, lists each with its original, and
+  deletes the ones you confirm. Directories this leaves empty are removed.
+- `--mode symlink` or `--mode hardlink` replaces each duplicate with a link
+  to its original instead of deleting it.
+- Without `--duplicates` or `--originals`, `hx dedup` asks for the
+  directories in a terminal.
+- Hashes are cached in `~/.cache/hx` (or `$XDG_CACHE_HOME/hx`), so a second
+  run over the same directories reads only what changed. Every file is
+  compared byte for byte right before it is changed, so a stale cache can
+  never cause a wrong deletion.
+- `--dry-run` lists without changing anything; `--yes` acts without asking.
+  `--min-size` and `--hidden` choose which files are compared.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

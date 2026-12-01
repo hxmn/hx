@@ -449,6 +449,7 @@ dependencies = [
  "clap",
  "hx-clean",
  "hx-core",
+ "hx-dedup",
  "hx-mac-clean",
  "indicatif",
  "inquire",

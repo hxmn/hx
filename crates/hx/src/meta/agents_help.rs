@@ -3,6 +3,7 @@
 const OVERVIEW: &str = include_str!("../../agents-help/overview.md");
 const CLEAN: &str = include_str!("../../agents-help/clean.md");
 const MAC_CLEAN: &str = include_str!("../../agents-help/mac-clean.md");
+const DEDUP: &str = include_str!("../../agents-help/dedup.md");
 
 /// Which part of the reference to print.
 pub enum Topic {
@@ -10,13 +11,15 @@ pub enum Topic {
     Overview,
     Clean,
     MacClean,
+    Dedup,
 }
 
 pub fn render(topic: Topic) -> String {
     match topic {
-        Topic::Overview => format!("{OVERVIEW}\n{CLEAN}\n{MAC_CLEAN}"),
+        Topic::Overview => format!("{OVERVIEW}\n{CLEAN}\n{MAC_CLEAN}\n{DEDUP}"),
         Topic::Clean => CLEAN.to_string(),
         Topic::MacClean => MAC_CLEAN.to_string(),
+        Topic::Dedup => DEDUP.to_string(),
     }
 }
 
@@ -112,10 +115,28 @@ mod tests {
     }
 
     #[test]
+    fn dedup_section_documents_every_flag_and_mode() {
+        let cli = Cli::command();
+        let dedup = cli.find_subcommand("dedup").unwrap();
+        for flag in long_flags(dedup) {
+            assert!(DEDUP.contains(&flag), "dedup.md does not mention {flag}");
+        }
+        for mode in hx_dedup::Mode::ALL {
+            let name = format!("`{}`", mode.name());
+            assert!(DEDUP.contains(&name), "dedup.md does not list mode {name}");
+        }
+        assert!(
+            DEDUP.contains(hx_dedup::CACHE_FILE_NAME),
+            "dedup.md does not name the cache file"
+        );
+    }
+
+    #[test]
     fn overview_topic_includes_every_section() {
         let text = render(Topic::Overview);
         assert!(text.starts_with("# hx agent reference"));
         assert!(text.contains("\n## hx clean\n"));
         assert!(text.contains("\n## hx mac-clean\n"));
+        assert!(text.contains("\n## hx dedup\n"));
     }
 }

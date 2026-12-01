@@ -13,6 +13,7 @@ anyhow.workspace = true
 clap.workspace = true
 hx-clean.workspace = true
 hx-core.workspace = true
+hx-dedup.workspace = true
 hx-mac-clean.workspace = true
 indicatif.workspace = true
 inquire.workspace = true
