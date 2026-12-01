@@ -1,19 +1,18 @@
 //! `hx dedup`: the pipeline of plan US-03, section 3.2.
 
 mod ask;
+mod dirs;
 mod render;
 mod report;
 
 use std::env;
-use std::fs;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
 
-use anyhow::Context;
 use hx_dedup::{
-    CACHE_FILE_NAME, FindOptions, Found, HashCache, Mode, Progress, apply, find, overlapping,
+    CACHE_FILE_NAME, FindOptions, Found, HashCache, Mode, Progress, apply, find,
     remove_emptied_dirs,
 };
 
@@ -52,21 +51,7 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
             }
             Dirs::Interrupted => return Ok(ExitCode::from(130)),
         };
-    let duplicates = directory(&duplicates)?;
-    let originals = originals
-        .iter()
-        .map(|dir| directory(dir))
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    if let Some(original) = overlapping(&duplicates, &originals) {
-        usage_error(&format!(
-            "--duplicates {} and --originals {} overlap: neither may be inside the other",
-            duplicates.display(),
-            original.display()
-        ));
-    }
-    if action == Mode::Hardlink {
-        check_same_device(&duplicates, &originals)?;
-    }
+    let (duplicates, originals) = dirs::check(&duplicates, &originals, action)?;
 
     let mut notes = Vec::new();
     let cache_path = hx_core::dirs::cache_dir(
@@ -195,35 +180,6 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
     })
 }
 
-/// The canonical form of a directory given on the command line.
-fn directory(dir: &Path) -> anyhow::Result<PathBuf> {
-    let canonical =
-        fs::canonicalize(dir).with_context(|| format!("cannot scan {}", dir.display()))?;
-    if !canonical.is_dir() {
-        anyhow::bail!("cannot scan {}: not a directory", dir.display());
-    }
-    Ok(canonical)
-}
-
-/// Hard links cannot cross file systems: refuse before doing anything.
-fn check_same_device(duplicates: &Path, originals: &[PathBuf]) -> anyhow::Result<()> {
-    let device = |dir: &Path| -> anyhow::Result<u64> {
-        let meta = fs::metadata(dir).with_context(|| format!("cannot scan {}", dir.display()))?;
-        Ok(hx_dedup::model::dev_ino(&meta).0)
-    };
-    let expected = device(duplicates)?;
-    for original in originals {
-        if device(original)? != expected {
-            usage_error(&format!(
-                "--mode hardlink needs --duplicates and --originals on the same file system, \
-                 and {} is on another one",
-                original.display()
-            ));
-        }
-    }
-    Ok(())
-}
-
 /// The notes about the scan that follow the listing, one per line.
 fn found_notes(found: &Found) -> Vec<String> {
     let mut lines = Vec::new();
@@ -274,20 +230,6 @@ mod tests {
                 "note: left out 2 files already hard-linked to an original",
                 "warning: left out 1 path that could not be read",
             ]
-        );
-    }
-
-    #[test]
-    fn directories_must_exist_and_be_directories() {
-        let tmp = tempfile::tempdir().unwrap();
-        let file = tmp.path().join("file");
-        fs::write(&file, "x").unwrap();
-        let err = directory(&file).unwrap_err().to_string();
-        assert!(err.ends_with("not a directory"), "{err}");
-        assert!(directory(&tmp.path().join("missing")).is_err());
-        assert_eq!(
-            directory(tmp.path()).unwrap(),
-            fs::canonicalize(tmp.path()).unwrap()
         );
     }
 }
