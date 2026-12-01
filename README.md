@@ -53,6 +53,12 @@ hx always shows you the list before it touches anything.
 
 ## Install
 
+**Homebrew** (macOS and Linux), with shell completions:
+
+```bash
+brew install hxmn/tap/hx
+```
+
 **Prebuilt binaries.** Download the archive for your system from the
 [releases page](https://github.com/hxmn/hx/releases), check it against
 `SHA256SUMS` (or its own `.sha256` file), unpack it and put `hx` on your `PATH`.
