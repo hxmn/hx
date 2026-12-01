@@ -3,6 +3,8 @@ name = "hx-mac-clean"
 description = "Domain logic of hx mac-clean: find leftovers and stale files in a macOS home directory"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [lints]

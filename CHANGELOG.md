@@ -6,6 +6,10 @@ All notable changes to hx are documented in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- hx is licensed under MIT OR Apache-2.0.
+
 ## [0.3.0] - 2026-12-01
 
 ### Added
