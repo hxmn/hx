@@ -79,9 +79,11 @@ pub fn select(
     }
 }
 
-/// The nouns of one command's questions.
+/// The words of one command's questions.
 #[derive(Debug, Clone, Copy)]
 pub struct Wording {
+    /// What happens to the selected rows, capitalised: `Delete`.
+    pub verb: &'static str,
     /// One listed row: `directory`.
     pub one: &'static str,
     /// Several listed rows: `directories`.
@@ -93,7 +95,8 @@ pub struct Wording {
 impl Wording {
     pub fn all_question(&self, count: usize, bytes: u64) -> String {
         format!(
-            "Delete all {} ({})? [y]es / [e]dit selection / [N]o: ",
+            "{} all {} ({})? [y]es / [e]dit selection / [N]o: ",
+            self.verb,
             plural(count, self.one, self.many),
             format_size(bytes),
         )
@@ -101,7 +104,8 @@ impl Wording {
 
     pub fn selected_question(&self, count: usize, bytes: u64) -> String {
         format!(
-            "Delete {} ({})? [y/N]: ",
+            "{} {} ({})? [y/N]: ",
+            self.verb,
             plural(count, self.one, self.many),
             format_size(bytes),
         )
@@ -306,6 +310,7 @@ mod tests {
     #[test]
     fn wording_builds_both_questions() {
         let directories = Wording {
+            verb: "Delete",
             one: "directory",
             many: "directories",
             pick: "Select directories to delete",
@@ -319,6 +324,7 @@ mod tests {
             "Delete 1 directory (512 B)? [y/N]: "
         );
         let items = Wording {
+            verb: "Delete",
             one: "item",
             many: "items",
             pick: "Select items to delete",
@@ -330,6 +336,20 @@ mod tests {
         assert_eq!(
             items.selected_question(2, 1024),
             "Delete 2 items (1.0 KiB)? [y/N]: "
+        );
+        let files = Wording {
+            verb: "Symlink",
+            one: "file",
+            many: "files",
+            pick: "Select files to replace with symlinks",
+        };
+        assert_eq!(
+            files.all_question(2, 0),
+            "Symlink all 2 files (0 B)? [y]es / [e]dit selection / [N]o: "
+        );
+        assert_eq!(
+            files.selected_question(1, 0),
+            "Symlink 1 file (0 B)? [y/N]: "
         );
     }
 }

@@ -22,8 +22,9 @@ use crate::ui::text::{RenderContext, plural};
 use dirs::{DirInputs, Dirs};
 use report::{Outcome, Report, ReportInput};
 
-/// The nouns of the questions `hx mac-clean` asks.
+/// The words of the questions `hx mac-clean` asks.
 const WORDING: Wording = Wording {
+    verb: "Delete",
     one: "item",
     many: "items",
     pick: "Select items to delete",

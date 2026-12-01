@@ -22,8 +22,9 @@ use crate::ui::prompt::{self, Selection, TerminalPrompter, Wording};
 use crate::ui::text::{RenderContext, plural};
 use report::{Outcome, Report, ReportInput};
 
-/// The nouns of the questions `hx clean` asks.
+/// The words of the questions `hx clean` asks.
 const WORDING: Wording = Wording {
+    verb: "Delete",
     one: "directory",
     many: "directories",
     pick: "Select directories to delete",
