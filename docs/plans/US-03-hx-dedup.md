@@ -22,10 +22,10 @@ confirmation.
 $ hx dedup
 ? Directory with duplicates: ~/Downloads/phone-export
 ? Directory with originals: ~/Pictures/library
-      SIZE  DUPLICATE                                ORIGINAL
-   4.1 MiB  ~/Downloads/phone-export/IMG_0012.jpg    ~/Pictures/library/2026/06/IMG_0012.jpg
-   3.8 MiB  ~/Downloads/phone-export/IMG_0013.jpg    ~/Pictures/library/2026/06/IMG_0013.jpg
-  12.0 MiB  ~/Downloads/phone-export/clip copy.mov   ~/Pictures/library/2026/06/clip.mov
+      SIZE  DUPLICATE                               ORIGINAL
+   4.1 MiB  ~/Downloads/phone-export/IMG_0012.jpg   ~/Pictures/library/2026/06/IMG_0012.jpg
+   3.8 MiB  ~/Downloads/phone-export/IMG_0013.jpg   ~/Pictures/library/2026/06/IMG_0013.jpg
+  12.0 MiB  ~/Downloads/phone-export/clip copy.mov  ~/Pictures/library/2026/06/clip.mov
 
 Found 3 duplicates (19.9 MiB).
 Delete all 3 files (19.9 MiB)? [y]es / [e]dit selection / [N]o: y
