@@ -1,84 +1,124 @@
-# hx
+<div align="center">
 
-hx (Hyper eXperience) is a command-line tool that automates routine
-developer-environment tasks.
+<h1>hx</h1>
+
+<p>
+<strong>Hyper eXperience</strong>: get your disk space back without losing sleep.<br>
+Clear out build artifacts, leftovers of uninstalled macOS apps and duplicate files.<br>
+hx always shows you the list before it touches anything.
+</p>
+
+[![Release](https://img.shields.io/github/v/release/hxmn/hx?sort=semver&display_name=tag)](https://github.com/hxmn/hx/releases)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
+![Platforms: Linux and macOS](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-lightgrey)
+![Rust 2024 edition](https://img.shields.io/badge/rust-2024%20edition-orange?logo=rust)
+![unsafe forbidden](https://img.shields.io/badge/unsafe-forbidden-success)
+
+[Install](#install) ·
+[Commands](#commands) ·
+[Safety](#safety-first) ·
+[Scripts and AI agents](#scripts-and-ai-agents) ·
+[Configuration](#configuration) ·
+[Contributing](#contributing)
+
+<br>
+
+<img src="docs/assets/hx-clean.svg" width="760" alt="A terminal running hx clean ~/sources: a table of three build directories with size, age and project, the question to delete all of them, the answer y, and the line Deleted 3 directories (17.4 GiB).">
+
+</div>
+
+## Commands
+
+| Command | What it frees | Try it |
+|---------|---------------|--------|
+| [`hx clean`](#hx-clean) | `target`, `node_modules`, `.venv`, `build` and other directories that tools regenerate: 19 built-in rules across 16 ecosystems | `hx clean ~/sources --dry-run` |
+| [`hx mac-clean`](#hx-mac-clean) | Leftovers of apps you uninstalled, plus stale caches, logs, Xcode build data and old installers in your macOS home directory | `hx mac-clean --dry-run` |
+| [`hx dedup`](#hx-dedup) | Files whose content already exists in another directory: deleted, or replaced with links to the original | `hx dedup --duplicates ~/import --originals ~/Pictures --dry-run` |
+
+## Why hx
+
+- 👀 **You see everything first.** Every command prints a table with sizes
+  and ages, then asks: `[y]es` deletes all, `[e]dit` opens a checklist where
+  you untick rows, Enter cancels.
+- 🛡️ **Careful by design.** Each command proves a match before offering it:
+  marker files, git status, bundle identifiers, byte-for-byte comparison.
+  Symlinks are never followed.
+- 🤖 **Made for scripts and AI agents.** `--dry-run`, `--yes` and `--json` on
+  every destructive command, stable exit codes, and `hx --agents-help`, a
+  reference written for agents.
+- ⚡ **Fast.** Directories are measured in parallel, and `hx dedup` hashes
+  with BLAKE3 and caches the results between runs.
+- 🦀 **One small binary.** Written in Rust with `unsafe` forbidden. No
+  runtime and no daemon.
 
 ## Install
 
-Download the archive for your system from the
-[releases page](https://github.com/hxmn/hx/releases): Linux (x86_64 or
-aarch64, glibc 2.35 or newer) or macOS (Intel or Apple silicon). Check it
-against `SHA256SUMS`, unpack it and put `hx` on your `PATH`. Or build it
-from source with a stable Rust toolchain:
+**Prebuilt binaries.** Download the archive for your system from the
+[releases page](https://github.com/hxmn/hx/releases), check it against
+`SHA256SUMS`, unpack it and put `hx` on your `PATH`.
+
+| System | Archive |
+|--------|---------|
+| Linux x86_64 (glibc 2.35+) | `hx-<version>-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux aarch64 (glibc 2.35+) | `hx-<version>-aarch64-unknown-linux-gnu.tar.gz` |
+| macOS Apple silicon | `hx-<version>-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `hx-<version>-x86_64-apple-darwin.tar.gz` |
+
+**From source**, with a stable Rust toolchain:
 
 ```bash
+git clone https://github.com/hxmn/hx.git && cd hx
 make install    # cargo install --locked --path crates/hx
 ```
 
+> [!NOTE]
+> The Helix editor also installs a binary named `hx`. If you use Helix, put
+> one of them first on your `PATH`, or install this one under another name.
+
+## Safety first
+
+hx deletes for good: there is no trash and no undo. It makes up for that by
+being picky about what it offers:
+
+- **Nothing happens without your answer** unless you pass `--yes`. The
+  default answer is no. Outside a terminal, hx refuses to guess: it exits
+  with code 2 unless you pass `--dry-run` or `--yes`.
+- **`--dry-run` lists and changes nothing.** Run it first.
+- **Symlinks are never followed**, by any command.
+- **Every path is checked again right before it is changed**, so a symlink
+  put in its place after the scan is never followed.
+- **Every rule leans towards keeping things.** A missed file costs some disk
+  space; a wrong deletion costs data. The rules for each command are below,
+  and in full in `hx <command> --agents-help`.
+
 ## `hx clean`
 
-`hx clean` finds directories that tools can regenerate (`target`,
-`node_modules`, `.venv`, `build` and similar), shows each one's size and how
-long ago its project was last modified, and deletes the ones you confirm.
-
-```console
-$ hx clean ~/sources
-      SIZE  ARTIFACT      MODIFIED      PROJECT
-  12.4 GiB  target        8 months ago  ~/sources/foo
-   3.1 GiB  node_modules  1 year ago    ~/sources/web-app
-   1.9 GiB  .venv         2 days ago    ~/sources/ml-exp
-
-Found 3 directories in 3 projects (17.4 GiB).
-Delete all 3 directories (17.4 GiB)? [y]es / [e]dit selection / [N]o:
-```
-
-Answer `y` to delete everything listed, `e` to untick some rows in a
-checklist first, or press Enter to cancel.
-
-Common invocations:
+Finds directories that tools can regenerate, shows each one's size and how
+long ago its project was last changed, and deletes the ones you confirm.
 
 ```bash
 hx clean                             # scan the current directory, then ask
 hx clean ~/sources --older-than 90d  # only projects untouched for 90 days
 hx clean ~/sources --dry-run         # list only, delete nothing
+hx clean --hidden                    # also search inside hidden directories
 ```
 
-Ages take a whole number and a unit: `d` days, `w` weeks, `m` months
-(30 days) or `y` years. `--yes` deletes without asking and `--json` prints a
-machine-readable report; see `hx clean --help`.
+Ages are a whole number and a unit: `d` days, `w` weeks, `m` months
+(30 days) or `y` years.
 
-### Safety
-
-A directory is offered only when a marker file confirms what it is (for
-example `Cargo.toml` next to `target`, or `pyvenv.cfg` inside `.venv`) and
-git tracks no file inside it. Symlinks are never followed, and hidden
-directories are not searched unless you pass `--hidden`. Deletion is
-permanent: there is no trash and no undo.
-
-### Configuration
-
-hx reads `$XDG_CONFIG_HOME/hx/config.toml`, else `~/.config/hx/config.toml`,
-or the file given with `--config` or `HX_CONFIG`.
-
-```toml
-[clean]
-disable = ["dotnet", "go"]      # built-in rule names to turn off
-
-[[clean.rules]]                 # extra rules, checked before the built-in ones
-name = "my-cache"
-dirs = [".my-cache"]
-markers = ["my-tool.toml"]      # next to the directory; exact name or *suffix
-inner_markers = []              # directly inside the directory; exact name
-```
-
-`hx --agents-help` lists the built-in rules.
+**How it decides.** A directory is offered only when a marker file confirms
+what it is (`Cargo.toml` next to `target`, `pyvenv.cfg` inside `.venv`) and
+git tracks no file inside it. Hidden directories are skipped unless you pass
+`--hidden`. The built-in rules cover Rust, Java, JavaScript, Python, Go, PHP,
+Zig, C/C++, .NET, Swift, Elixir, Haskell, Terraform, Dart, OCaml and direnv;
+`hx clean --agents-help` lists them, and the config file can turn them off
+or add your own.
 
 ## `hx mac-clean`
 
-`hx mac-clean` looks through your macOS home directory for leftovers of apps
-that are no longer installed, and for caches, logs, Xcode build output and
-installers that nothing has modified for a month. It shows each one's size
-and age and deletes the ones you confirm.
+Looks through your macOS home directory for leftovers of apps that are no
+longer installed, and for caches, logs, Xcode build output and installers
+that nothing has changed for a month.
 
 ```console
 $ hx mac-clean
@@ -93,13 +133,7 @@ Found 5 items (10.2 GiB).
 Delete all 5 items (10.2 GiB)? [y]es / [e]dit selection / [N]o:
 ```
 
-Answer `y` to delete everything listed, `e` to untick some rows in a
-checklist first, or press Enter to cancel.
-
-Common invocations:
-
 ```bash
-hx mac-clean                         # scan your home directory, then ask
 hx mac-clean --dry-run               # list only, delete nothing
 hx mac-clean --kind cache,xcode      # only some kinds
 hx mac-clean --older-than 0d         # also what changed recently
@@ -114,14 +148,14 @@ hx mac-clean --min-size 100M         # only the big caches, logs and builds
 | `xcode` | Entries of Xcode's `DerivedData`, device support and simulator cache directories |
 | `installer` | `.dmg` and `.pkg` files in `~/Downloads` |
 
-`--yes` deletes without asking and `--json` prints a machine-readable report;
-see `hx mac-clean --help`.
+> [!WARNING]
+> Caches, logs and Xcode files come back when their tools need them.
+> Leftovers do not, and they are found by a rule of thumb: read the list
+> before you confirm. `hx mac-clean --kind cache,log,xcode,installer` leaves
+> leftovers out.
 
-### Safety
-
-Deletion is permanent: there is no trash and no undo. Caches, logs and Xcode
-files come back when their tools need them. Leftovers do not, and they are
-found by a rule of thumb, so read the list before you confirm:
+<details>
+<summary><strong>How leftovers are found</strong></summary>
 
 - An app counts as uninstalled when no app in `/Applications` or
   `~/Applications` shares the first two labels of its bundle identifier
@@ -133,38 +167,29 @@ found by a rule of thumb, so read the list before you confirm:
 - An app you keep somewhere else and have not opened for a month looks
   uninstalled. Add its folder to `app_dirs`, or its identifier to `ignore`,
   in the config file.
-- Files of macOS itself (`com.apple.*`) are never offered, and symlinks are
-  never followed.
+- Files of macOS itself (`com.apple.*`) are never offered.
 
-To leave leftovers out altogether, run
-`hx mac-clean --kind cache,log,xcode,installer`, or put
-`disable = ["leftover"]` in the config file.
+</details>
+
+<details>
+<summary><strong>Full Disk Access, and running off macOS</strong></summary>
 
 macOS limits what a terminal may read and delete in `~/Library`. If
 `hx mac-clean` warns that items could not be read, or fails to delete some,
 give your terminal Full Disk Access in System Settings > Privacy & Security.
 
-On systems other than macOS the command needs `--home <DIR>` and
-`--apps <DIR>`, which point it at a macOS home directory and app directory
-mounted from elsewhere.
+On other systems the command needs `--home <DIR>` and `--apps <DIR>`, which
+point it at a macOS home directory and app directory mounted from elsewhere.
 
-### Configuration
-
-```toml
-[mac-clean]
-disable = ["installer"]                      # kinds that are not searched
-ignore = ["com.example.tool", "Homebrew"]    # entry names that are never listed
-app_dirs = ["/Volumes/Data/Applications"]    # more directories with installed apps
-```
-
-`hx mac-clean --agents-help` has the exact rules and the list of directories.
+</details>
 
 ## `hx dedup`
 
-`hx dedup` compares two directories by content. Every file in the
-duplicates directory whose exact content also exists somewhere in the
-originals directory, under any name, is listed with its original; then it is
-deleted, or replaced with a link to the original.
+Compares two directories by content. Every file in the duplicates directory
+whose exact bytes also exist somewhere in the originals directory, under any
+name, is listed with its original. Then it is deleted, or replaced with a
+link to the original. Run it without arguments and it asks for both
+directories.
 
 ```console
 $ hx dedup
@@ -179,41 +204,55 @@ Found 3 duplicates (19.9 MiB).
 Delete all 3 files (19.9 MiB)? [y]es / [e]dit selection / [N]o:
 ```
 
-Without arguments it asks for both directories. Common invocations:
-
 ```bash
-hx dedup --duplicates ~/import --originals ~/Pictures             # list, then ask
 hx dedup --duplicates ~/import --originals ~/Pictures --dry-run   # list only
 hx dedup --duplicates ~/backup --originals ~/work --mode hardlink # link instead of delete
+hx dedup --duplicates ~/dl --originals ~/a --originals ~/b        # several originals
 ```
 
 | `--mode` | What happens to a duplicate |
 |----------|-----------------------------|
-| `delete` (default) | It is deleted; directories this leaves empty are removed too. |
+| `delete` (default) | It is deleted, and directories this leaves empty are removed too. |
 | `symlink` | It becomes a symbolic link to its original. |
 | `hardlink` | It becomes a hard link to its original (same file system only). |
 
-`--originals` can be given more than once. `--min-size` skips small files
-(empty files are always skipped), `--hidden` includes dot-files, `--yes`
-acts without asking and `--json` prints a machine-readable report; see
-`hx dedup --help`.
+**How it decides.** Originals are never changed. The two directories may
+not contain each other. Right before a duplicate is deleted or replaced, it
+is compared with its original byte for byte, so a file that changed in the
+meantime is left alone. Empty files are skipped; `--min-size` skips more, and
+`--hidden` includes dot-files.
 
-### Safety
-
-Originals are never changed. Symlinks are never followed. The two
-directories may not contain each other. Right before a duplicate is deleted
-or replaced, it is compared with its original byte for byte, so a file that
-changed in the meantime is left alone. Deletion is permanent: there is no
-trash and no undo.
-
-### Hash cache
-
-Hashes are cached in `~/.cache/hx/dedup-hashes.json` (or under
+**Hash cache.** Hashes are kept in `~/.cache/hx/dedup-hashes.json` (or under
 `$XDG_CACHE_HOME`), so a second run over the same directories, such as
 `--dry-run` followed by `--yes`, reads only what changed. The cache is safe
 to delete.
 
-## Other flags
+## Scripts and AI agents
+
+Every destructive command works the same way without a person at the
+keyboard:
+
+| You want to | Pass |
+|-------------|------|
+| See what would happen | `--dry-run` |
+| Do it without a question | `--yes` |
+| Read the result from a program | `--json` (with `--dry-run` or `--yes`): exactly one JSON object on stdout |
+
+Results go to stdout; progress, notes and warnings go to stderr.
+
+| Exit code | Meaning |
+|-----------|---------|
+| `0` | Success, including "nothing to do", a dry run and a "no" answer |
+| `1` | Runtime failure: I/O error, invalid config file, or an operation failed |
+| `2` | Invalid invocation, or `--dry-run`/`--yes` missing outside a terminal |
+| `130` | Interrupted with Ctrl-C |
+
+`hx --agents-help` prints a Markdown reference written for AI agents: every
+flag, every rule, the JSON schemas and a safe workflow.
+`hx <command> --agents-help` prints just that command's part.
+
+<details>
+<summary><strong>Other flags</strong></summary>
 
 | Flag | Prints |
 |------|--------|
@@ -223,17 +262,44 @@ to delete.
 | `hx --changelog` | What changed in this version. |
 | `hx --full-changelog` | The whole changelog. |
 
-## Build and test
+</details>
 
-```bash
-make build      # debug build
-make check      # format check, clippy and tests: run before every commit
-make install    # install hx with cargo
+## Configuration
+
+Optional. hx reads `$XDG_CONFIG_HOME/hx/config.toml`, else
+`~/.config/hx/config.toml`, or the file given with `--config` or `HX_CONFIG`.
+
+```toml
+[clean]
+disable = ["dotnet", "go"]                   # built-in rules to turn off
+
+[[clean.rules]]                              # your own rules, checked first
+name = "my-cache"
+dirs = [".my-cache"]
+markers = ["my-tool.toml"]                   # next to the directory: exact name or *suffix
+inner_markers = []                           # directly inside the directory: exact name
+
+[mac-clean]
+disable = ["installer"]                      # kinds that are not searched
+ignore = ["com.example.tool", "Homebrew"]    # entry names that are never listed
+app_dirs = ["/Volumes/Data/Applications"]    # more directories with installed apps
 ```
 
-`make` alone lists every target.
+Unknown keys are errors, so a typo never silently turns a safeguard off.
 
-Design decisions are recorded in [`docs/adrs/`](docs/adrs/), and plans in
+## Contributing
+
+```bash
+make            # list every target
+make build      # debug build
+make check      # format check, clippy and tests: the gate for every commit
+```
+
+`make check` is the whole CI and runs locally; GitHub Actions only builds
+releases. Commits follow [Conventional Commits](https://www.conventionalcommits.org/),
+one logical change each. [`AGENTS.md`](AGENTS.md) has the conventions for
+people and coding agents alike, design decisions are recorded in
+[`docs/adrs/`](docs/adrs/), and each command's plan is in
 [`docs/plans/`](docs/plans/).
 
 ## License
