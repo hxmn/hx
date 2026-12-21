@@ -14,6 +14,8 @@ use crate::mux::{self, Stream};
 use crate::proto::{ACCEPTED, Connect, Target};
 use crate::relay::relay;
 
+mod fast;
+
 /// How long one resolver may take before the next one is asked.
 const DNS_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -67,7 +69,7 @@ where
 
 async fn handle(
     mut stream: Stream,
-    resolvers: &[SocketAddr],
+    resolvers: &Arc<[SocketAddr]>,
     gone: &tokio::sync::mpsc::Sender<()>,
 ) -> io::Result<()> {
     let target = Target::read(&mut stream).await?;
@@ -80,6 +82,16 @@ async fn handle(
             }
             Ok(())
         }
+        Target::FastPath => fast::offer(stream, resolvers).await,
+        target => reach(stream, target, resolvers).await,
+    }
+}
+
+/// Joins the stream to what it leads to, whichever way it came.
+async fn reach(mut stream: Stream, target: Target, resolvers: &[SocketAddr]) -> io::Result<()> {
+    match target {
+        // Only the connection inside ssh is in charge.
+        Target::Control | Target::FastPath => Err(io::ErrorKind::InvalidInput.into()),
         Target::Tcp(address) => connect(stream, &[address.into()]).await,
         Target::DnsTcp => connect(stream, resolvers).await,
         Target::DnsQuery => {

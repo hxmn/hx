@@ -6,11 +6,13 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::Arc;
 use std::time::Duration;
 
-use hx_shuttle::mux::{self, Mux};
+use hx_shuttle::choice::Transport;
+use hx_shuttle::mux::{self, Mux, Stream};
 use hx_shuttle::net::MTU;
 use hx_shuttle::net::reply;
 use hx_shuttle::net::stack::Stack;
-use hx_shuttle::proto::Target;
+use hx_shuttle::proto::{Offer, Target};
+use hx_shuttle::quic::{self, Identity};
 use hx_shuttle::server;
 use hx_shuttle::stats::Counters;
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
@@ -81,7 +83,11 @@ struct Machine {
     wire: Wire,
     interface: Interface,
     sockets: SocketSet<'static>,
+    /// Keeps the fast path open.
+    _arranged: Option<(Mux, Stream)>,
 }
+
+const BOTH: [Transport; 2] = [Transport::Ssh, Transport::Quic];
 
 impl Machine {
     /// Joined to a server helper that asks `resolver`.
@@ -113,7 +119,32 @@ impl Machine {
             wire,
             interface,
             sockets: SocketSet::new(vec![]),
+            _arranged: None,
         }
+    }
+
+    /// Like `new`, with connections going `via` one of the two ways.
+    async fn over(via: Transport, resolver: std::net::SocketAddr) -> Self {
+        let mut machine = Self::new(resolver);
+        if via == Transport::Quic {
+            let ssh = machine.link.borrow().clone().unwrap();
+            let identity = Identity::new().unwrap();
+            let mut stream = ssh.open(Target::FastPath).await.unwrap();
+            let fingerprint = identity.fingerprint();
+            let offer = Offer {
+                port: 0,
+                fingerprint,
+            };
+            offer.write(&mut stream).await.unwrap();
+            let offer = Offer::read(&mut stream).await.unwrap();
+            let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            let server = SocketAddrV4::new(Ipv4Addr::LOCALHOST, offer.port);
+            let connection = quic::connect(socket, server, &identity, offer.fingerprint);
+            let mux = Mux::Quic(connection.await.unwrap());
+            machine.link.send_replace(Some(mux));
+            machine._arranged = Some((ssh, stream));
+        }
+        machine
     }
 
     fn connect(&mut self, target: SocketAddrV4, port: u16) -> SocketHandle {
@@ -206,80 +237,90 @@ async fn echo(listener: TcpListener) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn data_and_half_closed_connections_get_through() {
-    let (listener, target) = listener().await;
-    tokio::spawn(echo(listener));
-    let mut machine = Machine::new(nowhere());
-    let data: Vec<u8> = (0..3_000_000_u32).map(|n| (n % 251) as u8).collect();
-    let handle = machine.connect(target, 40000);
-    let answer = machine.exchange(handle, &data).await;
-    assert!(answer == data, "{} of {} bytes", answer.len(), data.len());
-    let count = |counter: &std::sync::atomic::AtomicU64| {
-        counter.load(std::sync::atomic::Ordering::Relaxed) as usize
-    };
-    assert_eq!(count(&machine.counters.up), data.len());
-    assert_eq!(count(&machine.counters.down), data.len());
+    for via in BOTH {
+        let (listener, target) = listener().await;
+        tokio::spawn(echo(listener));
+        let mut machine = Machine::over(via, nowhere()).await;
+        let data: Vec<u8> = (0..3_000_000_u32).map(|n| (n % 251) as u8).collect();
+        let handle = machine.connect(target, 40000);
+        let answer = machine.exchange(handle, &data).await;
+        assert!(answer == data, "{} of {} bytes", answer.len(), data.len());
+        let count = |counter: &std::sync::atomic::AtomicU64| {
+            counter.load(std::sync::atomic::Ordering::Relaxed) as usize
+        };
+        assert_eq!(count(&machine.counters.up), data.len());
+        assert_eq!(count(&machine.counters.down), data.len());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn many_connections_at_once() {
-    let (listener, target) = listener().await;
-    let mut machine = Machine::new(nowhere());
-    // Nobody accepts, but the kernel completes the handshakes.
-    let handles: Vec<_> = (0..100)
-        .map(|n| machine.connect(target, 40000 + n))
-        .collect();
-    machine
-        .until(|m| {
-            handles
-                .iter()
-                .all(|h| m.socket(*h).state() == State::Established)
-        })
-        .await;
-    drop(listener);
+    for via in BOTH {
+        let (listener, target) = listener().await;
+        let mut machine = Machine::over(via, nowhere()).await;
+        // Nobody accepts, but the kernel completes the handshakes.
+        let handles: Vec<_> = (0..100)
+            .map(|n| machine.connect(target, 40000 + n))
+            .collect();
+        machine
+            .until(|m| {
+                handles
+                    .iter()
+                    .all(|h| m.socket(*h).state() == State::Established)
+            })
+            .await;
+        drop(listener);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_syn_is_held_and_a_refusal_is_passed_on() {
-    let (listener, target) = listener().await;
-    drop(listener);
-    let mut machine = Machine::new(nowhere());
-    let handle = machine.connect(target, 40000);
-    let mut established = false;
-    machine
-        .until(|machine| {
-            let state = machine.socket(handle).state();
-            established |= state == State::Established;
-            state == State::Closed
-        })
-        .await;
-    assert!(!established, "the program saw a connection that never was");
+    for via in BOTH {
+        let (listener, target) = listener().await;
+        drop(listener);
+        let mut machine = Machine::over(via, nowhere()).await;
+        let handle = machine.connect(target, 40000);
+        let mut established = false;
+        machine
+            .until(|machine| {
+                let state = machine.socket(handle).state();
+                established |= state == State::Established;
+                state == State::Closed
+            })
+            .await;
+        assert!(!established, "the program saw a connection that never was");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reset_by_the_server_is_a_reset_for_the_program() {
-    let (listener, target) = listener().await;
-    let mut machine = Machine::new(nowhere());
-    let handle = machine.connect(target, 40000);
-    machine.state(handle, State::Established).await;
-    let (socket, _) = listener.accept().await.unwrap();
-    socket.set_zero_linger().unwrap();
-    drop(socket);
-    // A regular end would lead to CloseWait.
-    machine.state(handle, State::Closed).await;
+    for via in BOTH {
+        let (listener, target) = listener().await;
+        let mut machine = Machine::over(via, nowhere()).await;
+        let handle = machine.connect(target, 40000);
+        machine.state(handle, State::Established).await;
+        let (socket, _) = listener.accept().await.unwrap();
+        socket.set_zero_linger().unwrap();
+        drop(socket);
+        // A regular end would lead to CloseWait.
+        machine.state(handle, State::Closed).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reset_by_the_program_reaches_the_server() {
-    let (listener, target) = listener().await;
-    let mut machine = Machine::new(nowhere());
-    let handle = machine.connect(target, 40000);
-    machine.state(handle, State::Established).await;
-    let (mut socket, _) = listener.accept().await.unwrap();
-    machine.socket(handle).abort();
-    let mut reading = tokio::spawn(async move { socket.read_u8().await });
-    machine.until(|_| reading.is_finished()).await;
-    let err = (&mut reading).await.unwrap().unwrap_err();
-    assert_eq!(err.kind(), std::io::ErrorKind::ConnectionReset);
+    for via in BOTH {
+        let (listener, target) = listener().await;
+        let mut machine = Machine::over(via, nowhere()).await;
+        let handle = machine.connect(target, 40000);
+        machine.state(handle, State::Established).await;
+        let (mut socket, _) = listener.accept().await.unwrap();
+        machine.socket(handle).abort();
+        let mut reading = tokio::spawn(async move { socket.read_u8().await });
+        machine.until(|_| reading.is_finished()).await;
+        let err = (&mut reading).await.unwrap().unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::ConnectionReset);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -307,35 +348,37 @@ async fn the_tunnel_refuses_to_carry_itself() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn dns_to_any_address_is_answered_by_the_servers_resolver() {
-    let resolver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let address = resolver.local_addr().unwrap();
-    tokio::spawn(async move {
-        let mut query = [0; 512];
-        loop {
-            let (len, from) = resolver.recv_from(&mut query).await.unwrap();
-            // An answer to another query must be ignored.
-            resolver.send_to(b"??wrong", from).await.unwrap();
-            let answer = [&query[..len], b" answered"].concat();
-            resolver.send_to(&answer, from).await.unwrap();
+    for via in BOTH {
+        let resolver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let address = resolver.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut query = [0; 512];
+            loop {
+                let (len, from) = resolver.recv_from(&mut query).await.unwrap();
+                // An answer to another query must be ignored.
+                resolver.send_to(b"??wrong", from).await.unwrap();
+                let answer = [&query[..len], b" answered"].concat();
+                resolver.send_to(&answer, from).await.unwrap();
+            }
+        });
+        let mut machine = Machine::over(via, address).await;
+        let program = SocketAddrV4::new(PROGRAM, 5353);
+        for asked in ["198.18.0.2:53", "8.8.8.8:53"] {
+            let asked = asked.parse().unwrap();
+            machine
+                .stack
+                .handle(&reply::udp(program, asked, b"id query"));
+            let packet = tokio::time::timeout(LIMIT, machine.out.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let ip = Ipv4Packet::new_checked(&packet[..]).unwrap();
+            assert_eq!((ip.src_addr(), ip.dst_addr()), (*asked.ip(), PROGRAM));
+            assert_eq!(ip.next_header(), IpProtocol::Udp);
+            let udp = UdpPacket::new_checked(ip.payload()).unwrap();
+            assert_eq!((udp.src_port(), udp.dst_port()), (53, 5353));
+            assert_eq!(udp.payload(), b"id query answered");
         }
-    });
-    let mut machine = Machine::new(address);
-    let program = SocketAddrV4::new(PROGRAM, 5353);
-    for asked in ["198.18.0.2:53", "8.8.8.8:53"] {
-        let asked = asked.parse().unwrap();
-        machine
-            .stack
-            .handle(&reply::udp(program, asked, b"id query"));
-        let packet = tokio::time::timeout(LIMIT, machine.out.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        let ip = Ipv4Packet::new_checked(&packet[..]).unwrap();
-        assert_eq!((ip.src_addr(), ip.dst_addr()), (*asked.ip(), PROGRAM));
-        assert_eq!(ip.next_header(), IpProtocol::Udp);
-        let udp = UdpPacket::new_checked(ip.payload()).unwrap();
-        assert_eq!((udp.src_port(), udp.dst_port()), (53, 5353));
-        assert_eq!(udp.payload(), b"id query answered");
     }
 }
 
@@ -355,4 +398,15 @@ async fn the_server_acknowledges_streams_at_once() {
     control.write_u32(7).await.unwrap();
     control.flush().await.unwrap();
     assert_eq!(control.read_u32().await.unwrap(), 7);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_fast_path_ends_with_the_connection_that_arranged_it() {
+    let (listener, target) = listener().await;
+    let mut machine = Machine::over(Transport::Quic, nowhere()).await;
+    let open = machine.connect(target, 40000);
+    machine.state(open, State::Established).await;
+    machine._arranged = None;
+    machine.state(open, State::Closed).await;
+    drop(listener);
 }

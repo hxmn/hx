@@ -33,6 +33,33 @@ pub enum Target {
     DnsQuery,
     /// A TCP connection to the server's resolver.
     DnsTcp,
+    /// Asks for the fast path, which exists as long as this stream. Starts
+    /// with an [`Offer`], answered with an [`Offer`].
+    FastPath,
+}
+
+/// One side of the fast path: its UDP port and the fingerprint of its
+/// certificate. The client asks for a port, or leaves the choice with 0. The
+/// server answers with port 0 when it cannot offer one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Offer {
+    pub port: u16,
+    pub fingerprint: [u8; 32],
+}
+
+impl Offer {
+    pub async fn write(self, stream: &mut (impl AsyncWrite + Unpin)) -> io::Result<()> {
+        stream.write_u16(self.port).await?;
+        stream.write_all(&self.fingerprint).await?;
+        stream.flush().await
+    }
+
+    pub async fn read(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<Offer> {
+        let port = stream.read_u16().await?;
+        let mut fingerprint = [0; 32];
+        stream.read_exact(&mut fingerprint).await?;
+        Ok(Offer { port, fingerprint })
+    }
 }
 
 impl Target {
@@ -44,6 +71,7 @@ impl Target {
             Target::Tcp(address) => (1, Some(address)),
             Target::DnsQuery => (2, None),
             Target::DnsTcp => (3, None),
+            Target::FastPath => (4, None),
         };
         let mut bytes = [0; Target::LEN];
         bytes[0] = kind;
@@ -64,6 +92,7 @@ impl Target {
             ))),
             2 => Ok(Target::DnsQuery),
             3 => Ok(Target::DnsTcp),
+            4 => Ok(Target::FastPath),
             _ => Err(invalid("unknown kind of stream")),
         }
     }
@@ -166,6 +195,7 @@ mod tests {
             Target::Tcp(SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 9), 8443)),
             Target::DnsQuery,
             Target::DnsTcp,
+            Target::FastPath,
         ] {
             assert_eq!(Target::decode(target.encode()).unwrap(), target);
         }
