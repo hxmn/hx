@@ -518,6 +518,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hx-shuttle-root"
+version = "0.4.0"
+dependencies = [
+ "ipnet",
+ "serde",
+ "tempfile",
+]
+
+[[package]]
 name = "indexmap"
 version = "2.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -552,6 +561,15 @@ dependencies = [
  "fuzzy-matcher",
  "unicode-segmentation",
  "unicode-width",
+]
+
+[[package]]
+name = "ipnet"
+version = "2.12.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

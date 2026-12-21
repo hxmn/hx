@@ -1,0 +1,19 @@
+[package]
+name = "hx-shuttle-root"
+description = "The part of hx shuttle that runs as root: packet filter, routes, DNS and the TUN device"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Everything here runs as root. Keep the list short (ADR-0009).
+[dependencies]
+ipnet.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
