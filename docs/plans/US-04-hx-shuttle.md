@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| Status | Draft, reviewed once on 2026-12-21. The owner's decisions and what the review changed are in section 11. Nothing is implemented. |
+| Status | 0.5.0 is implemented and passes the leak tests on Linux. The macOS half of the spikes and of the leak tests has not been run, so it is not released. Section 12 has the results and what changed on the way. |
 | Date | 2026-12-21 |
 | Delivers | hx 0.5.0 (locked tunnel over SSH, watchdog), 0.6.0 (TUI), 0.7.0 (QUIC fast path) |
 | Builds on | hx 0.4.0 at commit `2beed69` |
-| Decisions | Section 3. Step 0 turns them into ADR-0009 (tunnel and lock) and ADR-0010 (server helper and transports). |
+| Decisions | ADR-0009 (tunnel and lock) and ADR-0010 (server helper and transports). Where section 3 differs from them, the ADRs and section 12 are right. |
 
 Reviewers: start with section 11. It lists what the owner has decided, what
 the first review changed, and what was checked against what is only assumed.
@@ -606,15 +606,21 @@ No release before the leak tests of section 8 pass on both systems.
 - Start refused with `SSH_CONNECTION` set to an address outside the allowed
   networks.
 
-**`make test-net`**, in two Linux VMs (client and server) with Lima; not part
-of `make check`. Packets are captured outside the client while a script
-sends TCP, UDP, DNS to the router, ICMP, multicast and IPv6, and binds
-sockets to the physical interface, also from port 68. Any packet not allowed
-by section 2 fails. It is repeated while connecting, up, with ssh killed,
-with the server unreachable, after SIGKILL of hx and of the helper, after
-Ctrl-C without the TUI, after the filter was flushed by hand, after a
-network change, with a DHCP lease whose mask covers public addresses, and
-after exit, when routes, DNS and filter must equal those from before.
+**`make test-net`**, in Linux VMs with Lima (Debian 13 and Ubuntu 24.04); not
+part of `make check`. In each VM a network namespace plays the router, its
+resolver, the SSH server and a site, joined to the client by a virtual
+cable. Packets are captured at the far end of that cable, behind the
+client's filter, and on every other interface on the way out. Meanwhile a
+script sends TCP, UDP, DNS to the router, ICMP, multicast, broadcast and
+IPv6, binds sockets to the physical interface, also from port 68, and sends
+from a network behind NAT, like that of a container. Each of these must be
+seen before the lock. After that, any packet not allowed by section 2 fails.
+
+It is repeated while up, after the filter was removed by hand, with ssh
+killed, with the server unreachable, after a network change, after SIGKILL
+of hx, of the root helper and of both, while resuming, after Ctrl-C and a
+closed terminal, and with a network whose mask covers public addresses. After
+exit, routes, DNS and filter must equal those from before.
 
 **macOS**: the same script in a macOS guest VM (Tart), with packets captured
 on the host. A Wi-Fi change and sleep and wake are checked by hand on the
@@ -626,9 +632,6 @@ agent's own. Use the VMs.
 
 ## 9. Known limits
 
-- Other ports on the server's own address are blocked, for example a website
-  on the same machine. Its route must bypass the tunnel. This limit goes
-  away if spike S5 passes.
 - IPv6 does not work while hx runs: programs fall back to IPv4. A server or
   a site that has only IPv6 cannot be reached.
 - Servers behind a jump host or a custom `ProxyCommand` are not supported
@@ -758,3 +761,42 @@ them:
 
 The first review answered the earlier fourth question, whether 0.5.0 was
 too large: IPv6, jump hosts and routed `--exclude` were moved out of it.
+
+## 12. Results
+
+### Spikes, 2026-12-21
+
+| # | Linux | macOS |
+|---|-------|-------|
+| S1 | Passes: 1.8 Gbit/s on one stream in each direction, 500 connections opened in 1.2 s, refused and unreachable targets reported as such | Not run |
+| S2 | Does not apply | Not run |
+| S3 | Does not apply | Not run. `pfctl -n` accepts the rules. |
+| S4 | Passes on Debian 13 and Ubuntu 24.04 with `use_pty`: the descriptor arrives, and the helper outlives Ctrl-C and a closed terminal. Fedora not tried. | Not run |
+| S5 | Passes: no host route, no root for the bound socket, reconnects after a network change. A strict `rp_filter` must be loosened. | Not run |
+| S6 | Passes for both musl targets | Passes for both architectures |
+
+### Leak tests
+
+All scenarios of section 8 pass on Debian 13 (kernel 6.12) and Ubuntu 24.04
+(kernel 6.8). None has been run on macOS.
+
+### Open before the release of 0.5.0
+
+1. S1 to S5 and the leak tests on macOS, in a guest VM.
+2. A Wi-Fi change, and sleep and wake, on the real Mac with the owner.
+
+### Changed while building
+
+| Change | Why |
+|--------|-----|
+| No host route to the server | S5 passed. The first known limit is gone with it. |
+| The nft verdicts fall in one chain at `postrouting`, not at `output` and `forward` | The DNAT of port 53 changes the target after the first routing decision, and only `postrouting` sees the final interface. |
+| The pf rules cover incoming packets too | An inbound rule of another anchor with `keep state` would have let answers out past our rules. |
+| The first address of an allowed subnet is blocked like its broadcast address | Some systems still treat it as one. |
+| The helper detaches into a session of its own instead of ignoring signals | It needs no `signal-hook`, and `sudo` does not stay around. |
+| One `smoltcp` interface for each connection | Finding a socket is a lookup by address, not a search through all of them. |
+| Connections report their result in a message of their own; data has frames | yamux allows 256 unacknowledged streams, and reports a broken one as a regular end. |
+| `blake3`, `socket2` and `tokio-util` are used as well | Name of the uploaded binary, binding to an interface, and adapting yamux to tokio. |
+| Servers on port 53, or at loopback, multicast or tunnel addresses are refused | The rules for DNS and the tunnel would contradict the one for the server. |
+| The hidden subcommands are handled before clap | They would have shown up in shell completions. |
+| The leak tests need one VM per system, not two | Guests of Lima on macOS cannot reach each other. A namespace also puts the capture behind the client's filter. |

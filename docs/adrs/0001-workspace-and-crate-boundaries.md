@@ -1,6 +1,6 @@
 # ADR-0001: Cargo workspace with one crate per command domain
 
-- Status: Accepted
+- Status: Accepted; rule 2 amended by ADR-0009
 - Date: 2026-11-30
 
 ## Context
