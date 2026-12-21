@@ -11,14 +11,17 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+blake3.workspace = true
 hx-shuttle-root.workspace = true
 ipnet.workspace = true
 rustix.workspace = true
 serde.workspace = true
 smoltcp.workspace = true
+socket2.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 yamux.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+tempfile.workspace = true

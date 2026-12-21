@@ -2,12 +2,18 @@
 //! Everything that runs as root is in the crate `hx-shuttle-root`.
 
 pub mod config;
+pub mod dial;
 pub mod fd;
+pub mod fetch;
+pub mod hidden;
+pub mod link;
 pub mod mux;
 pub mod net;
+pub mod preflight;
 pub mod proto;
 pub mod relay;
 pub mod server;
+pub mod ssh;
 pub mod state;
 pub mod stats;
 

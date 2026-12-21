@@ -725,12 +725,15 @@ dependencies = [
 name = "hx-shuttle"
 version = "0.4.0"
 dependencies = [
+ "blake3",
  "hx-shuttle-root",
  "ipnet",
  "rustix",
  "serde",
  "serde_json",
  "smoltcp",
+ "socket2",
+ "tempfile",
  "tokio",
  "tokio-util",
  "yamux",
