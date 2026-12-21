@@ -15,8 +15,14 @@ pub const TABLE: &str = "hx_shuttle";
 /// chain changes the target of a query after its route was chosen.
 pub fn rules(openings: &Openings, tun: &str, resolver: Ipv4Addr) -> String {
     let server = format!("{} . {}", openings.server.ip(), openings.server.port());
+    let fast_path = openings.fast_path;
+    let fast_path: Vec<String> = fast_path
+        .iter()
+        .map(|port| format!("{} . {port}", openings.server.ip()))
+        .collect();
     let sets = [
         set("server", "ipv4_addr . inet_service", false, &[server]),
+        set("fast", "ipv4_addr . inet_service", false, &fast_path),
         set("local", "ipv4_addr", true, &openings.local),
         set("dhcp", "ipv4_addr", true, &openings.dhcp),
         set("bcast", "ipv4_addr", false, &openings.broadcast),
@@ -36,6 +42,7 @@ table inet {TABLE} {{
     ip daddr {{ 224.0.0.0/4, 255.255.255.255 }} drop
     ip daddr @bcast drop
     ip daddr . tcp dport @server accept
+    ip daddr . udp dport @fast accept
     ip daddr @local accept
     drop
   }}
@@ -77,6 +84,7 @@ table inet hx_shuttle
 delete table inet hx_shuttle
 table inet hx_shuttle {
   set server { type ipv4_addr . inet_service; elements = { 203.0.113.1 . 22 } }
+  set fast { type ipv4_addr . inet_service; }
   set local { type ipv4_addr; flags interval; }
   set dhcp { type ipv4_addr; flags interval; elements = { 255.255.255.255/32, 192.168.1.0/24 } }
   set bcast { type ipv4_addr; }
@@ -88,6 +96,7 @@ table inet hx_shuttle {
     ip daddr { 224.0.0.0/4, 255.255.255.255 } drop
     ip daddr @bcast drop
     ip daddr . tcp dport @server accept
+    ip daddr . udp dport @fast accept
     ip daddr @local accept
     drop
   }
@@ -98,6 +107,16 @@ table inet hx_shuttle {
 }
 ";
         assert_eq!(text(false), expected);
+    }
+
+    #[test]
+    fn the_fast_path_opens_one_port_of_the_server() {
+        let mut openings = Openings::new(&policy(false, &[]), &nets(&["192.168.1.62/24"]));
+        openings.fast_path = Some(60001);
+        let text = rules(&openings, "hxtun0", "198.18.0.2".parse().unwrap());
+        assert!(text.contains(
+            "set fast { type ipv4_addr . inet_service; elements = { 203.0.113.1 . 60001 } }"
+        ));
     }
 
     #[test]

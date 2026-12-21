@@ -3,7 +3,7 @@
 use std::net::Ipv4Addr;
 
 use crate::journal::{Change, Journal, State};
-use crate::policy::Openings;
+use crate::policy::{Openings, check_fast_path};
 use crate::system::System;
 use crate::{linux, macos, nft, pf};
 
@@ -192,7 +192,8 @@ impl<S: System> Lock<S> {
 
     /// Follows a change of the network. Returns whether the local networks
     /// are different now.
-    pub fn update(&mut self, openings: Openings) -> Result<bool, String> {
+    pub fn update(&mut self, mut openings: Openings) -> Result<bool, String> {
+        openings.fast_path = self.openings.fast_path;
         if self.os == Os::Linux {
             self.loosen_rp_filters()?;
         }
@@ -203,6 +204,23 @@ impl<S: System> Lock<S> {
         self.openings = openings;
         self.load(false)?;
         Ok(changed)
+    }
+
+    /// Opens this UDP port of the server for the fast path, and closes any
+    /// other one.
+    pub fn fast_path(&mut self, port: Option<u16>) -> Result<(), String> {
+        if let Some(port) = port {
+            check_fast_path(port)?;
+        }
+        let before = std::mem::replace(&mut self.openings.fast_path, port);
+        if before != port {
+            self.load(false).inspect_err(|_| {
+                // The next check loads what is meant to be there.
+                self.openings.fast_path = None;
+                self.loaded.clear();
+            })?;
+        }
+        Ok(())
     }
 
     fn loosen_rp_filters(&mut self) -> Result<(), String> {
@@ -497,6 +515,23 @@ mod tests {
             .rfind(|i| i.contains("set local"))
             .unwrap();
         assert!(rules.contains("10.1.2.0/24") && !rules.contains("192.168.1.0/24"));
+    }
+
+    #[test]
+    fn the_fast_path_survives_a_new_network_until_it_is_closed() {
+        let mut setup = setup(Os::Linux);
+        setup.lock.apply().unwrap();
+        assert!(setup.lock.fast_path(Some(53)).is_err());
+        setup.lock.fast_path(Some(60001)).unwrap();
+        setup.lock.update(openings("10.1.2.3/24")).unwrap();
+        let is_open = |setup: &Setup| {
+            let mut inputs = setup.lock.system.inputs.iter();
+            let rules = inputs.rfind(|input| input.contains("set fast")).unwrap();
+            rules.contains("elements = { 203.0.113.1 . 60001 }")
+        };
+        assert!(is_open(&setup));
+        setup.lock.fast_path(None).unwrap();
+        assert!(!is_open(&setup));
     }
 
     #[test]

@@ -43,7 +43,7 @@ crates/hx/          binary: clap types, dispatch, rendering, prompts, exit codes
   src/commands/<cmd>/ one module per command (clean: mod, render, report;
                       mac_clean: mod, dirs, render, report;
                       dedup: mod, ask, dirs, render, report;
-                      shuttle: mod, plain, tui, hidden)
+                      shuttle: mod, live, plain, tui, hidden)
   src/ui/             shared by commands: mode table, prompts, spinner, text
   agents-help/        Markdown reference for agents, embedded in the binary
   tests/              end-to-end tests with assert_cmd
@@ -51,7 +51,8 @@ crates/hx-core/     shared helpers: human-readable formatting, config loading
 crates/hx-clean/    domain logic of hx clean: rules, scan, filter, git guard, measure, delete
 crates/hx-mac-clean/ domain logic of hx mac-clean: locations, installed apps, scan, delete
 crates/hx-dedup/    domain logic of hx dedup: walk, hash, hash cache, find, apply
-crates/hx-shuttle/  domain logic of hx shuttle: ssh, streams, netstack, watchdog
+crates/hx-shuttle/  domain logic of hx shuttle: ssh, QUIC, streams, netstack,
+                    watchdog
 crates/hx-shuttle-root/ all of hx shuttle that runs as root: policy, packet
                     filter, routes, DNS, undoing them
 tests/net/          leak tests of hx shuttle, run in VMs by make test-net

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use hx_shuttle::choice::Transport;
 use hx_shuttle::session::Event;
 use hx_shuttle::state::Health;
 use hx_shuttle::stats::Counters;
@@ -44,7 +45,12 @@ pub struct App {
     /// The root helper is gone, so nobody watches the filter.
     pub unwatched: bool,
     pub local: Vec<Ipv4Net>,
-    pub latency: History,
+    /// The way new connections take.
+    pub via: Transport,
+    pub ssh: History,
+    pub quic: History,
+    /// Lost pings over QUIC, and when.
+    pub lost: VecDeque<Duration>,
     pub rates: Rates,
     pub log: VecDeque<(Duration, String)>,
 }
@@ -58,7 +64,10 @@ impl App {
             unlocked: None,
             unwatched: false,
             local: Vec::new(),
-            latency: History::default(),
+            via: Transport::Ssh,
+            ssh: History::default(),
+            quic: History::default(),
+            lost: VecDeque::new(),
             rates: Rates::default(),
             log: VecDeque::new(),
         }
@@ -74,8 +83,12 @@ impl App {
             Event::Health(Health::Degraded) => self.status = Status::Silent,
             Event::Health(Health::Dead) | Event::Lost(_) | Event::LoggingIn => {
                 self.status = Status::Down;
+                self.via = Transport::Ssh;
             }
-            Event::Latency(latency) => self.latency.add(now, *latency),
+            Event::Latency(Transport::Ssh, latency) => self.ssh.add(now, *latency),
+            Event::Latency(Transport::Quic, latency) => self.quic.add(now, *latency),
+            Event::PingLost => self.lost.push_back(now),
+            Event::Using { via, .. } => self.via = *via,
             Event::LocalNetworks(local) => self.local.clone_from(local),
             Event::Relocked(_) => self.unlocked = None,
             Event::Unlocked(why) => self.unlocked = Some(why.clone()),
@@ -86,6 +99,7 @@ impl App {
             | Event::Retrying(_)
             | Event::AttemptFailed(_)
             | Event::Restored
+            | Event::NoFastPath(_)
             | Event::CommandFailed(_) => {}
         }
         for line in plain::line(event).iter().flat_map(|text| text.lines()) {
@@ -101,7 +115,20 @@ impl App {
         let down = self.counters.down.load(Ordering::Relaxed);
         let up = self.counters.up.load(Ordering::Relaxed);
         self.rates.add(now, down, up);
-        self.latency.forget(now);
+        self.ssh.forget(now);
+        self.quic.forget(now);
+        while self.lost.front().is_some_and(|at| *at + SPAN < now) {
+            self.lost.pop_front();
+        }
+    }
+}
+
+impl App {
+    /// The share of pings over QUIC that were lost, in percent.
+    pub fn loss(&self) -> Option<usize> {
+        let answered = self.quic.0.len();
+        let sent = answered + self.lost.len();
+        (sent > 0).then(|| self.lost.len() * 100 / sent)
     }
 }
 
@@ -218,6 +245,17 @@ mod tests {
         assert_eq!(app.unlocked.as_deref(), Some("gone"));
         app.event(at(0), &Event::Relocked("back".into()));
         assert_eq!(app.unlocked, None);
+    }
+
+    #[test]
+    fn lost_pings_are_counted() {
+        let mut app = app();
+        assert_eq!(app.loss(), None);
+        for _ in 0..3 {
+            app.event(at(0), &Event::Latency(Transport::Quic, at(20)));
+        }
+        app.event(at(0), &Event::PingLost);
+        assert_eq!(app.loss(), Some(25));
     }
 
     #[test]

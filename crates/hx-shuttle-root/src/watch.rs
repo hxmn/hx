@@ -102,6 +102,9 @@ fn keep(
         match queue.recv_timeout(wait) {
             Ok(Event::Network) => next_check = next_check.min(Instant::now() + SETTLE),
             Ok(Event::Request(Request::Start { .. })) => {}
+            Ok(Event::Request(Request::FastPath(port))) => {
+                tell(Notice::FastPath(lock.fast_path(port).map(|()| port)));
+            }
             Ok(Event::Request(Request::Stop)) => {
                 tell(Notice::Stopped(lock.undo()));
                 return;
@@ -111,6 +114,8 @@ fn keep(
                 return;
             }
             Ok(Event::Closed) => {
+                // Nobody is left to use it. A failure shows up below.
+                let _ = lock.fast_path(None);
                 // Without the note, a new run believes that hx is alive, and
                 // `--unlock` has to wait for the next try.
                 let _ = lock.orphan();

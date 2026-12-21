@@ -54,6 +54,16 @@ impl Policy {
     }
 }
 
+/// Refuses a UDP port for the fast path that would open something else.
+pub fn check_fast_path(port: u16) -> Result<(), String> {
+    // Servers let users have ports from 1024 on. This also keeps DNS out.
+    if port >= 1024 {
+        Ok(())
+    } else {
+        Err(format!("UDP port {port} cannot be used for the fast path"))
+    }
+}
+
 /// Refuses a network that is not completely inside a private range.
 pub fn check_private(net: Ipv4Net) -> Result<(), String> {
     if PRIVATE_RANGES.iter().any(|range| range.contains(&net)) {
@@ -68,6 +78,8 @@ pub fn check_private(net: Ipv4Net) -> Result<(), String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Openings {
     pub server: SocketAddrV4,
+    /// A UDP port of the server, once hx and the server have agreed on one.
+    pub fast_path: Option<u16>,
     pub local: Vec<Ipv4Net>,
     /// Broadcast addresses inside `local`; they stay blocked.
     pub broadcast: Vec<Ipv4Addr>,
@@ -107,6 +119,7 @@ impl Openings {
         dhcp.extend(Ipv4Net::aggregate(&private));
         Openings {
             server: policy.server,
+            fast_path: None,
             local,
             broadcast,
             dhcp,

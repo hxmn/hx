@@ -4,6 +4,7 @@
 pub mod choice;
 pub mod config;
 pub mod dial;
+pub mod fast;
 pub mod fd;
 pub mod fetch;
 pub mod hidden;

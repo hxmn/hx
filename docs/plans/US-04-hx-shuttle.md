@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | 0.5.0 is implemented and passes the leak tests on Linux. The macOS half of the spikes and of the leak tests has not been run, so it is not released. Section 12 has the results and what changed on the way. |
+| Status | 0.5.0, 0.6.0 and 0.7.0 are implemented and pass the leak tests on Linux. The macOS half of the spikes and of the leak tests has not been run, so nothing is released. Section 12 has the results and what changed on the way. |
 | Date | 2026-12-21 |
 | Delivers | hx 0.5.0 (locked tunnel over SSH, watchdog), 0.6.0 (TUI), 0.7.0 (QUIC fast path) |
 | Builds on | hx 0.4.0 at commit `2beed69` |
@@ -616,7 +616,7 @@ IPv6, binds sockets to the physical interface, also from port 68, and sends
 from a network behind NAT, like that of a container. Each of these must be
 seen before the lock. After that, any packet not allowed by section 2 fails.
 
-It is repeated while up, after the filter was removed by hand, with ssh
+It is repeated while up, with the screen, with QUIC in use and blocked, after the filter was removed by hand, with ssh
 killed, with the server unreachable, after a network change, after SIGKILL
 of hx, of the root helper and of both, while resuming, after Ctrl-C and a
 closed terminal, and with a network whose mask covers public addresses. After
@@ -780,9 +780,10 @@ too large: IPv6, jump hosts and routed `--exclude` were moved out of it.
 All scenarios of section 8 pass on Debian 13 (kernel 6.12) and Ubuntu 24.04
 (kernel 6.8). None has been run on macOS.
 
-### Open before the release of 0.5.0
+### Open before a release
 
-1. S1 to S5 and the leak tests on macOS, in a guest VM.
+1. S1 to S5 and the leak tests on macOS, in a guest VM. The owner decided on
+   2026-12-22 to do this later and to go on with 0.6.0 and 0.7.0 first.
 2. A Wi-Fi change, and sleep and wake, on the real Mac with the owner.
 
 ### Changed while building
@@ -799,4 +800,10 @@ All scenarios of section 8 pass on Debian 13 (kernel 6.12) and Ubuntu 24.04
 | `blake3`, `socket2` and `tokio-util` are used as well | Name of the uploaded binary, binding to an interface, and adapting yamux to tokio. |
 | Servers on port 53, or at loopback, multicast or tunnel addresses are refused | The rules for DNS and the tunnel would contradict the one for the server. |
 | The hidden subcommands are handled before clap | They would have shown up in shell completions. |
+| `aws-lc-rs` instead of `ring` for QUIC | `ring` has no key exchange that holds against quantum computers, and ssh has. rustls advises against it for that reason. |
+| QUIC comes back only within 5 ms of ssh, and is left above 10 ms | With one limit the choice would flap near it. |
+| Only answered pings count as life on QUIC | When only the way to the server was blocked, repeated packets from the server hid it for more than 12 seconds. |
+| `r` closes the screen, and ssh gets the terminal | ssh reads a password from the terminal itself. |
+| The display gets one second to end, then hx exits without it | `crossterm` loops forever once its terminal is gone. |
+| The output of `--exec` is dropped while the screen is shown | It would be written over the screen. With `--restore` the screen is closed first. |
 | The leak tests need one VM per system, not two | Guests of Lima on macOS cannot reach each other. A namespace also puts the capture behind the client's filter. |

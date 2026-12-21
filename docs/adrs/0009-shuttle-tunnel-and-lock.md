@@ -23,8 +23,10 @@ hx does runs as the user. The transport and the server side are ADR-0010.
 While the lock is on, an IP packet may leave a physical interface only as
 
 1. TCP to the pinned IPv4 address and port of the SSH server;
-2. unicast to an allowed local network, except port 53;
-3. DHCP: UDP 68 to 67, to `255.255.255.255` or a connected private subnet.
+2. UDP to that address and the one port of the fast path (ADR-0010), once
+   hx and the server have agreed on it;
+3. unicast to an allowed local network, except port 53;
+4. DHCP: UDP 68 to 67, to `255.255.255.255` or a connected private subnet.
 
 The packet filter drops everything else: IPv6, multicast, broadcast, ICMP,
 DNS to the router, sockets bound to an interface, forwarded packets.
@@ -62,6 +64,9 @@ DNS to the router, sockets bound to an interface, forwarded packets.
 - Only `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `169.254.0.0/16`
   can be opened as local networks, and only where they are connected. What a
   network claims about its size is not trusted.
+- The port of the fast path is opened on request of hx while the lock is on.
+  The helper accepts one port from 1024 on, only on the pinned address, and
+  closes it when the ssh connection or hx is gone.
 - Order: the filter first, then routes and DNS. Undoing runs backwards.
 
 ### No route to the server

@@ -20,6 +20,14 @@ pub fn rules(openings: &Openings, tun: &str) -> String {
     text += &table("hx_local", &openings.local);
     text += &table("hx_bcast", &openings.broadcast);
     text += &table("hx_dhcp", &openings.dhcp);
+    // Without a port there is no rule: pf has no empty list of ports.
+    let fast_path = |rule: &dyn Fn(u16) -> String| openings.fast_path.map_or(String::new(), rule);
+    let fast_out = fast_path(&|port| {
+        format!("pass out quick inet proto udp from any to <hx_server> port {port} no state\n")
+    });
+    let fast_in = fast_path(&|port| {
+        format!("pass in quick inet proto udp from <hx_server> port {port} to any no state\n")
+    });
     // Nothing keeps state: a state would let its connection skip the rules
     // after they have changed.
     text += &format!(
@@ -31,7 +39,7 @@ pass out quick inet proto udp from any port 68 to <hx_dhcp> port 67 no state
 block drop out quick inet from any to {{ 224.0.0.0/4 255.255.255.255 }}
 block drop out quick inet from any to <hx_bcast>
 pass out quick inet proto tcp from any to <hx_server> port {port} no state
-pass out quick inet from any to <hx_local> no state
+{fast_out}pass out quick inet from any to <hx_local> no state
 block drop out quick all
 "
     );
@@ -43,6 +51,7 @@ block drop out quick all
         "\
 pass in quick inet proto udp from any port 67 to any port 68 no state
 pass in quick inet proto tcp from <hx_server> port {port} to any no state
+{fast_in}\
 pass in quick inet proto icmp all icmp-type unreach code needfrag no state
 block drop in quick inet from ! <hx_local> to any
 block drop in quick inet6 all
@@ -92,6 +101,17 @@ block drop in quick inet6 all
     }
 
     #[test]
+    fn the_fast_path_opens_one_port_of_the_server() {
+        let mut openings = Openings::new(&policy(false, &[]), &nets(&["192.168.1.62/24"]));
+        openings.fast_path = Some(60001);
+        let text = rules(&openings, "utun9");
+        let out = "pass out quick inet proto udp from any to <hx_server> port 60001 no state\n";
+        let back = "pass in quick inet proto udp from <hx_server> port 60001 to any no state\n";
+        assert!(text.find(out).unwrap() < text.find("block drop out quick all").unwrap());
+        assert!(text.find(back).unwrap() < text.find("block drop in quick").unwrap());
+    }
+
+    #[test]
     fn dns_is_blocked_before_local_networks_are_allowed() {
         let openings = Openings::new(&policy(true, &[]), &nets(&["192.168.1.62/24"]));
         let text = rules(&openings, "utun9");
@@ -109,7 +129,8 @@ block drop in quick inet6 all
     fn pfctl_accepts_the_rules() {
         use std::io::Write;
         for lan in [false, true] {
-            let openings = Openings::new(&policy(lan, &[]), &nets(&["192.168.1.62/24"]));
+            let mut openings = Openings::new(&policy(lan, &[]), &nets(&["192.168.1.62/24"]));
+            openings.fast_path = lan.then_some(60001);
             let mut file = tempfile::NamedTempFile::new().unwrap();
             file.write_all(rules(&openings, "utun9").as_bytes())
                 .unwrap();

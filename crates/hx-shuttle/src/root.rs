@@ -143,6 +143,12 @@ impl Root {
         self.notices.recv().await
     }
 
+    /// Asks for this UDP port of the server to be opened. The answer is a
+    /// notice. An error means that the helper is gone.
+    pub fn fast_path(&self, port: Option<u16>) -> io::Result<()> {
+        ipc::send(&self.stream, &Request::FastPath(port), None)
+    }
+
     /// Undoes the lock. An error means that something is left behind.
     pub async fn stop(mut self) -> Result<(), String> {
         let left = |why: String| format!("{why}; run hx shuttle --unlock");

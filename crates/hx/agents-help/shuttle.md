@@ -27,6 +27,8 @@ hx shuttle --unlock
 | `--exec <CMD>` | Run `sh -c CMD` as the user when the connection dies. |
 | `--restore` | When the connection dies, restore the network and exit with code 1. |
 | `--server-binary <FILE>` | The hx binary to run on the server. |
+| `--transport <WAY>` | `auto` (default): ssh, and QUIC next to it where that works and is not slower. `ssh`: only ssh. |
+| `--udp-port <PORT>` | UDP port of the server for QUIC, from 1024. Default: a free one from 60001 to 60010. |
 | `--no-tui` | Print event lines instead of showing the screen. |
 | `--dry-run`, `-n` | Print the packet filter rules, the routes and the DNS changes on stdout. Changes nothing, needs no root and does not connect to the server. |
 | `--unlock` | Undo what a crashed run left behind. Takes no other argument. |
@@ -45,6 +47,19 @@ hx shuttle --unlock
 `172.16.0.0/12`, `192.168.0.0/16` and `169.254.0.0/16`, whatever the network
 says about itself. An `--exclude` outside these ranges is an invalid
 invocation.
+
+### QUIC
+
+With `--transport auto`, the helper on the server opens a UDP port, and hx
+opens the packet filter for that one port of the server. If QUIC answers and
+is at most a few milliseconds slower than ssh, new connections use it. It
+helps when packets get lost or a download fills the line, since connections
+then do not wait for each other. Both sides know each other's certificate
+through ssh. When QUIC goes silent for 5 seconds, its connections are reset
+and new ones use ssh; hx tries it again every minute.
+
+A firewall in front of the server often blocks UDP. hx says so once and stays
+on ssh. ssh is always in charge: when it dies, the tunnel is down.
 
 ### When the connection dies
 

@@ -4,7 +4,7 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use clap::{Args, CommandFactory, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use hx_dedup::Mode;
 use hx_mac_clean::Kind;
 use hx_shuttle::config::{parse_dead_after, parse_network};
@@ -227,6 +227,14 @@ pub struct ShuttleArgs {
     #[arg(long, value_name = "FILE")]
     pub server_binary: Option<PathBuf>,
 
+    /// How traffic reaches the server
+    #[arg(long, value_name = "WAY", value_enum, default_value_t)]
+    pub transport: TransportArg,
+
+    /// UDP port of the server for QUIC [default: a free one from 60001 to 60010]
+    #[arg(long, value_name = "PORT", value_parser = clap::value_parser!(u16).range(1024..))]
+    pub udp_port: Option<u16>,
+
     /// Print lines about what happens instead of showing the graph
     #[arg(long)]
     pub no_tui: bool,
@@ -238,6 +246,15 @@ pub struct ShuttleArgs {
     /// Undo what a crashed run left behind
     #[arg(long, exclusive = true)]
     pub unlock: bool,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum TransportArg {
+    /// ssh, and QUIC next to it where that works and is not slower
+    #[default]
+    Auto,
+    /// Only ssh
+    Ssh,
 }
 
 #[derive(Debug, Args)]

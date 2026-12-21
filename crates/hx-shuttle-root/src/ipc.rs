@@ -28,6 +28,9 @@ const MAX_LINE: usize = 64 * 1024;
 pub enum Request {
     /// Take the lock. The first message, sent once.
     Start { host: String, policy: Policy },
+    /// Let UDP to this port of the server through, and to no other one; or
+    /// none at all.
+    FastPath(Option<u16>),
     /// Undo everything and exit.
     Stop,
 }
@@ -45,6 +48,8 @@ pub enum Notice {
     },
     /// Nothing is locked: the start failed and was undone.
     Failed(String),
+    /// The answer to [`Request::FastPath`], or why it did not work.
+    FastPath(Result<Option<u16>, String>),
     /// The local networks have changed.
     Local(Vec<Ipv4Net>),
     /// The filter was gone and is back.

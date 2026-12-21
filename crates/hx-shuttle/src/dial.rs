@@ -5,11 +5,12 @@
 //! of its own.
 
 use std::io;
-use std::net::SocketAddrV4;
+use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::time::Duration;
 
 use hx_shuttle_root::network::{interface_for, look};
 use hx_shuttle_root::system::RealSystem;
+use socket2::SockRef;
 use tokio::io::{AsyncWriteExt, copy};
 use tokio::net::{TcpSocket, TcpStream};
 use tokio::time::timeout;
@@ -21,9 +22,7 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 /// Copies between stdin, stdout and `server`. `tun` is the interface to
 /// avoid.
 pub async fn run(server: SocketAddrV4, tun: &str) -> Result<(), String> {
-    let (_, routes) = look(&mut RealSystem)?;
-    let interface = interface_for(&routes, *server.ip(), Some(tun))
-        .ok_or_else(|| format!("no network leads to {}", server.ip()))?;
+    let interface = &interface_to(*server.ip(), tun)?;
     let mut socket = timeout(TIMEOUT, connect(server, interface))
         .await
         .map_err(|_| format!("{server} does not answer"))?
@@ -43,21 +42,40 @@ pub async fn run(server: SocketAddrV4, tun: &str) -> Result<(), String> {
     result.map_err(|err| err.to_string())
 }
 
+/// The physical interface that leads to `server`.
+fn interface_to(server: Ipv4Addr, tun: &str) -> Result<String, String> {
+    let (_, routes) = look(&mut RealSystem)?;
+    interface_for(&routes, server, Some(tun))
+        .map(ToString::to_string)
+        .ok_or_else(|| format!("no network leads to {server}"))
+}
+
+/// A UDP socket that reaches `server` past the tunnel.
+pub fn udp_socket(server: Ipv4Addr, tun: &str) -> Result<UdpSocket, String> {
+    let interface = interface_to(server, tun)?;
+    let bound = || {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+        bind_to(SockRef::from(&socket), &interface)?;
+        Ok(socket)
+    };
+    bound().map_err(|err: io::Error| format!("cannot use {interface}: {err}"))
+}
+
 pub async fn connect(server: SocketAddrV4, interface: &str) -> io::Result<TcpStream> {
     let socket = TcpSocket::new_v4()?;
-    bind_to(&socket, interface)?;
+    bind_to(SockRef::from(&socket), interface)?;
     let stream = socket.connect(server.into()).await?;
     stream.set_nodelay(true)?;
     Ok(stream)
 }
 
 #[cfg(target_os = "linux")]
-fn bind_to(socket: &TcpSocket, interface: &str) -> io::Result<()> {
-    socket2::SockRef::from(socket).bind_device(Some(interface.as_bytes()))
+fn bind_to(socket: SockRef<'_>, interface: &str) -> io::Result<()> {
+    socket.bind_device(Some(interface.as_bytes()))
 }
 
 #[cfg(target_os = "macos")]
-fn bind_to(socket: &TcpSocket, interface: &str) -> io::Result<()> {
+fn bind_to(socket: SockRef<'_>, interface: &str) -> io::Result<()> {
     use std::net::{SocketAddr, ToSocketAddrs};
     // The scope of a link-local address is the interface's number.
     let scoped = (format!("fe80::1%{interface}"), 0)
@@ -68,12 +86,29 @@ fn bind_to(socket: &TcpSocket, interface: &str) -> io::Result<()> {
         _ => None,
     };
     let index = index.ok_or_else(|| io::Error::other("no such interface"))?;
-    socket2::SockRef::from(socket).bind_device_by_index_v4(Some(index))
+    socket.bind_device_by_index_v4(Some(index))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn udp_goes_through_the_named_interface_only() {
+        let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let loopback = if cfg!(target_os = "macos") {
+            "lo0"
+        } else {
+            "lo"
+        };
+        let sender = UdpSocket::bind("0.0.0.0:0").unwrap();
+        bind_to(SockRef::from(&sender), loopback).unwrap();
+        sender
+            .send_to(b"x", receiver.local_addr().unwrap())
+            .unwrap();
+        assert_eq!(receiver.recv(&mut [0; 8]).unwrap(), 1);
+        assert!(bind_to(SockRef::from(&sender), "hx-none0").is_err());
+    }
 
     #[tokio::test]
     async fn connects_through_the_named_interface_only() {

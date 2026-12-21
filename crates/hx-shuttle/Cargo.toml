@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 blake3.workspace = true
+bytes.workspace = true
 hx-shuttle-root.workspace = true
 ipnet.workspace = true
 quinn.workspace = true

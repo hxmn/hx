@@ -9,6 +9,8 @@ use ipnet::Ipv4Net;
 use tokio::process::Child;
 use tokio::sync::{mpsc, watch};
 
+use crate::choice::Transport;
+use crate::fast::Fast;
 use crate::link::{self, Server};
 use crate::net::{stack, tun::Tun};
 use crate::root;
@@ -18,6 +20,7 @@ use crate::stats::{Counters, Latency};
 use keep::{End, Session, Surroundings};
 
 mod keep;
+mod paths;
 
 pub struct Options {
     pub server: Server,
@@ -28,6 +31,8 @@ pub struct Options {
     pub exec: Option<String>,
     /// Whether that command may write to the terminal.
     pub exec_output: bool,
+    /// The fast path next to ssh.
+    pub fast: Fast,
     /// ssh and sudo may ask.
     pub interactive: bool,
     /// Shared with whoever shows them.
@@ -52,7 +57,16 @@ pub enum Event {
         notes: Vec<String>,
     },
     Health(Health),
-    Latency(Duration),
+    Latency(Transport, Duration),
+    /// A ping over QUIC got no answer.
+    PingLost,
+    /// New connections go this way from now on.
+    Using {
+        via: Transport,
+        why: String,
+    },
+    /// There is no fast path. Said once.
+    NoFastPath(String),
     /// The connection is dead.
     Lost(String),
     /// The next attempt starts after this pause.
@@ -91,6 +105,8 @@ pub struct Report {
     pub duration: Duration,
     pub counters: Arc<Counters>,
     pub latency: Latency,
+    /// Over the fast path.
+    pub fast_latency: Latency,
     pub outages: u32,
 }
 
@@ -108,6 +124,7 @@ pub async fn run(
         duration: Duration::ZERO,
         counters: Arc::clone(&options.counters),
         latency: Latency::default(),
+        fast_latency: Latency::default(),
         outages: 0,
     };
     let _ = events.send(Event::Connecting);
@@ -149,6 +166,7 @@ pub async fn run(
         around: Surroundings {
             root,
             root_gone: false,
+            opening: None,
             commands,
             stack,
             events,
@@ -158,13 +176,16 @@ pub async fn run(
         ping_sender,
         pings,
         latency: Latency::default(),
+        fast_latency: Latency::default(),
         outages: 0,
+        fast_path_missed: false,
     };
     let end = session.keep_up(link).await;
     let Session {
         options,
         around,
         latency,
+        fast_latency,
         outages,
         link,
         ..
@@ -177,6 +198,7 @@ pub async fn run(
     } = around;
     drop(link);
     report.latency = latency;
+    report.fast_latency = fast_latency;
     report.outages = outages;
     report.ending = match end {
         // Without a goodbye the helper does what it does after a crash.

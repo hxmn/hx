@@ -22,7 +22,7 @@ use ratatui::crossterm::terminal::{
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
-use super::Interrupted;
+use super::live::Interrupted;
 use super::plain;
 use app::App;
 

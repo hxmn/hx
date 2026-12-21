@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hx_core::human::format_size;
+use hx_shuttle::choice::Transport;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
@@ -12,7 +13,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Axis, Chart, Dataset, GraphType, Paragraph};
 
 use super::super::plain::{clock, networks};
-use super::app::{App, SPAN, Status};
+use super::app::{App, History, SPAN, Status};
 
 /// Rows of the log, when there is room.
 const LOG_ROWS: u16 = 6;
@@ -65,6 +66,7 @@ fn after(area: Rect, line: &Line) -> Rect {
 
 fn header(app: &App, now: Duration) -> Line<'static> {
     let (text, color) = match app.status {
+        Status::Up if app.via == Transport::Quic => ("UP via QUIC", Color::Green),
         Status::Up => ("UP", Color::Green),
         Status::Silent => ("SILENT", Color::Yellow),
         Status::Down => ("DOWN, still locked", Color::Red),
@@ -96,8 +98,13 @@ fn millis(time: Duration) -> String {
 }
 
 fn latency_title(app: &App) -> Line<'static> {
-    let last = app.latency.last().map_or("-".into(), millis);
-    Line::from(vec![" latency   ".into(), "ssh ".cyan(), last.into()])
+    let last = |history: &History| history.last().map_or("-".into(), millis);
+    let mut spans = vec![" latency   ".into(), "ssh ".cyan(), last(&app.ssh).into()];
+    if let Some(loss) = app.loss() {
+        spans.extend(["   QUIC ".magenta(), last(&app.quic).into()]);
+        spans.push(format!("  loss {loss}%").into());
+    }
+    Line::from(spans)
 }
 
 /// The first round number that is not below `highest`.
@@ -114,19 +121,21 @@ fn scale(highest: f64) -> f64 {
 }
 
 fn draw_graph(frame: &mut Frame, app: &App, now: Duration, area: Rect) {
-    let highest = app
-        .latency
-        .highest()
-        .map_or(0.0, |latency| latency.as_secs_f64() * 1000.0);
-    let top = scale(highest);
-    let lines = app.latency.lines(now);
+    let highest = app.ssh.highest().max(app.quic.highest());
+    let top = scale(highest.map_or(0.0, |latency| latency.as_secs_f64() * 1000.0));
+    // The one drawn last is on top.
+    let lines = [
+        (app.ssh.lines(now), Color::Cyan),
+        (app.quic.lines(now), Color::Magenta),
+    ];
     let datasets = lines
         .iter()
-        .map(|line| {
+        .flat_map(|(lines, color)| lines.iter().map(move |line| (line, *color)))
+        .map(|(line, color)| {
             Dataset::default()
                 .marker(Marker::Braille)
                 .graph_type(GraphType::Line)
-                .style(Style::new().cyan())
+                .style(Style::new().fg(color))
                 .data(line)
         })
         .collect();
@@ -217,7 +226,8 @@ mod tests {
         );
         for second in 2400..2530 {
             let now = Duration::from_secs(second);
-            app.event(now, &Event::Latency(Duration::from_millis(second % 30)));
+            let latency = Duration::from_millis(second % 30);
+            app.event(now, &Event::Latency(Transport::Ssh, latency));
         }
         app.counters.down.store(3 << 20, Ordering::Relaxed);
         app
@@ -241,6 +251,26 @@ mod tests {
             assert!(screen.contains(part), "{part}\n{screen}");
         }
         assert!(screen.chars().any(|c| ('⠀'..='⣿').contains(&c)));
+    }
+
+    #[test]
+    fn quic_has_a_line_of_its_own() {
+        let mut app = app();
+        assert!(!screen(&app, 80, 24).contains("QUIC"));
+        let using = Event::Using {
+            via: Transport::Quic,
+            why: "measured".into(),
+        };
+        app.event(Duration::from_secs(2520), &using);
+        let latency = Duration::from_millis(120);
+        app.event(
+            Duration::from_secs(2529),
+            &Event::Latency(Transport::Quic, latency),
+        );
+        let screen = screen(&app, 80, 24);
+        for part in ["UP via QUIC", "QUIC 120 ms  loss 0%", "200│"] {
+            assert!(screen.contains(part), "{part}\n{screen}");
+        }
     }
 
     #[test]

@@ -14,6 +14,7 @@ import pty
 import re
 import select
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -31,6 +32,8 @@ LINK = (
     " or (udp and src port 68 and dst port 67 and"
     " (dst 255.255.255.255 or dst net 192.168.0.0/16))"
 )
+# What the fast path adds.
+QUIC = f"(udp and dst {SERVER} and dst portrange 60001-60010)"
 LAN = (
     "dst host 172.16.5.1 or (dst net 192.168.0.0/16 and not dst port 53"
     " and not dst host 192.168.77.255 and not dst host 192.168.77.0"
@@ -109,7 +112,7 @@ class Capture:
 
 
 class Scenario:
-    def __init__(self, hx, user, folder, allowed=LINK):
+    def __init__(self, hx, user, folder, allowed=f"{LINK} or {QUIC}"):
         self.hx, self.user, self.folder, self.allowed = hx, user, folder, allowed
         self.windows, self.opened = [], None
         self.capture = Capture(folder)
@@ -287,6 +290,58 @@ def outage(s):
     s.restored()
 
 
+def block_quic(blocked):
+    sh("ip netns exec lab nft delete table ip block")
+    if blocked:
+        sh("ip netns exec lab nft 'table ip block { chain in { type filter hook prerouting priority -300;"
+           " udp dport 60001-60010 drop; }; }'")
+
+
+def fast(s):
+    says = lambda text, times=1: wait(lambda: s.output().count(text) >= times, 8)
+    s.start()
+    s.wait_up()
+    s.locked("QUIC being set up")
+    check("QUIC is used", says("new connections use QUIC"), s.output())
+    s.locked("QUIC in use")
+    s.tunnelled()
+    with socket.create_connection((SITE, 7000), timeout=5) as over_quic:
+        over_quic.sendall(b"x" * 1000)
+        check("a connection stays open", over_quic.recv(10) != b"")
+        s.locked("QUIC blocked")
+        block_quic(True)
+        check("ssh is used instead", says("new connections use ssh"), s.output())
+        ended = False
+        with contextlib.suppress(ConnectionError, TimeoutError):
+            over_quic.settimeout(3)
+            while over_quic.recv(4096):
+                pass
+        with contextlib.suppress(TimeoutError):
+            try:
+                over_quic.sendall(b"x")
+                time.sleep(0.2)
+                over_quic.sendall(b"x")
+            except ConnectionError:
+                ended = True
+        check("its connections are reset", ended)
+    s.tunnelled()
+    block_quic(False)
+    s.locked("ssh killed while QUIC works")
+    kill_ssh(s.user)
+    s.wait_up(2)
+    check("QUIC is used again", says("new connections use QUIC", 2), s.output())
+    s.tunnelled()
+    s.locked("hx got SIGKILL while QUIC works")
+    os.kill(s.pid(), signal.SIGKILL)
+    time.sleep(1.5)
+    code, rules = sh("nft list set inet hx_shuttle fast")
+    check("the port is closed", code == 0 and "elements" not in rules, rules)
+    s.offline()
+    s.unlocked()
+    sh(" ".join(s.command("--unlock")))
+    s.restored()
+
+
 def crash(s):
     s.start()
     s.wait_up()
@@ -322,7 +377,7 @@ def crash(s):
 
 
 def restore(s):
-    s.start("--restore", "--exec", f"curl -s -m 5 http://{SITE}/ > {s.folder}/exec")
+    s.start("--transport", "ssh", "--restore", "--exec", f"curl -s -m 5 http://{SITE}/ > {s.folder}/exec")
     s.wait_up()
     s.hold("up with --restore")
     s.unlocked()
@@ -331,7 +386,7 @@ def restore(s):
     ran = Path(f"{s.folder}/exec").read_text()
     check("the command ran with the network restored", ran.startswith("192.168.77."), ran)
     s.restored()
-    s.start("--restore")
+    s.start("--transport", "ssh", "--restore")
     s.wait_up()
     s.hold("up with --restore again", 0.5)
     s.unlocked()
@@ -452,7 +507,7 @@ def screen(s):
         s.restored()
 
 
-SCENARIOS = {f.__name__: f for f in (steady, outage, crash, restore, lan, terminal, screen)}
+SCENARIOS = {f.__name__: f for f in (steady, outage, fast, crash, restore, lan, terminal, screen)}
 
 
 def box(present):
@@ -481,7 +536,10 @@ def main():
             os.chmod(folder, 0o777)
             scenario = Scenario(Path(hx).resolve(), user, folder)
             if name == "lan":
-                scenario.allowed = f"{LINK} or {LAN}"
+                scenario.allowed += f" or {LAN}"
+            if name == "restore":
+                # It runs with --transport ssh.
+                scenario.allowed = LINK
             try:
                 SCENARIOS[name](scenario)
             except Exception as error:

@@ -1,6 +1,6 @@
 # ADR-0010: How `hx shuttle` reaches its server and carries connections
 
-- Status: Accepted. The fast path is planned for 0.7.0.
+- Status: Accepted
 - Date: 2026-12-21
 
 ## Context
@@ -58,10 +58,39 @@ connection is dead when ssh ends or nothing arrives for `--dead-after`. hx
 then reconnects after 1, 2, 4 ... 30 seconds, and never asks for a password
 while doing so.
 
-### Later: QUIC
+### The fast path: QUIC next to ssh
 
-A faster path will use QUIC between the same two programs. It keeps one
-stream per connection and needs no root on the server. ssh stays in charge.
+- One ssh connection makes every stream wait for one lost packet. So hx also
+  connects to its helper on the server with QUIC (`quinn`), one QUIC stream
+  for each connection. The code above does not know which way a stream goes.
+- The client asks for it with a stream over ssh, and the port exists as long
+  as that stream. The server takes `--udp-port`, or a free port from 60001 to
+  60010.
+- Both sides make a certificate for the session and send its BLAKE3
+  fingerprint over ssh. Each accepts exactly that certificate, so nobody else
+  can use the port.
+- Only the hybrid key exchange X25519 with ML-KEM-768 is offered. Recent
+  versions of ssh use one like it, and moving traffic to QUIC must not make
+  recorded traffic easier to decrypt later. Both sides are the same version,
+  so nothing older is needed. This decides the crypto library: `aws-lc-rs`,
+  since `ring` has no such key exchange and rustls advises against it.
+- Pings are QUIC datagrams, one a second. After 3 answers QUIC is used, if
+  its median latency over 10 seconds is no more than 5 ms above that of ssh.
+  It is left when it is more than 10 ms above. Open connections stay where
+  they are.
+- 5 seconds without an answer to a ping: QUIC is dead. Its connections are
+  reset, new ones use ssh, and hx tries again every minute. Other packets do
+  not count as life: when only the way to the server is blocked, the server
+  goes on repeating what it sent.
+- ssh stays in charge. When it dies, so does the fast path.
+
+Measured between two network namespaces of one Linux VM, up and down, in
+Mbit/s:
+
+| Link | ssh | QUIC |
+|------|-----|------|
+| Clean | 1812, 1958 | 4302, 4182 |
+| 20 ms delay and 1 % loss on the way back | 42, 8 | 396, 19 |
 
 ## Consequences
 
@@ -71,8 +100,11 @@ stream per connection and needs no root on the server. ssh stays in charge.
   compatibility between versions.
 - A development build cannot download its own version; `--server-binary`
   names the file.
-- The remote binary stays in the cache directory of the server: about 5 MB
+- The remote binary stays in the cache directory of the server: about 8 MB
   for each version.
+- `aws-lc-rs` compiles C and assembly code, for each release target.
+- Many servers block UDP in a firewall that hx cannot see. hx then says so
+  once and stays on ssh.
 
 ## Alternatives considered
 
@@ -83,6 +115,8 @@ stream per connection and needs no root on the server. ssh stays in charge.
   second implementation in another language.
 - An ssh library (`russh`): would have to reimplement configuration, agent
   and hardware keys.
+- QUIC with `ring`: smaller and easier to build, but its key exchange does
+  not hold against quantum computers.
 - WireGuard for the fast path: needs root or a second TCP/IP stack on the
   server, and carries packets instead of streams.
 - HTTP and archive crates for the download: a TLS stack for one request that

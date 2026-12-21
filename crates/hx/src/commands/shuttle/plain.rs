@@ -10,6 +10,7 @@ use std::time::Duration;
 use hx_core::human::format_size;
 use hx_shuttle::session::{Event, Report};
 use hx_shuttle::state::Health;
+use hx_shuttle::stats::Latency;
 use ipnet::Ipv4Net;
 
 /// Prints what there is to say about an event, with the time since the
@@ -39,7 +40,9 @@ pub fn line(event: &Event) -> Option<String> {
         Event::Health(Health::Good) => "the server answers again".into(),
         Event::Health(Health::Degraded) => "the server is silent".into(),
         // `Lost` says it.
-        Event::Health(Health::Dead) | Event::Latency(_) => return None,
+        Event::Health(Health::Dead) | Event::Latency(..) | Event::PingLost => return None,
+        Event::Using { via, why } => format!("new connections use {via}: {why}"),
+        Event::NoFastPath(why) => format!("only ssh is used, QUIC is not available: {why}"),
         Event::Lost(reason) => format!("down: {reason}"),
         Event::Retrying(pause) => {
             format!("still locked; reconnecting in {} s", pause.as_secs())
@@ -70,17 +73,21 @@ pub fn networks(local: &[Ipv4Net]) -> String {
 pub fn summary(report: &Report) -> String {
     let bytes =
         |counter: &std::sync::atomic::AtomicU64| format_size(counter.load(Ordering::Relaxed));
-    let latency = match report.latency.summary() {
-        Some(latency) => format!(
-            "min {}, avg {}, max {}",
-            millis(latency.min),
-            millis(latency.avg),
-            millis(latency.max)
-        ),
-        None => "unknown".into(),
+    let latency = |latency: &Latency| {
+        latency.summary().map(|latency| {
+            format!(
+                "min {}, avg {}, max {}",
+                millis(latency.min),
+                millis(latency.avg),
+                millis(latency.max)
+            )
+        })
     };
+    let ssh = latency(&report.latency).unwrap_or("unknown".into());
+    let quic =
+        latency(&report.fast_latency).map_or(String::new(), |quic| format!("Over QUIC {quic}\n"));
     format!(
-        "Duration  {}\nDown      {}\nUp        {}\nLatency   {latency}\nOutages   {}\n",
+        "Duration  {}\nDown      {}\nUp        {}\nLatency   {ssh}\n{quic}Outages   {}\n",
         clock(report.duration),
         bytes(&report.counters.down),
         bytes(&report.counters.up),
@@ -102,8 +109,8 @@ fn millis(time: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hx_shuttle::choice::Transport;
     use hx_shuttle::session::Ending;
-    use hx_shuttle::stats::Latency;
 
     #[test]
     fn event_lines() {
@@ -127,7 +134,7 @@ mod tests {
         ] {
             assert_eq!(line(&event).as_deref(), Some(expected));
         }
-        assert_eq!(line(&Event::Latency(Duration::ZERO)), None);
+        assert_eq!(line(&Event::Latency(Transport::Ssh, Duration::ZERO)), None);
     }
 
     #[test]
@@ -139,6 +146,7 @@ mod tests {
             duration: Duration::from_secs(2530),
             counters: Default::default(),
             latency,
+            fast_latency: Latency::default(),
             outages: 2,
         };
         report.counters.down.store(2048, Ordering::Relaxed);

@@ -17,6 +17,10 @@ All notable changes to hx are documented in this file. The format follows
 - In a terminal, `hx shuttle` shows a screen with a graph of the latency,
   traffic, connections and events. `q` quits, `r` connects again and lets ssh
   ask for a password. `--no-tui` prints lines instead.
+- Where the server can be reached over UDP, new connections use QUIC next to
+  ssh, which is faster, above all when packets get lost. hx falls back to ssh
+  by itself. `--udp-port <PORT>` names the port, and `--transport ssh` turns
+  QUIC off.
 - `hx shuttle --unlock` undoes what a crashed run left behind, and
   `--dry-run` prints the packet filter rules, routes and DNS changes.
 

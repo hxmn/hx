@@ -256,8 +256,8 @@ there is no internet until it is back.
 
 ```console
 $ hx shuttle me@vps.example.com
- vps.example.com   UP   00:42:10                          local networks are blocked
- latency   ssh 31 ms
+ vps.example.com   UP via QUIC   00:42:10                 local networks are blocked
+ latency   ssh 31 ms   QUIC 24 ms  loss 0%
    50│
      │      ⢀⡀                    ⡠⢄
      │⣀⣀⣀⣀⡠⠔⠁⠈⠢⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⡠⠊  ⠑⠤⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀
@@ -287,15 +287,26 @@ for `sudo`, for a small helper that changes the packet filter, the routes
 and the DNS settings, and puts them back at the end. Linux needs `nft` and
 `ip`.
 
+**Faster with QUIC.** Where the server can be reached over UDP, hx also
+connects to it with QUIC, and new connections use that as long as it is not
+slower. It helps most when packets get lost: connections no longer wait for
+each other. Each side accepts only the certificate it was told about through
+ssh, and keys are exchanged in a way that also holds against quantum
+computers. The server picks a free UDP port from 60001 to 60010, so open
+these in its firewall, or name one with `--udp-port`. Without it, everything
+goes through ssh.
+
 **What may leave this computer** while it runs, enforced by the packet
 filter (`pf` on macOS, `nftables` on Linux):
 
 - TCP to the address and port of your SSH server;
+- UDP to one port of your SSH server, for QUIC, once both sides have agreed
+  on it;
 - traffic to local networks you allowed with `--lan` or `--exclude`, which
   can only be private address ranges, and never DNS;
 - DHCP, or the computer would lose its address.
 
-So UDP, QUIC, `ping`, IPv6 and mDNS do not work. Programs notice at once and
+So the UDP of other programs, `ping`, IPv6 and mDNS do not work. Programs notice at once and
 fall back to TCP over IPv4 where they can. Video calls, AirDrop and finding
 printers may not.
 
