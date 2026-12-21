@@ -2,14 +2,14 @@
 
 | | |
 |---|---|
-| Status | Draft, waiting for review. Nothing is implemented. |
+| Status | Draft, waiting for review. The owner's decisions are in section 11. Nothing is implemented. |
 | Date | 2026-12-21 |
 | Delivers | hx 0.5.0 (locked tunnel over SSH, watchdog), 0.6.0 (TUI), 0.7.0 (QUIC fast path) |
 | Builds on | hx 0.4.0 at commit `2beed69` |
 | Decisions | Section 3. Step 0 turns them into ADR-0009 (tunnel and lock) and ADR-0010 (server helper and transports). |
 
-Reviewers: start with section 11. It lists the choices that need the owner's
-word, and what was checked against what is only assumed.
+Reviewers: start with section 11. It lists what the owner has decided, and
+what was checked against what is only assumed.
 
 ## 1. Goal
 
@@ -477,16 +477,17 @@ such a rule would give away root); `--json`; `iptables`; WireGuard.
 
 ## 11. For the reviewer
 
-### Decisions for the owner
+### Decided by the owner on 2026-12-21
 
-| # | Question | Plan assumes |
-|---|----------|--------------|
-| 1 | Is the local network blocked unless `--lan` is given? | Yes. "Allow to exclude" was read as opt-in. |
-| 2 | Does "by default do nothing" still allow reconnecting? | Yes. It touches only the server's address, and the lock stays. |
-| 3 | If hx itself crashes, stay locked? | Yes, until `hx shuttle --unlock`. The other choice is convenient but leaks. |
-| 4 | Is QUIC acceptable in place of WireGuard? | Yes, for the reasons in 3.7. |
-| 5 | Are DHCP, and IPv6 neighbour discovery with an IPv6 local network, acceptable exceptions? | Yes. The link fails without them. |
-| 6 | May hx place its own binary in `~/.cache/hx` on the server? | Yes. |
+1. The local network is blocked unless `--lan` or `--exclude` allows it.
+2. "By default do nothing" still allows reconnecting to the server. The lock
+   stays on meanwhile.
+3. If hx itself crashes, the machine stays locked until
+   `hx shuttle --unlock`, unless `--restore` was given.
+4. The fast path is QUIC, not WireGuard.
+5. DHCP is allowed, and IPv6 neighbour discovery when an IPv6 local network
+   is allowed.
+6. hx may place its own binary in `~/.cache/hx` on the server.
 
 ### Checked on 2026-12-21, on macOS (Darwin 25.5)
 
