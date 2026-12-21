@@ -34,6 +34,7 @@ yamux = "0.14"
 ipnet = { version = "2.12", features = ["serde"] }
 tun-rs = "2.8"
 rustix = { version = "1.1", features = ["event", "fs", "net", "process", "stdio"] }
+smoltcp = { version = "0.14", default-features = false, features = ["medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-tcp-pause-synack", "std"] }
 hx-core = { path = "crates/hx-core" }
 hx-clean = { path = "crates/hx-clean" }
 hx-mac-clean = { path = "crates/hx-mac-clean" }

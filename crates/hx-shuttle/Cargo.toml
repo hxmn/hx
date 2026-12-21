@@ -13,7 +13,9 @@ workspace = true
 [dependencies]
 hx-shuttle-root.workspace = true
 ipnet.workspace = true
+rustix.workspace = true
 serde.workspace = true
+smoltcp.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 yamux.workspace = true
