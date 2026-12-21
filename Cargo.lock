@@ -614,6 +614,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hx-shuttle"
+version = "0.4.0"
+dependencies = [
+ "hx-shuttle-root",
+ "ipnet",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hx-shuttle-root"
 version = "0.4.0"
 dependencies = [

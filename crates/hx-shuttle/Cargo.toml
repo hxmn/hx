@@ -1,0 +1,19 @@
+[package]
+name = "hx-shuttle"
+description = "Domain logic of hx shuttle: carry TCP and DNS through an SSH server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hx-shuttle-root.workspace = true
+ipnet.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

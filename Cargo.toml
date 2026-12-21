@@ -35,6 +35,7 @@ hx-core = { path = "crates/hx-core" }
 hx-clean = { path = "crates/hx-clean" }
 hx-mac-clean = { path = "crates/hx-mac-clean" }
 hx-dedup = { path = "crates/hx-dedup" }
+hx-shuttle-root = { path = "crates/hx-shuttle-root" }
 tempfile = "3.27"
 assert_cmd = "2.2"
 predicates = "3.1"
