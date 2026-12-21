@@ -8,13 +8,17 @@ guarantee does not name fails the test.
 """
 
 import contextlib
+import fcntl
 import os
 import pty
 import re
+import select
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 from pathlib import Path
 
@@ -354,43 +358,101 @@ def lan(s):
     s.restored()
 
 
+class Terminal:
+    """hx in a terminal of its own, with or without its screen."""
+
+    def __init__(self, s, plain):
+        s.log = f"{s.folder}/terminal-{time.monotonic_ns()}.log"
+        Path(s.log).write_text("")
+        os.chmod(s.log, 0o666)
+        self.seen, self.code = "", None
+        self.pid, self.master = pty.fork()
+        if self.pid == 0:
+            args = s.command(SERVER, "--server-binary", str(s.hx), "--dead-after", "3s")
+            # runuser would keep the terminal's signals from hx.
+            script = "exec " + " ".join(args[4:]) + (f" > '{s.log}' 2>&1" if plain else "")
+            uid, gid = (sh(f"id -{which} {s.user}")[1] for which in "ug")
+            os.execvp("setpriv", ["setpriv", f"--reuid={uid}", f"--regid={gid}", "--init-groups",
+                                  "env", f"HOME={os.path.expanduser('~' + s.user)}", "TERM=xterm-256color",
+                                  "sh", "-c", script])
+        fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+
+    def read(self):
+        """Takes what hx has written, which also keeps it from blocking."""
+        with contextlib.suppress(OSError):
+            while select.select([self.master], [], [], 0)[0]:
+                self.seen += os.read(self.master, 65536).decode(errors="replace")
+        return self.seen
+
+    def shows(self, text, times=1, seconds=15):
+        return wait(lambda: self.read().count(text) >= times, seconds)
+
+    def type(self, keys):
+        os.write(self.master, keys)
+
+    def close(self):
+        os.close(self.master)
+        self.master = None
+
+    def ended(self):
+        if self.master is not None:
+            self.read()
+        found, status = os.waitpid(self.pid, os.WNOHANG)
+        if found:
+            self.code = os.waitstatus_to_exitcode(status)
+        return found
+
+
 def terminal(s):
     """Ctrl-C and a closed terminal, which signal every program at once."""
     for name, code in [("Ctrl-C", 130), ("closed terminal", 0)]:
-        s.log = f"{s.folder}/{name}.log"
-        Path(s.log).write_text("")
-        os.chmod(s.log, 0o666)
-        pid, master = pty.fork()
-        if pid == 0:
-            args = s.command(SERVER, "--server-binary", str(s.hx), "--dead-after", "3s")
-            # runuser would keep the terminal's signals from hx.
-            script = " ".join(args[4:]) + f" > '{s.log}' 2>&1"
-            script = f"echo go; exec {script}"
-            uid = sh(f"id -u {s.user}")[1], sh(f"id -g {s.user}")[1]
-            os.execvp("setpriv", ["setpriv", f"--reuid={uid[0]}", f"--regid={uid[1]}", "--init-groups",
-                                  "env", f"HOME={os.path.expanduser('~' + s.user)}", "sh", "-c", script])
-        up = wait(lambda: s.ups() == 1, 15)
-        check("hx is up", up, s.output())
+        t = Terminal(s, plain=True)
+        check("hx is up", wait(lambda: s.ups() == 1, 15), s.output())
         s.hold(f"up, before {name}", 0.5)
         s.unlocked()
-        if code:
-            os.write(master, b"\x03")
-        else:
-            os.close(master)
-        done = []
-
-        def ended():
-            found, status = os.waitpid(pid, os.WNOHANG)
-            if found:
-                done.append(os.waitstatus_to_exitcode(status))
-            return found
-
-        wait(ended, 10)
-        check(f"{name}: hx exits with {code}", done == [code], f"{done} {s.output()}")
+        t.type(b"\x03") if code else t.close()
+        wait(t.ended, 10)
+        check(f"{name}: hx exits with {code}", t.code == code, f"{t.code} {s.output()}")
         s.restored()
 
 
-SCENARIOS = {f.__name__: f for f in (steady, outage, crash, restore, lan, terminal)}
+ENTER, LEAVE = "\x1b[?1049h", "\x1b[?1049l"
+
+
+def screen(s):
+    """The same with the graph, and a new login from there."""
+    t = Terminal(s, plain=False)
+    check("the screen is open", t.shows(ENTER) and t.shows("UP"), t.seen)
+    s.locked("up with the screen")
+    s.tunnelled()
+    check("latency is measured", t.shows("ms"), t.seen)
+    t.type(b"r")
+    s.locked("logging in again")
+    check("the screen makes room for ssh", t.shows(LEAVE), t.seen)
+    check("and comes back", t.shows(ENTER, 2), t.seen)
+    s.tunnelled()
+    s.locked("ssh killed under the screen")
+    kill_ssh(s.user)
+    check("the outage is shown", t.shows("DOWN"), t.seen)
+    time.sleep(3)
+    t.read()
+    s.tunnelled()
+    s.unlocked()
+    t.type(b"q")
+    wait(t.ended, 10)
+    check("q: hx exits with 0", t.code == 0, f"{t.code} {t.seen}")
+    check("the screen is closed", t.seen.count(LEAVE) >= 2 and "Duration" in t.seen, t.seen[-500:])
+    s.restored()
+    for name, code in [("Ctrl-C on the screen", 130), ("closed terminal with the screen", 0)]:
+        t = Terminal(s, plain=False)
+        check("the screen is open", t.shows(ENTER) and t.shows("UP"), t.seen)
+        t.type(b"\x03") if code else t.close()
+        wait(t.ended, 10)
+        check(f"{name}: hx exits with {code}", t.code == code, f"{t.code}")
+        s.restored()
+
+
+SCENARIOS = {f.__name__: f for f in (steady, outage, crash, restore, lan, terminal, screen)}
 
 
 def box(present):

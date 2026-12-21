@@ -3,10 +3,10 @@
 use std::time::Duration;
 
 use hx_shuttle_root::ipc::Notice;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
-use super::{Event, Options, run_command};
+use super::{Command, Event, Options, start_command};
 use crate::link::{self, Link};
 use crate::mux::Mux;
 use crate::root::Root;
@@ -17,11 +17,18 @@ use crate::stats::Latency;
 const LOOK_EVERY: Duration = Duration::from_millis(500);
 
 /// Why the session ends.
-pub enum Step {
+pub enum End {
     Quit,
     /// The connection is dead and `--restore` was given.
     GiveUp(String),
     DeviceFailed(String),
+}
+
+/// What interrupts the work on the connection.
+enum Step {
+    End(End),
+    /// The user wants a new connection.
+    Login,
 }
 
 pub struct Session {
@@ -42,30 +49,46 @@ impl Session {
     }
 
     /// Watches the connection and replaces it when it dies.
-    pub async fn keep_up(&mut self, mut link: Link) -> Step {
+    pub async fn keep_up(&mut self, mut link: Link) -> End {
         loop {
-            let reason = match self.watch(link).await {
-                Ok(reason) => reason,
-                Err(step) => return step,
+            let lost = match self.watch(link).await {
+                Ok(reason) => Some(reason),
+                Err(Step::Login) => None,
+                Err(Step::End(end)) => return end,
             };
             // Resets every open connection, and refuses new ones.
             self.link.send_replace(None);
-            self.outages += 1;
-            self.tell(Event::Lost(reason.clone()));
-            if Reaction::new(self.options.policy.restore) == Reaction::Restore {
-                return Step::GiveUp(reason);
+            let login = lost.is_none();
+            if let Some(reason) = lost {
+                self.outages += 1;
+                self.tell(Event::Lost(reason.clone()));
+                if Reaction::new(self.options.policy.restore) == Reaction::Restore {
+                    return End::GiveUp(reason);
+                }
+                self.run_command(&reason);
             }
-            if let Some(command) = &self.options.exec
-                && let Err(err) = run_command(command, &self.options, &reason, false).await
-            {
-                self.tell(Event::CommandFailed(err));
-            }
-            link = match self.reconnect().await {
+            link = match self.reconnect(login).await {
                 Ok(link) => link,
-                Err(step) => return step,
+                Err(end) => return end,
             };
             self.link.send_replace(Some(link.mux.clone()));
             self.tell(Event::Reconnected);
+        }
+    }
+
+    fn run_command(&self, reason: &str) {
+        let Options {
+            exec: Some(command),
+            server,
+            exec_output,
+            ..
+        } = &self.options
+        else {
+            return;
+        };
+        let started = start_command(command, &server.destination, reason, *exec_output);
+        if let Err(err) = started {
+            self.tell(Event::CommandFailed(err));
         }
     }
 
@@ -93,25 +116,42 @@ impl Session {
         }
     }
 
-    async fn reconnect(&mut self) -> Result<Link, Step> {
-        for pause in Pauses::default() {
-            self.tell(Event::Retrying(pause));
-            tokio::select! {
-                () = tokio::time::sleep(pause) => {}
-                step = self.around.step() => return Err(step),
+    /// Tries until it succeeds. With `login`, the first attempt starts at
+    /// once and ssh may ask.
+    async fn reconnect(&mut self, mut login: bool) -> Result<Link, End> {
+        let mut pauses = Pauses::default();
+        loop {
+            if !login && let Some(pause) = pauses.next() {
+                self.tell(Event::Retrying(pause));
+                tokio::select! {
+                    () = tokio::time::sleep(pause) => {}
+                    step = self.around.step() => match step {
+                        Step::Login => login = true,
+                        Step::End(end) => return Err(end),
+                    }
+                }
             }
+            if login {
+                self.tell(Event::LoggingIn);
+            }
+            let batch = !std::mem::take(&mut login);
             let pings = self.ping_sender.clone();
             let server = &mut self.options.server;
             let result = tokio::select! {
-                link = link::connect(server, Some(&self.tun), true, pings) => link,
-                step = self.around.step() => return Err(step),
+                link = link::connect(server, Some(&self.tun), batch, pings) => link,
+                step = self.around.step() => match step {
+                    Step::Login => {
+                        login = true;
+                        continue;
+                    }
+                    Step::End(end) => return Err(end),
+                }
             };
             match result {
                 Ok(link) => return Ok(link),
                 Err(err) => self.tell(Event::AttemptFailed(err)),
             }
         }
-        unreachable!("the pauses never end")
     }
 }
 
@@ -119,24 +159,27 @@ impl Session {
 pub struct Surroundings {
     pub root: Root,
     pub root_gone: bool,
-    pub quit: oneshot::Receiver<()>,
+    pub commands: mpsc::UnboundedReceiver<Command>,
     pub stack: JoinHandle<std::io::Result<()>>,
     pub events: mpsc::UnboundedSender<Event>,
 }
 
 impl Surroundings {
-    /// Waits for a reason to end. Passes on what the root helper reports.
+    /// Waits for a reason to act. Passes on what the root helper reports.
     async fn step(&mut self) -> Step {
         loop {
             tokio::select! {
-                _ = &mut self.quit => return Step::Quit,
+                Some(command) = self.commands.recv() => return match command {
+                    Command::Quit => Step::End(End::Quit),
+                    Command::Login => Step::Login,
+                },
                 result = &mut self.stack => {
                     let why = match result {
                         Ok(Ok(())) => "it was closed".to_string(),
                         Ok(Err(err)) => err.to_string(),
                         Err(err) => err.to_string(),
                     };
-                    return Step::DeviceFailed(why);
+                    return Step::End(End::DeviceFailed(why));
                 }
                 notice = self.root.notice(), if !self.root_gone => {
                     let event = match notice {

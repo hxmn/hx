@@ -27,6 +27,7 @@ hx shuttle --unlock
 | `--exec <CMD>` | Run `sh -c CMD` as the user when the connection dies. |
 | `--restore` | When the connection dies, restore the network and exit with code 1. |
 | `--server-binary <FILE>` | The hx binary to run on the server. |
+| `--no-tui` | Print event lines instead of showing the screen. |
 | `--dry-run`, `-n` | Print the packet filter rules, the routes and the DNS changes on stdout. Changes nothing, needs no root and does not connect to the server. |
 | `--unlock` | Undo what a crashed run left behind. Takes no other argument. |
 
@@ -81,12 +82,19 @@ session.
 
 ### Output and exit codes
 
-Events go to stderr, one line each, with the time since the start. The
-summary at the end goes to stdout.
+In a terminal, hx shows a screen on stderr: a graph of the latency,
+traffic, connections, rejected packets and recent events. `q` quits, and `r`
+connects again with an ssh that may ask for a password. The output of
+`--exec` is not shown there, except with `--restore`, when the screen is
+closed first.
+
+With `--no-tui`, or when stdin, stdout or stderr is no terminal, events go to
+stderr, one line each, with the time since the start. The summary at the end
+always goes to stdout.
 
 | Code | Meaning |
 |------|---------|
-| 0 | Stopped by SIGTERM or a closed terminal; the network is restored. |
+| 0 | Stopped by `q`, SIGTERM or a closed terminal; the network is restored. |
 | 1 | The start failed, the connection died with `--restore`, or restoring failed. The message says if the machine is still locked. |
 | 2 | Invalid invocation; nothing changed. |
 | 130 | Stopped by Ctrl-C; the network is restored. |

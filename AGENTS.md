@@ -43,7 +43,7 @@ crates/hx/          binary: clap types, dispatch, rendering, prompts, exit codes
   src/commands/<cmd>/ one module per command (clean: mod, render, report;
                       mac_clean: mod, dirs, render, report;
                       dedup: mod, ask, dirs, render, report;
-                      shuttle: mod, plain, hidden)
+                      shuttle: mod, plain, tui, hidden)
   src/ui/             shared by commands: mode table, prompts, spinner, text
   agents-help/        Markdown reference for agents, embedded in the binary
   tests/              end-to-end tests with assert_cmd

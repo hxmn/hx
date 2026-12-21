@@ -227,6 +227,10 @@ pub struct ShuttleArgs {
     #[arg(long, value_name = "FILE")]
     pub server_binary: Option<PathBuf>,
 
+    /// Print lines about what happens instead of showing the graph
+    #[arg(long)]
+    pub no_tui: bool,
+
     /// Print the packet filter rules, routes and DNS changes; change nothing
     #[arg(short = 'n', long)]
     pub dry_run: bool,

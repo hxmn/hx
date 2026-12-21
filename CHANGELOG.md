@@ -14,6 +14,9 @@ All notable changes to hx are documented in this file. The format follows
 - `--lan` and `--exclude <CIDR>` leave connected private networks reachable,
   `--exec <CMD>` runs a command when the connection dies, and `--restore`
   gives the network back instead of staying offline.
+- In a terminal, `hx shuttle` shows a screen with a graph of the latency,
+  traffic, connections and events. `q` quits, `r` connects again and lets ssh
+  ask for a password. `--no-tui` prints lines instead.
 - `hx shuttle --unlock` undoes what a crashed run left behind, and
   `--dry-run` prints the packet filter rules, routes and DNS changes.
 

@@ -28,6 +28,7 @@ indicatif = "0.18"
 serde_json = "1"
 plist = "1.10"
 blake3 = "1.8"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "layout-cache"] }
 tokio = { version = "1.55", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 yamux = "0.14"

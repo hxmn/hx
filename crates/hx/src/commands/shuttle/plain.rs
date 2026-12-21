@@ -12,9 +12,12 @@ use hx_shuttle::session::{Event, Report};
 use hx_shuttle::state::Health;
 use ipnet::Ipv4Net;
 
-/// Prints one line with the time since the start.
-pub fn event(elapsed: Duration, line: &str) {
-    let _ = writeln!(io::stderr(), "{} {line}", clock(elapsed));
+/// Prints what there is to say about an event, with the time since the
+/// start.
+pub fn print(elapsed: Duration, event: &Event) {
+    if let Some(line) = line(event) {
+        let _ = writeln!(io::stderr(), "{} {line}", clock(elapsed));
+    }
 }
 
 pub fn note(line: &str) {
@@ -42,6 +45,7 @@ pub fn line(event: &Event) -> Option<String> {
             format!("still locked; reconnecting in {} s", pause.as_secs())
         }
         Event::AttemptFailed(reason) => format!("cannot connect: {reason}"),
+        Event::LoggingIn => "connecting again; ssh may ask".into(),
         Event::Reconnected => "up again".into(),
         Event::LocalNetworks(local) => format!("the network has changed; {}", networks(local)),
         Event::Relocked(why) => format!("the packet filter was loaded again: {why}"),
@@ -49,12 +53,13 @@ pub fn line(event: &Event) -> Option<String> {
         Event::RootGone => "the root helper is gone: the lock stays, but nobody watches it; \
              run hx shuttle --unlock after quitting"
             .into(),
+        Event::Quitting => "restoring the network".into(),
         Event::Restored => "the network is restored".into(),
         Event::CommandFailed(why) => format!("--exec: {why}"),
     })
 }
 
-fn networks(local: &[Ipv4Net]) -> String {
+pub fn networks(local: &[Ipv4Net]) -> String {
     if local.is_empty() {
         return "local networks are blocked".into();
     }
@@ -84,7 +89,7 @@ pub fn summary(report: &Report) -> String {
 }
 
 /// `01:02:03`
-fn clock(time: Duration) -> String {
+pub fn clock(time: Duration) -> String {
     let seconds = time.as_secs();
     let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
     format!("{hours:02}:{minutes:02}:{:02}", seconds % 60)

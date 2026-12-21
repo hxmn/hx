@@ -256,15 +256,28 @@ there is no internet until it is back.
 
 ```console
 $ hx shuttle me@vps.example.com
-00:00:00 connecting
-00:00:01 connected, taking the lock
-00:00:02 up: only the tunnel is open; local networks are blocked
+ vps.example.com   UP   00:42:10                          local networks are blocked
+ latency   ssh 31 ms
+   50│
+     │      ⢀⡀                    ⡠⢄
+     │⣀⣀⣀⣀⡠⠔⠁⠈⠢⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⡠⠊  ⠑⠤⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀
+   25│
+     │
+    0│
+     └──────────────────────────────────────────────────────────────────────────────
+    -5m                                                                          now
+ down 3.1 MiB/s  total 1.2 GiB   up 210.0 KiB/s  total 88.0 MiB
+ connections 37   dns 1204   rejected udp 310  icmp 4
+
+ 00:00:02 up: only the tunnel is open; local networks are blocked
+ q quit   r reconnect, ssh may ask
 ```
 
 ```bash
 hx shuttle me@vps.example.com --dry-run      # print the rules and routes, change nothing
 hx shuttle me@vps.example.com --lan          # leave printers, NAS and the like reachable
 hx shuttle me@vps.example.com --restore      # give the network back when the connection dies
+hx shuttle me@vps.example.com --no-tui       # lines instead of the graph
 hx shuttle --unlock                          # undo what a crashed run left behind
 ```
 

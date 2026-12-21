@@ -6,14 +6,16 @@ use std::time::{Duration, Instant};
 
 use hx_shuttle_root::policy::Policy;
 use ipnet::Ipv4Net;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::process::Child;
+use tokio::sync::{mpsc, watch};
 
 use crate::link::{self, Server};
 use crate::net::{stack, tun::Tun};
 use crate::root;
+use crate::ssh::Destination;
 use crate::state::Health;
 use crate::stats::{Counters, Latency};
-use keep::{Session, Step, Surroundings};
+use keep::{End, Session, Surroundings};
 
 mod keep;
 
@@ -24,8 +26,20 @@ pub struct Options {
     pub policy: Policy,
     /// Run when the connection dies.
     pub exec: Option<String>,
+    /// Whether that command may write to the terminal.
+    pub exec_output: bool,
     /// ssh and sudo may ask.
     pub interactive: bool,
+    /// Shared with whoever shows them.
+    pub counters: Arc<Counters>,
+}
+
+/// What the user can ask for while the session runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    Quit,
+    /// Connect again at once, with an ssh that may ask for a password.
+    Login,
 }
 
 /// What happens, as it happens.
@@ -44,6 +58,8 @@ pub enum Event {
     /// The next attempt starts after this pause.
     Retrying(Duration),
     AttemptFailed(String),
+    /// ssh may ask now, until `AttemptFailed` or `Reconnected`.
+    LoggingIn,
     Reconnected,
     LocalNetworks(Vec<Ipv4Net>),
     /// The filter was gone and is back.
@@ -52,6 +68,8 @@ pub enum Event {
     Unlocked(String),
     /// Nobody watches the filter any more.
     RootGone,
+    /// Asked to stop; undoing the lock.
+    Quitting,
     /// Everything is undone.
     Restored,
     CommandFailed(String),
@@ -76,26 +94,26 @@ pub struct Report {
     pub outages: u32,
 }
 
-/// Runs until `quit` resolves or the connection is given up. An error means
-/// that nothing was locked.
+/// Runs until told to quit, or until the connection is given up. An error
+/// means that nothing was locked.
 pub async fn run(
     mut options: Options,
     events: mpsc::UnboundedSender<Event>,
-    mut quit: oneshot::Receiver<()>,
+    mut commands: mpsc::UnboundedReceiver<Command>,
 ) -> Result<Report, String> {
     let start = Instant::now();
     let (ping_sender, pings) = mpsc::unbounded_channel();
     let mut report = Report {
         ending: Ending::Quit,
         duration: Duration::ZERO,
-        counters: Arc::default(),
+        counters: Arc::clone(&options.counters),
         latency: Latency::default(),
         outages: 0,
     };
     let _ = events.send(Event::Connecting);
     let link = tokio::select! {
         link = link::connect(&mut options.server, None, !options.interactive, ping_sender.clone()) => link?,
-        _ = &mut quit => return Ok(report),
+        () = asked_to_quit(&mut commands) => return Ok(report),
     };
     let _ = events.send(Event::Connected);
 
@@ -131,7 +149,7 @@ pub async fn run(
         around: Surroundings {
             root,
             root_gone: false,
-            quit,
+            commands,
             stack,
             events,
         },
@@ -142,7 +160,7 @@ pub async fn run(
         latency: Latency::default(),
         outages: 0,
     };
-    let step = session.keep_up(link).await;
+    let end = session.keep_up(link).await;
     let Session {
         options,
         around,
@@ -160,9 +178,9 @@ pub async fn run(
     drop(link);
     report.latency = latency;
     report.outages = outages;
-    report.ending = match step {
+    report.ending = match end {
         // Without a goodbye the helper does what it does after a crash.
-        Step::DeviceFailed(why) => {
+        End::DeviceFailed(why) => {
             let state = if options.policy.restore {
                 "the network is restored"
             } else {
@@ -170,19 +188,17 @@ pub async fn run(
             };
             Ending::Broken(format!("the TUN device failed: {why}; {state}"))
         }
-        Step::Quit => match root.stop().await {
-            Ok(()) => Ending::Quit,
-            Err(why) => Ending::Broken(why),
-        },
-        Step::GiveUp(reason) => match root.stop().await {
+        End::Quit => {
+            let _ = events.send(Event::Quitting);
+            match root.stop().await {
+                Ok(()) => Ending::Quit,
+                Err(why) => Ending::Broken(why),
+            }
+        }
+        End::GiveUp(reason) => match root.stop().await {
             Ok(()) => {
                 stack.abort();
                 let _ = events.send(Event::Restored);
-                if let Some(command) = &options.exec
-                    && let Err(err) = run_command(command, &options, &reason, true).await
-                {
-                    let _ = events.send(Event::CommandFailed(err));
-                }
                 Ending::Dead(reason)
             }
             Err(why) => Ending::Broken(why),
@@ -192,26 +208,38 @@ pub async fn run(
     Ok(report)
 }
 
-/// Runs the user's command as the user. With `wait`, returns when it ends.
-async fn run_command(
-    command: &str,
-    options: &Options,
-    reason: &str,
-    wait: bool,
-) -> Result<(), String> {
-    let mut child = tokio::process::Command::new("sh")
-        .arg("-c")
-        .arg(command)
-        .env("HX_SHUTTLE_HOST", options.server.destination.to_string())
-        .env("HX_SHUTTLE_REASON", reason)
-        .stdin(Stdio::null())
-        .spawn()
-        .map_err(|err| format!("cannot run sh: {err}"))?;
-    if wait {
-        let status = child.wait().await.map_err(|err| err.to_string())?;
-        if !status.success() {
-            return Err(format!("the command ended with {status}"));
+/// Waits for [`Command::Quit`]; there is nothing to reconnect yet.
+async fn asked_to_quit(commands: &mut mpsc::UnboundedReceiver<Command>) {
+    while let Some(command) = commands.recv().await {
+        if command == Command::Quit {
+            return;
         }
     }
-    Ok(())
+    std::future::pending().await
+}
+
+/// Starts the command of `--exec` as the user. It does not wait for its end.
+pub fn start_command(
+    command: &str,
+    host: &Destination,
+    reason: &str,
+    output: bool,
+) -> Result<Child, String> {
+    let stdio = || {
+        if output {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        }
+    };
+    tokio::process::Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .env("HX_SHUTTLE_HOST", host.to_string())
+        .env("HX_SHUTTLE_REASON", reason)
+        .stdin(Stdio::null())
+        .stdout(stdio())
+        .stderr(stdio())
+        .spawn()
+        .map_err(|err| format!("cannot run sh: {err}"))
 }
