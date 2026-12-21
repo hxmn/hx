@@ -5,7 +5,8 @@
 <p>
 <strong>Hyper eXperience</strong>: get your disk space back without losing sleep.<br>
 Clear out build artifacts, leftovers of uninstalled macOS apps and duplicate files.<br>
-hx always shows you the list before it touches anything.
+hx always shows you the list before it touches anything.<br>
+It can also send all your traffic through an SSH server, and nothing past it.
 </p>
 
 [![Release](https://img.shields.io/github/v/release/hxmn/hx?sort=semver&display_name=tag)](https://github.com/hxmn/hx/releases)
@@ -29,15 +30,16 @@ hx always shows you the list before it touches anything.
 
 ## Commands
 
-| Command | What it frees | Try it |
-|---------|---------------|--------|
+| Command | What it does | Try it |
+|---------|--------------|--------|
 | [`hx clean`](#hx-clean) | `target`, `node_modules`, `.venv`, `build` and other directories that tools regenerate: 19 built-in rules across 16 ecosystems | `hx clean ~/sources --dry-run` |
 | [`hx mac-clean`](#hx-mac-clean) | Leftovers of apps you uninstalled, plus stale caches, logs, Xcode build data and old installers in your macOS home directory | `hx mac-clean --dry-run` |
 | [`hx dedup`](#hx-dedup) | Files whose content already exists in another directory: deleted, or replaced with links to the original | `hx dedup --duplicates ~/import --originals ~/Pictures --dry-run` |
+| [`hx shuttle`](#hx-shuttle) | Sends all TCP and DNS through an SSH server and blocks every other way out | `hx shuttle me@vps.example.com --dry-run` |
 
 ## Why hx
 
-- 👀 **You see everything first.** Every command prints a table with sizes
+- 👀 **You see everything first.** Every command that deletes prints a table with sizes
   and ages, then asks: `[y]es` deletes all, `[e]dit` opens a checklist where
   you untick rows, Enter cancels.
 - 🛡️ **Careful by design.** Each command proves a match before offering it:
@@ -91,6 +93,9 @@ hx completion fish > ~/.config/fish/completions/hx.fish
 > one of them first on your `PATH`, or install this one under another name.
 
 ## Safety first
+
+This is about the commands that delete; `hx shuttle` has
+[its own section](#hx-shuttle).
 
 hx deletes for good: there is no trash and no undo. It makes up for that by
 being picky about what it offers:
@@ -242,6 +247,66 @@ meantime is left alone. Empty files are skipped; `--min-size` skips more, and
 `--dry-run` followed by `--yes`, reads only what changed. The cache is safe
 to delete.
 
+## `hx shuttle`
+
+Sends all TCP connections and DNS queries of this computer through an SSH
+server you can log in to, like `sshuttle`. Unlike a plain tunnel, it also
+closes every other way out for as long as it runs. If the connection dies,
+there is no internet until it is back.
+
+```console
+$ hx shuttle me@vps.example.com
+00:00:00 connecting
+00:00:01 connected, taking the lock
+00:00:02 up: only the tunnel is open; local networks are blocked
+```
+
+```bash
+hx shuttle me@vps.example.com --dry-run      # print the rules and routes, change nothing
+hx shuttle me@vps.example.com --lan          # leave printers, NAS and the like reachable
+hx shuttle me@vps.example.com --restore      # give the network back when the connection dies
+hx shuttle --unlock                          # undo what a crashed run left behind
+```
+
+Nothing has to be installed on the server, and root is not needed there: hx
+places a copy of itself in `~/.cache/hx/shuttle`. On this computer it asks
+for `sudo`, for a small helper that changes the packet filter, the routes
+and the DNS settings, and puts them back at the end. Linux needs `nft` and
+`ip`.
+
+**What may leave this computer** while it runs, enforced by the packet
+filter (`pf` on macOS, `nftables` on Linux):
+
+- TCP to the address and port of your SSH server;
+- traffic to local networks you allowed with `--lan` or `--exclude`, which
+  can only be private address ranges, and never DNS;
+- DHCP, or the computer would lose its address.
+
+So UDP, QUIC, `ping`, IPv6 and mDNS do not work. Programs notice at once and
+fall back to TCP over IPv4 where they can. Video calls, AirDrop and finding
+printers may not.
+
+**What it does not protect from:**
+
+- Traffic before it is up and after it has stopped.
+- Programs running as root. They can go around a packet filter or change it.
+- Another program that removes the filter: hx puts it back, but up to 5
+  seconds can pass.
+- Virtual machines bridged to a network adapter. Those behind NAT are
+  covered.
+- Your SSH server sees what any provider sees. The local network sees the
+  server's address and how much you send.
+- Anything that can replace your `hx` binary can wait for the next `sudo`,
+  as with any program you start with `sudo`.
+
+> [!IMPORTANT]
+> The leak tests (`make test-net`) have been run on Debian and Ubuntu. They
+> have not been run on macOS yet.
+
+If hx crashes, the computer stays offline on purpose. The same command
+resumes, `hx shuttle --unlock` opens the network, and a reboot does too.
+`hx shuttle --agents-help` has every detail.
+
 ## Scripts and AI agents
 
 Every destructive command works the same way without a person at the
@@ -298,6 +363,12 @@ inner_markers = []                           # directly inside the directory: ex
 disable = ["installer"]                      # kinds that are not searched
 ignore = ["com.example.tool", "Homebrew"]    # entry names that are never listed
 app_dirs = ["/Volumes/Data/Applications"]    # more directories with installed apps
+
+[shuttle]
+host = "me@vps.example.com"                  # used when no host is given
+lan = false                                  # like --lan
+exclude = ["192.168.1.0/24"]                 # joined with --exclude
+dead_after = "15s"                           # silence that counts as dead
 ```
 
 Unknown keys are errors, so a typo never silently turns a safeguard off.
@@ -308,6 +379,7 @@ Unknown keys are errors, so a typo never silently turns a safeguard off.
 make            # list every target
 make build      # debug build
 make check      # format check, clippy and tests: the gate for every commit
+make test-net   # leak tests of hx shuttle, in Linux VMs with Lima
 ```
 
 `make check` is the whole CI and runs locally; GitHub Actions only builds

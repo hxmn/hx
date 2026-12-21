@@ -10,7 +10,8 @@ developer-environment tasks. `hx clean` finds and deletes regenerable build
 and dependency directories. `hx mac-clean` finds and deletes leftovers of
 uninstalled apps and stale files in a macOS home directory. `hx dedup`
 deletes files whose content already exists in another directory, or replaces
-them with links.
+them with links. `hx shuttle` sends all TCP and DNS through an SSH server and
+blocks every other way out.
 More commands will follow, each built the same way.
 
 - Rust stable, edition 2024, Cargo workspace (resolver 3).
@@ -23,6 +24,7 @@ More commands will follow, each built the same way.
 make check                          # the gate: fmt-check, clippy -D warnings, tests
 make fmt                            # format before committing
 make run ARGS="clean --dry-run"     # run the debug build
+make test-net                       # leak tests of hx shuttle in Linux VMs (Lima)
 make                                # list every target
 ```
 
@@ -40,7 +42,8 @@ crates/hx/          binary: clap types, dispatch, rendering, prompts, exit codes
   src/meta/           --changelog, --full-changelog, --agents-help
   src/commands/<cmd>/ one module per command (clean: mod, render, report;
                       mac_clean: mod, dirs, render, report;
-                      dedup: mod, ask, dirs, render, report)
+                      dedup: mod, ask, dirs, render, report;
+                      shuttle: mod, plain, hidden)
   src/ui/             shared by commands: mode table, prompts, spinner, text
   agents-help/        Markdown reference for agents, embedded in the binary
   tests/              end-to-end tests with assert_cmd
@@ -48,6 +51,10 @@ crates/hx-core/     shared helpers: human-readable formatting, config loading
 crates/hx-clean/    domain logic of hx clean: rules, scan, filter, git guard, measure, delete
 crates/hx-mac-clean/ domain logic of hx mac-clean: locations, installed apps, scan, delete
 crates/hx-dedup/    domain logic of hx dedup: walk, hash, hash cache, find, apply
+crates/hx-shuttle/  domain logic of hx shuttle: ssh, streams, netstack, watchdog
+crates/hx-shuttle-root/ all of hx shuttle that runs as root: policy, packet
+                    filter, routes, DNS, undoing them
+tests/net/          leak tests of hx shuttle, run in VMs by make test-net
 docs/adrs/          architecture decision records
 docs/plans/         plans and handoffs, one per user story
 CHANGELOG.md        Keep a Changelog; embedded in the binary
@@ -57,13 +64,16 @@ LICENSE-MIT, LICENSE-APACHE   dual license (MIT OR Apache-2.0)
 
 ## Architecture rules
 
-These come from `docs/adrs/0001-workspace-and-crate-boundaries.md`.
+These come from `docs/adrs/0001-workspace-and-crate-boundaries.md`, amended
+by ADR-0009.
 
 - Domain crates (`hx-<command>`, `hx-core`) do no terminal I/O: no
   `println!`, `eprintln!`, prompts or progress bars. They take and return
   plain values. All output lives in `crates/hx`.
 - Domain crates do not depend on each other. A helper two commands need
-  moves to `hx-core`.
+  moves to `hx-core`. One exception: `hx-shuttle` depends on
+  `hx-shuttle-root`, which is separate so that its `Cargo.toml` shows what
+  can run as root. Keep that list short.
 - Each domain crate owns its config section as a `serde` type with
   `deny_unknown_fields`; `crates/hx/src/config.rs` assembles them.
 - One module per responsibility. A file whose non-test code nears 300 lines
@@ -114,6 +124,10 @@ Every command must keep these; `hx --agents-help` promises them to users.
   with `tempfile` or `mktemp -d`, and always set `XDG_CACHE_HOME` to such a
   directory: it deletes permanently, and otherwise writes its hash cache to
   the real `~/.cache/hx`.
+- Never run `hx shuttle` without `--dry-run` on the owner's machine unless
+  they ask for it. It cuts the network, including the agent's own. Use the
+  VMs of `make test-net`. Run it after any change to the filter, the routes,
+  the DNS settings, or the way they are undone.
 - Do not change process environment variables in tests (`set_var` is
   `unsafe` in edition 2024). Pass values as arguments, or set them on the
   child process in `assert_cmd` tests.
@@ -131,7 +145,7 @@ Every command must keep these; `hx --agents-help` promises them to users.
 - One logical change per commit, each passing `make check` on its own.
 - Conventional Commits: `feat(clean): …`, `fix(cli): …`, `docs: …`,
   `build: …`, `chore: …`. Scopes in use: `cli`, `core`, `clean`,
-  `mac-clean`, `dedup`.
+  `mac-clean`, `dedup`, `shuttle`.
 - User-visible changes get a line under `## [Unreleased]` in `CHANGELOG.md`.
 - A release is the last commit, `release: hx X.Y.Z`, containing only the
   version in the root `Cargo.toml`, the new `CHANGELOG.md` section and
