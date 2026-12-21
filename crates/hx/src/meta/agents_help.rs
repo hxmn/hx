@@ -4,6 +4,7 @@ const OVERVIEW: &str = include_str!("../../agents-help/overview.md");
 const CLEAN: &str = include_str!("../../agents-help/clean.md");
 const MAC_CLEAN: &str = include_str!("../../agents-help/mac-clean.md");
 const DEDUP: &str = include_str!("../../agents-help/dedup.md");
+const SHUTTLE: &str = include_str!("../../agents-help/shuttle.md");
 
 /// Which part of the reference to print.
 pub enum Topic {
@@ -12,14 +13,16 @@ pub enum Topic {
     Clean,
     MacClean,
     Dedup,
+    Shuttle,
 }
 
 pub fn render(topic: Topic) -> String {
     match topic {
-        Topic::Overview => format!("{OVERVIEW}\n{CLEAN}\n{MAC_CLEAN}\n{DEDUP}"),
+        Topic::Overview => format!("{OVERVIEW}\n{CLEAN}\n{MAC_CLEAN}\n{DEDUP}\n{SHUTTLE}"),
         Topic::Clean => CLEAN.to_string(),
         Topic::MacClean => MAC_CLEAN.to_string(),
         Topic::Dedup => DEDUP.to_string(),
+        Topic::Shuttle => SHUTTLE.to_string(),
     }
 }
 
@@ -132,11 +135,28 @@ mod tests {
     }
 
     #[test]
+    fn shuttle_section_documents_every_flag() {
+        let cli = Cli::command();
+        let shuttle = cli.find_subcommand("shuttle").unwrap();
+        for flag in long_flags(shuttle) {
+            assert!(
+                SHUTTLE.contains(&flag),
+                "shuttle.md does not mention {flag}"
+            );
+        }
+        for range in hx_shuttle_root::policy::PRIVATE_RANGES {
+            let name = format!("`{range}`");
+            assert!(SHUTTLE.contains(&name), "shuttle.md does not list {name}");
+        }
+    }
+
+    #[test]
     fn overview_topic_includes_every_section() {
         let text = render(Topic::Overview);
         assert!(text.starts_with("# hx agent reference"));
         assert!(text.contains("\n## hx clean\n"));
         assert!(text.contains("\n## hx mac-clean\n"));
         assert!(text.contains("\n## hx dedup\n"));
+        assert!(text.contains("\n## hx shuttle\n"));
     }
 }

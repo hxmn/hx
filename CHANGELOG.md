@@ -6,6 +6,17 @@ All notable changes to hx are documented in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `hx shuttle [USER@]HOST` sends all TCP and DNS of the computer through an
+  SSH server and blocks every other way out while it runs. If the connection
+  dies, the computer stays offline and hx reconnects.
+- `--lan` and `--exclude <CIDR>` leave connected private networks reachable,
+  `--exec <CMD>` runs a command when the connection dies, and `--restore`
+  gives the network back instead of staying offline.
+- `hx shuttle --unlock` undoes what a crashed run left behind, and
+  `--dry-run` prints the packet filter rules, routes and DNS changes.
+
 ## [0.4.0] - 2026-12-01
 
 ### Added

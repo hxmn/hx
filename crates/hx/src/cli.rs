@@ -1,11 +1,15 @@
 //! Command-line definitions.
 
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use hx_dedup::Mode;
 use hx_mac_clean::Kind;
+use hx_shuttle::config::{parse_dead_after, parse_network};
+use hx_shuttle::ssh::Destination;
+use ipnet::Ipv4Net;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -45,6 +49,8 @@ pub enum Command {
     MacClean(MacCleanArgs),
     /// Delete files whose content already exists in another directory, or replace them with links
     Dedup(DedupArgs),
+    /// Send all TCP and DNS of this computer through an SSH server and block every other way out
+    Shuttle(ShuttleArgs),
     /// Print a shell completion script on stdout
     Completion(CompletionArgs),
 }
@@ -175,6 +181,59 @@ pub struct DedupArgs {
     /// Print one JSON report on stdout (requires --dry-run or --yes)
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+#[command(after_help = "\
+Examples:
+  hx shuttle me@vps.example.com              no way out except through the server
+  hx shuttle me@vps.example.com --lan        also allow the local network
+  hx shuttle me@vps.example.com --dry-run    show the rules, change nothing
+  hx shuttle --unlock                        undo what a crashed run left behind
+
+Do not use sudo: hx asks for it when it needs it. UDP other than DNS, ICMP
+and IPv6 are blocked. When the connection is lost, nothing is opened: the
+machine stays offline until hx has reconnected or you quit it.")]
+pub struct ShuttleArgs {
+    /// SSH server, as for ssh, with an optional port [default: host in the config file]
+    #[arg(value_name = "[USER@]HOST[:PORT]")]
+    pub host: Option<Destination>,
+
+    /// Allow the connected private networks
+    #[arg(long)]
+    pub lan: bool,
+
+    /// Allow only this connected private network (repeatable)
+    #[arg(short = 'x', long, value_name = "CIDR", value_parser = parse_network)]
+    pub exclude: Vec<Ipv4Net>,
+
+    /// Resolver that the server asks [default: the server's own]
+    #[arg(long, value_name = "IP")]
+    pub dns: Option<IpAddr>,
+
+    /// Silence after which the connection counts as dead: a number and s or m [default: 15s]
+    #[arg(long, value_name = "TIME", value_parser = parse_dead_after)]
+    pub dead_after: Option<Duration>,
+
+    /// Run CMD with sh when the connection dies
+    #[arg(long, value_name = "CMD")]
+    pub exec: Option<String>,
+
+    /// Restore the network and exit when the connection dies
+    #[arg(long)]
+    pub restore: bool,
+
+    /// hx binary to run on the server [default: this one, or a download of the same version]
+    #[arg(long, value_name = "FILE")]
+    pub server_binary: Option<PathBuf>,
+
+    /// Print the packet filter rules, routes and DNS changes; change nothing
+    #[arg(short = 'n', long)]
+    pub dry_run: bool,
+
+    /// Undo what a crashed run left behind
+    #[arg(long, exclusive = true)]
+    pub unlock: bool,
 }
 
 #[derive(Debug, Args)]

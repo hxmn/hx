@@ -668,12 +668,16 @@ dependencies = [
  "hx-core",
  "hx-dedup",
  "hx-mac-clean",
+ "hx-shuttle",
+ "hx-shuttle-root",
  "indicatif",
  "inquire",
+ "ipnet",
  "predicates",
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

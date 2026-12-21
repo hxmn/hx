@@ -12,7 +12,13 @@ use cli::{Cli, Command};
 use meta::agents_help::Topic;
 
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    // What hx shuttle runs of itself, as root and on the server. It reads no
+    // config and no environment, and clap would show it in completions.
+    let result = match commands::shuttle::hidden::dispatch(std::env::args_os().skip(1)) {
+        Some(result) => result.map(|()| ExitCode::SUCCESS),
+        None => run(Cli::parse()),
+    };
+    match result {
         Ok(code) => code,
         Err(err) => {
             eprintln!("error: {err:#}");
@@ -27,6 +33,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Some(Command::Clean(_)) => Topic::Clean,
             Some(Command::MacClean(_)) => Topic::MacClean,
             Some(Command::Dedup(_)) => Topic::Dedup,
+            Some(Command::Shuttle(_)) => Topic::Shuttle,
             Some(Command::Completion(_)) | None => Topic::Overview,
         };
         print!("{}", meta::agents_help::render(topic));
@@ -64,6 +71,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Clean(args) => commands::clean::run(&args, &config),
         Command::MacClean(args) => commands::mac_clean::run(&args, &config),
         Command::Dedup(args) => commands::dedup::run(&args),
+        Command::Shuttle(args) => commands::shuttle::run(&args, &config),
         Command::Completion(_) => unreachable!("handled before the config is loaded"),
     }
 }

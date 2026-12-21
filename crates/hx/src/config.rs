@@ -10,6 +10,8 @@ pub struct Config {
     pub clean: hx_clean::CleanConfig,
     #[serde(default, rename = "mac-clean")]
     pub mac_clean: hx_mac_clean::MacCleanConfig,
+    #[serde(default)]
+    pub shuttle: hx_shuttle::ShuttleConfig,
 }
 
 /// Loads the config from `explicit`, or from the default location.

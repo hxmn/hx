@@ -1,0 +1,150 @@
+//! Plain lines about the tunnel, on stderr, and the summary at the end.
+//!
+//! Nothing here panics when the terminal is gone: the network must still be
+//! restored.
+
+use std::io::{self, Write};
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use hx_core::human::format_size;
+use hx_shuttle::session::{Event, Report};
+use hx_shuttle::state::Health;
+use ipnet::Ipv4Net;
+
+/// Prints one line with the time since the start.
+pub fn event(elapsed: Duration, line: &str) {
+    let _ = writeln!(io::stderr(), "{} {line}", clock(elapsed));
+}
+
+pub fn note(line: &str) {
+    let _ = writeln!(io::stderr(), "note: {line}");
+}
+
+/// What to say about an event, if anything.
+pub fn line(event: &Event) -> Option<String> {
+    Some(match event {
+        Event::Connecting => "connecting".into(),
+        Event::Connected => "connected, taking the lock".into(),
+        Event::Locked { local, notes } => {
+            let mut text = format!("up: only the tunnel is open; {}", networks(local));
+            for note in notes {
+                text += &format!("\nnote: {note}");
+            }
+            text
+        }
+        Event::Health(Health::Good) => "the server answers again".into(),
+        Event::Health(Health::Degraded) => "the server is silent".into(),
+        // `Lost` says it.
+        Event::Health(Health::Dead) | Event::Latency(_) => return None,
+        Event::Lost(reason) => format!("down: {reason}"),
+        Event::Retrying(pause) => {
+            format!("still locked; reconnecting in {} s", pause.as_secs())
+        }
+        Event::AttemptFailed(reason) => format!("cannot connect: {reason}"),
+        Event::Reconnected => "up again".into(),
+        Event::LocalNetworks(local) => format!("the network has changed; {}", networks(local)),
+        Event::Relocked(why) => format!("the packet filter was loaded again: {why}"),
+        Event::Unlocked(why) => format!("UNLOCKED: traffic may leave directly: {why}"),
+        Event::RootGone => "the root helper is gone: the lock stays, but nobody watches it; \
+             run hx shuttle --unlock after quitting"
+            .into(),
+        Event::Restored => "the network is restored".into(),
+        Event::CommandFailed(why) => format!("--exec: {why}"),
+    })
+}
+
+fn networks(local: &[Ipv4Net]) -> String {
+    if local.is_empty() {
+        return "local networks are blocked".into();
+    }
+    let names: Vec<String> = local.iter().map(ToString::to_string).collect();
+    format!("local: {}", names.join(", "))
+}
+
+pub fn summary(report: &Report) -> String {
+    let bytes =
+        |counter: &std::sync::atomic::AtomicU64| format_size(counter.load(Ordering::Relaxed));
+    let latency = match report.latency.summary() {
+        Some(latency) => format!(
+            "min {}, avg {}, max {}",
+            millis(latency.min),
+            millis(latency.avg),
+            millis(latency.max)
+        ),
+        None => "unknown".into(),
+    };
+    format!(
+        "Duration  {}\nDown      {}\nUp        {}\nLatency   {latency}\nOutages   {}\n",
+        clock(report.duration),
+        bytes(&report.counters.down),
+        bytes(&report.counters.up),
+        report.outages,
+    )
+}
+
+/// `01:02:03`
+fn clock(time: Duration) -> String {
+    let seconds = time.as_secs();
+    let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
+    format!("{hours:02}:{minutes:02}:{:02}", seconds % 60)
+}
+
+fn millis(time: Duration) -> String {
+    format!("{:.0} ms", time.as_secs_f64() * 1000.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hx_shuttle::session::Ending;
+    use hx_shuttle::stats::Latency;
+
+    #[test]
+    fn event_lines() {
+        let locked = |local: &[&str]| Event::Locked {
+            local: local.iter().map(|net| net.parse().unwrap()).collect(),
+            notes: vec![],
+        };
+        for (event, expected) in [
+            (
+                locked(&[]),
+                "up: only the tunnel is open; local networks are blocked",
+            ),
+            (
+                locked(&["10.0.0.0/8", "192.168.1.0/24"]),
+                "up: only the tunnel is open; local: 10.0.0.0/8, 192.168.1.0/24",
+            ),
+            (
+                Event::Retrying(Duration::from_secs(4)),
+                "still locked; reconnecting in 4 s",
+            ),
+        ] {
+            assert_eq!(line(&event).as_deref(), Some(expected));
+        }
+        assert_eq!(line(&Event::Latency(Duration::ZERO)), None);
+    }
+
+    #[test]
+    fn summary_text() {
+        let mut latency = Latency::default();
+        latency.add(Duration::from_micros(21_400));
+        let report = Report {
+            ending: Ending::Quit,
+            duration: Duration::from_secs(2530),
+            counters: Default::default(),
+            latency,
+            outages: 2,
+        };
+        report.counters.down.store(2048, Ordering::Relaxed);
+        assert_eq!(
+            summary(&report),
+            format!(
+                "Duration  00:42:10\nDown      {}\nUp        {}\n\
+                 Latency   min 21 ms, avg 21 ms, max 21 ms\nOutages   2\n",
+                format_size(2048),
+                format_size(0)
+            )
+        );
+    }
+}
