@@ -7,7 +7,7 @@ ARGS ?=
 PREFIX ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help build release test fmt fmt-check lint check doc run install uninstall clean
+.PHONY: help build release test fmt fmt-check lint check test-net doc run install uninstall clean
 
 help: ## List the targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) \
@@ -32,6 +32,9 @@ lint: ## Clippy on all targets, warnings are errors
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
 
 check: fmt-check lint test ## The commit gate: fmt-check, lint and test
+
+test-net: ## Leak tests of hx shuttle in Linux VMs (needs Lima and cargo-zigbuild)
+	./tests/net/run.sh
 
 doc: ## Build API docs for the workspace crates
 	$(CARGO) doc --workspace --no-deps
