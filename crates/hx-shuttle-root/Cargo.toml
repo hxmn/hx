@@ -13,7 +13,10 @@ workspace = true
 # Everything here runs as root. Keep the list short (ADR-0009).
 [dependencies]
 ipnet.workspace = true
+rustix.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+tun-rs.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
