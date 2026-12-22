@@ -4,6 +4,7 @@
 pub mod hidden;
 mod live;
 mod plain;
+mod refusal;
 mod tui;
 
 use std::env;
@@ -88,8 +89,15 @@ fn start(
     let mut pinned = None;
     if !args.dry_run {
         let session = env::var("SSH_CONNECTION").ok();
-        preflight::check_ssh_session(session.as_deref(), &policy, &networks)
-            .unwrap_or_else(|message| usage_error(&message));
+        preflight::check_ssh_session(session.as_deref(), &policy, &networks).unwrap_or_else(
+            |cut| {
+                let args: Vec<String> = env::args_os()
+                    .skip(1)
+                    .map(|arg| arg.to_string_lossy().into_owned())
+                    .collect();
+                usage_error(&refusal::message(&cut, &args, &destination))
+            },
+        );
         let previous = preflight::previous(&Journal::default(), &destination.to_string());
         match previous.map_err(|err| format!("cannot read what an earlier run left: {err}"))? {
             Previous::Nothing => {}

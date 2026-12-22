@@ -6,7 +6,7 @@ use std::process::Command;
 
 use hx_shuttle_root::journal::Journal;
 use hx_shuttle_root::lock::Os;
-use hx_shuttle_root::policy::{Openings, Policy, check_private};
+use hx_shuttle_root::policy::{Openings, Policy};
 use hx_shuttle_root::system::System;
 use ipnet::Ipv4Net;
 use rustix::process::{Pid, test_kill_process};
@@ -50,6 +50,15 @@ fn is_alive(pid: i32) -> bool {
     Pid::from_raw(pid).is_some_and(|pid| test_kill_process(pid) != Err(rustix::io::Errno::SRCH))
 }
 
+/// The lock would cut the SSH session that hx was started from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CutSession {
+    /// The client's address, as sshd wrote it.
+    pub client: String,
+    /// What `--exclude` has to allow to keep the session, where it can.
+    pub exclude: Option<Ipv4Net>,
+}
+
 /// Refuses to cut the SSH session that hx was started from. After a crash
 /// nobody could reach the machine to unlock it. `connected` are the networks
 /// of this machine.
@@ -57,7 +66,7 @@ pub fn check_ssh_session(
     ssh_connection: Option<&str>,
     policy: &Policy,
     connected: &[Ipv4Net],
-) -> Result<(), String> {
+) -> Result<(), CutSession> {
     let Some(connection) = ssh_connection.filter(|text| !text.is_empty()) else {
         return Ok(());
     };
@@ -67,35 +76,21 @@ pub fn check_ssh_session(
         Ok(IpAddr::V6(address)) => address.to_ipv4_mapped(),
         Err(_) => None,
     };
-    if address.is_some_and(|address| Openings::new(policy, connected).allows_local(address)) {
+    let allowed_by = |policy: &Policy| {
+        let openings = Openings::new(policy, connected);
+        address.filter(|address| openings.allows_local(*address))
+    };
+    if allowed_by(policy).is_some() {
         return Ok(());
     }
-    let tip = ssh_session_tip(address, policy, connected);
-    Err(format!(
-        "this is an SSH session from {client}, which the lock would cut\n\n  tip: {tip}"
-    ))
-}
-
-/// What to do about a session that the lock would cut. The flags are only
-/// recommended where they help.
-fn ssh_session_tip(address: Option<Ipv4Addr>, policy: &Policy, connected: &[Ipv4Net]) -> String {
-    let elsewhere = "run hx shuttle in a terminal on the machine's own screen, or connect with \
-                     ssh over IPv4 from its local network and add --lan";
-    let Some(address) = address.filter(|address| check_private((*address).into()).is_ok()) else {
-        return elsewhere.into();
-    };
     let lan = Policy {
         lan: true,
         ..policy.clone()
     };
-    if Openings::new(&lan, connected).allows_local(address) {
-        format!("add --lan, or --exclude {address}/32 to keep only this address reachable")
-    } else {
-        format!(
-            "--lan and --exclude cannot allow {address}: it is behind a VPN or a router, not on \
-             a network that this machine is directly connected to\n  tip: {elsewhere}"
-        )
-    }
+    Err(CutSession {
+        client: client.into(),
+        exclude: allowed_by(&lan).map(Ipv4Net::from),
+    })
 }
 
 /// Reads ssh's configuration of the destination. The inner error is about
@@ -175,7 +170,7 @@ mod tests {
     use super::*;
     use hx_shuttle_root::journal::State;
 
-    fn check(connection: Option<&str>, lan: bool) -> Result<(), String> {
+    fn check(connection: Option<&str>, lan: bool) -> Result<(), CutSession> {
         let policy = Policy {
             server: "203.0.113.1:22".parse().unwrap(),
             lan,
@@ -202,20 +197,26 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_ssh_session_gets_advice_that_helps() {
-        let refused = |client: &str, lan| {
-            check(Some(&format!("{client} 5000 192.168.1.62 22")), lan).unwrap_err()
+    fn an_exclude_is_only_suggested_where_it_keeps_the_session() {
+        let exclude = |client: &str, lan| {
+            let connection = format!("{client} 5000 192.168.1.62 22");
+            check(Some(&connection), lan).unwrap_err().exclude
         };
-        let connected = refused("192.168.1.5", false);
-        assert!(connected.contains("add --lan, or --exclude 192.168.1.5/32"));
-        // Allowed by both flags, but not connected: a VPN, for example.
-        let vpn = refused("172.16.109.6", true);
-        assert!(vpn.contains("--lan and --exclude cannot allow 172.16.109.6"));
-        assert!(vpn.contains("the machine's own screen"));
-        for client in ["198.51.100.7", "fe80::1%en0"] {
-            let message = refused(client, true);
-            assert!(message.contains("the machine's own screen"), "{message}");
-            assert!(!message.contains("--exclude"), "{message}");
+        let net = "192.168.1.5/32".parse().unwrap();
+        assert_eq!(exclude("192.168.1.5", false), Some(net));
+        assert_eq!(exclude("::ffff:192.168.1.5", false), Some(net));
+        let policy = Policy {
+            server: "203.0.113.1:22".parse().unwrap(),
+            lan: false,
+            exclude: vec![net],
+            restore: false,
+        };
+        let connected = ["192.168.1.62/24".parse().unwrap()];
+        let connection = Some("192.168.1.5 5000 192.168.1.62 22");
+        assert_eq!(check_ssh_session(connection, &policy, &connected), Ok(()));
+        // Both flags name the first one, but it is behind a router or a VPN.
+        for client in ["172.16.109.6", "198.51.100.7", "fe80::1%en0"] {
+            assert_eq!(exclude(client, true), None, "{client}");
         }
     }
 
