@@ -966,6 +966,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hx-pull"
+version = "0.4.0"
+dependencies = [
+ "rayon",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "hx-shuttle"
 version = "0.4.0"
 dependencies = [
