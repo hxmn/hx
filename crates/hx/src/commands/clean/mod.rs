@@ -3,7 +3,6 @@
 mod render;
 mod report;
 
-use std::fs;
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -14,6 +13,7 @@ use hx_clean::{
     discover, measure, retain_older_than,
 };
 
+use super::{canonical, default_excludes};
 use crate::cli::{CleanArgs, usage_error};
 use crate::config::Config;
 use crate::ui::mode::{Mode, all_terminals, resolve_mode};
@@ -179,23 +179,6 @@ fn sort(artifacts: &mut [Artifact]) {
             .cmp(&a.size_bytes)
             .then_with(|| a.path.cmp(&b.path))
     });
-}
-
-fn canonical(path: PathBuf) -> Option<PathBuf> {
-    fs::canonicalize(path).ok()
-}
-
-/// Paths never entered: `~/Library` on macOS, which holds application data
-/// rather than projects.
-fn default_excludes() -> Vec<PathBuf> {
-    if !cfg!(target_os = "macos") {
-        return Vec::new();
-    }
-    std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join("Library"))
-        .and_then(canonical)
-        .into_iter()
-        .collect()
 }
 
 fn print_notes(
