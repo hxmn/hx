@@ -6,7 +6,8 @@
 <strong>Hyper eXperience</strong>: get your disk space back without losing sleep.<br>
 Clear out build artifacts, leftovers of uninstalled macOS apps and duplicate files.<br>
 hx always shows you the list before it touches anything.<br>
-It can also send all your traffic through an SSH server, and nothing past it.
+It can also pull all your git repositories at once, and send all your traffic<br>
+through an SSH server, and nothing past it.
 </p>
 
 [![Release](https://img.shields.io/github/v/release/hxmn/hx?sort=semver&display_name=tag)](https://github.com/hxmn/hx/releases)
@@ -35,6 +36,7 @@ It can also send all your traffic through an SSH server, and nothing past it.
 | [`hx clean`](#hx-clean) | `target`, `node_modules`, `.venv`, `build` and other directories that tools regenerate: 19 built-in rules across 16 ecosystems | `hx clean ~/sources --dry-run` |
 | [`hx mac-clean`](#hx-mac-clean) | Leftovers of apps you uninstalled, plus stale caches, logs, Xcode build data and old installers in your macOS home directory | `hx mac-clean --dry-run` |
 | [`hx dedup`](#hx-dedup) | Files whose content already exists in another directory: deleted, or replaced with links to the original | `hx dedup --duplicates ~/import --originals ~/Pictures --dry-run` |
+| [`hx pull`](#hx-pull) | Fetches every git repository below a directory and fast-forwards its current branch | `hx pull ~/sources --fetch-only` |
 | [`hx shuttle`](#hx-shuttle) | Sends all TCP and DNS through an SSH server and blocks every other way out | `hx shuttle me@vps.example.com --dry-run` |
 
 ## Why hx
@@ -94,8 +96,8 @@ hx completion fish > ~/.config/fish/completions/hx.fish
 
 ## Safety first
 
-This is about the commands that delete; `hx shuttle` has
-[its own section](#hx-shuttle).
+This is about the commands that delete; [`hx pull`](#hx-pull) and
+[`hx shuttle`](#hx-shuttle) have their own sections.
 
 hx deletes for good: there is no trash and no undo. It makes up for that by
 being picky about what it offers:
@@ -246,6 +248,40 @@ meantime is left alone. Empty files are skipped; `--min-size` skips more, and
 `$XDG_CACHE_HOME`), so a second run over the same directories, such as
 `--dry-run` followed by `--yes`, reads only what changed. The cache is safe
 to delete.
+
+## `hx pull`
+
+Goes to every git repository below the current directory, fetches it, and
+fast-forwards the branch that is checked out.
+
+```console
+$ hx pull
+STATUS    BRANCH  DETAILS            REPOSITORY
+updated   main    3 commits          api
+diverged  topic   2 ahead, 5 behind  web
+skipped   -       detached HEAD      tools/linter
+
+14 repositories: 1 updated, 11 up to date, 1 diverged, 1 skipped.
+```
+
+```bash
+hx pull ~/sources       # search another directory
+hx pull --fetch-only    # fetch, then list what could be pulled
+hx pull --hidden        # also search inside hidden directories
+```
+
+**What it leaves alone.** hx never merges, rebases or stashes. A branch that
+has diverged from its upstream is listed for you to sort out. Uncommitted
+changes stay; if they are in the way, git refuses and that repository does
+not change. Submodules are left to the repository around them.
+
+**No questions.** Eight repositories are worked on at once, so git and ssh
+cannot ask for a password or an unknown host key; such a repository is
+listed as failed. ssh agents and credential helpers work as usual.
+
+The exit code is 1 when a repository failed or has diverged; the others are
+pulled anyway. The search does not go on inside a repository, unless it is the
+directory you start from.
 
 ## `hx shuttle`
 
