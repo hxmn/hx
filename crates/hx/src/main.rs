@@ -33,6 +33,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Some(Command::Clean(_)) => Topic::Clean,
             Some(Command::MacClean(_)) => Topic::MacClean,
             Some(Command::Dedup(_)) => Topic::Dedup,
+            Some(Command::Pull(_)) => Topic::Pull,
             Some(Command::Shuttle(_)) => Topic::Shuttle,
             Some(Command::Completion(_)) | None => Topic::Overview,
         };
@@ -71,6 +72,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Clean(args) => commands::clean::run(&args, &config),
         Command::MacClean(args) => commands::mac_clean::run(&args, &config),
         Command::Dedup(args) => commands::dedup::run(&args),
+        Command::Pull(args) => commands::pull::run(&args),
         Command::Shuttle(args) => commands::shuttle::run(&args, &config),
         Command::Completion(_) => unreachable!("handled before the config is loaded"),
     }

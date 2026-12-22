@@ -45,6 +45,7 @@ hx-core = { path = "crates/hx-core" }
 hx-clean = { path = "crates/hx-clean" }
 hx-mac-clean = { path = "crates/hx-mac-clean" }
 hx-dedup = { path = "crates/hx-dedup" }
+hx-pull = { path = "crates/hx-pull" }
 hx-shuttle-root = { path = "crates/hx-shuttle-root" }
 hx-shuttle = { path = "crates/hx-shuttle" }
 tempfile = "3.27"

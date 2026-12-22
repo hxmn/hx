@@ -8,6 +8,11 @@ All notable changes to hx are documented in this file. The format follows
 
 ### Added
 
+- `hx pull` finds the git repositories below the current directory, fetches
+  them and fast-forwards their current branches, eight at a time. It never
+  merges, rebases or stashes: diverged branches are listed and left alone.
+  `--fetch-only` only shows what could be pulled, and `--json` prints a
+  report.
 - `hx shuttle [USER@]HOST` sends all TCP and DNS of the computer through an
   SSH server and blocks every other way out while it runs. If the connection
   dies, the computer stays offline and hx reconnects.

@@ -49,6 +49,8 @@ pub enum Command {
     MacClean(MacCleanArgs),
     /// Delete files whose content already exists in another directory, or replace them with links
     Dedup(DedupArgs),
+    /// Fetch every git repository below a directory and fast-forward its current branch
+    Pull(PullArgs),
     /// Send all TCP and DNS of this computer through an SSH server and block every other way out
     Shuttle(ShuttleArgs),
     /// Print a shell completion script on stdout
@@ -181,6 +183,35 @@ pub struct DedupArgs {
     /// Print one JSON report on stdout (requires --dry-run or --yes)
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+#[command(after_help = "\
+Examples:
+  hx pull                       pull the repositories below the current directory
+  hx pull ~/sources             search another directory
+  hx pull --fetch-only          fetch, then list what could be pulled
+
+Branches are only fast-forwarded: hx never merges, rebases or stashes. A
+branch that diverged from its upstream is listed and left alone, and so is
+one whose uncommitted changes are in the way. Git cannot ask for passwords
+here: use an ssh agent or a credential helper.")]
+pub struct PullArgs {
+    /// Directories to search for repositories [default: current directory]
+    #[arg(value_name = "PATH")]
+    pub paths: Vec<PathBuf>,
+
+    /// Fetch and list what could be pulled, but leave every branch and file as it is
+    #[arg(long)]
+    pub fetch_only: bool,
+
+    /// Print one JSON report on stdout
+    #[arg(long)]
+    pub json: bool,
+
+    /// Also search inside hidden directories (names starting with a dot)
+    #[arg(long)]
+    pub hidden: bool,
 }
 
 #[derive(Debug, Args)]

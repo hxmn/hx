@@ -41,5 +41,6 @@ the machine-oriented reference; `hx --help` is the version for people.
 | `hx clean` | Find and delete regenerable build and dependency directories. |
 | `hx mac-clean` | Find and delete leftovers of uninstalled apps and stale caches, logs, Xcode files and installers in a macOS home directory. |
 | `hx dedup` | Delete files whose content already exists in another directory, or replace them with links to it. |
+| `hx pull` | Fetch every git repository below a directory and fast-forward its current branch. Never merges, rebases or stashes. |
 | `hx shuttle` | Send all TCP and DNS through an SSH server and block every other way out. Do not start it unless the user asks: it cuts the network. |
 | `hx completion` | `hx completion <SHELL>` prints a completion script for `bash`, `zsh`, `fish`, `elvish` or `powershell` on stdout. Reads no config file. |

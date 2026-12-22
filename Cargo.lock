@@ -907,6 +907,7 @@ dependencies = [
  "hx-core",
  "hx-dedup",
  "hx-mac-clean",
+ "hx-pull",
  "hx-shuttle",
  "hx-shuttle-root",
  "indicatif",

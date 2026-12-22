@@ -4,6 +4,7 @@ const OVERVIEW: &str = include_str!("../../agents-help/overview.md");
 const CLEAN: &str = include_str!("../../agents-help/clean.md");
 const MAC_CLEAN: &str = include_str!("../../agents-help/mac-clean.md");
 const DEDUP: &str = include_str!("../../agents-help/dedup.md");
+const PULL: &str = include_str!("../../agents-help/pull.md");
 const SHUTTLE: &str = include_str!("../../agents-help/shuttle.md");
 
 /// Which part of the reference to print.
@@ -13,15 +14,17 @@ pub enum Topic {
     Clean,
     MacClean,
     Dedup,
+    Pull,
     Shuttle,
 }
 
 pub fn render(topic: Topic) -> String {
     match topic {
-        Topic::Overview => format!("{OVERVIEW}\n{CLEAN}\n{MAC_CLEAN}\n{DEDUP}\n{SHUTTLE}"),
+        Topic::Overview => format!("{OVERVIEW}\n{CLEAN}\n{MAC_CLEAN}\n{DEDUP}\n{PULL}\n{SHUTTLE}"),
         Topic::Clean => CLEAN.to_string(),
         Topic::MacClean => MAC_CLEAN.to_string(),
         Topic::Dedup => DEDUP.to_string(),
+        Topic::Pull => PULL.to_string(),
         Topic::Shuttle => SHUTTLE.to_string(),
     }
 }
@@ -135,6 +138,19 @@ mod tests {
     }
 
     #[test]
+    fn pull_section_documents_every_flag_status_and_reason() {
+        let cli = Cli::command();
+        let pull = cli.find_subcommand("pull").unwrap();
+        for flag in long_flags(pull) {
+            assert!(PULL.contains(&flag), "pull.md does not mention {flag}");
+        }
+        for name in crate::commands::pull::REPORT_NAMES {
+            let name = format!("`{name}`");
+            assert!(PULL.contains(&name), "pull.md does not list {name}");
+        }
+    }
+
+    #[test]
     fn shuttle_section_documents_every_flag() {
         let cli = Cli::command();
         let shuttle = cli.find_subcommand("shuttle").unwrap();
@@ -157,6 +173,7 @@ mod tests {
         assert!(text.contains("\n## hx clean\n"));
         assert!(text.contains("\n## hx mac-clean\n"));
         assert!(text.contains("\n## hx dedup\n"));
+        assert!(text.contains("\n## hx pull\n"));
         assert!(text.contains("\n## hx shuttle\n"));
     }
 }
