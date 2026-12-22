@@ -3,6 +3,8 @@
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use crate::activity::Activity;
+
 #[derive(Debug, Default)]
 pub struct Counters {
     /// Payload bytes from the server to programs.
@@ -14,6 +16,8 @@ pub struct Counters {
     pub dns: AtomicU64,
     pub rejected_udp: AtomicU64,
     pub rejected_icmp: AtomicU64,
+    /// The connections and DNS queries one by one.
+    pub activity: Activity,
 }
 
 impl Counters {

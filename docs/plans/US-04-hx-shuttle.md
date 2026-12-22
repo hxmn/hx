@@ -439,6 +439,8 @@ buffer.
 - `ratatui`, drawn on stderr in the alternate screen: latency graph per
   transport, with gaps for lost pings; rates and totals; connections;
   rejected packets; recent events.
+- `d` shows connections and DNS lookups one by one in place of the events.
+  They are kept in memory only, since they tell where the user has been.
 - Totals count tunnelled payload, not encryption overhead.
 - `--no-tui`, or any standard stream not being a terminal, gives plain event
   lines on stderr. On exit a summary goes to stdout: duration, traffic,

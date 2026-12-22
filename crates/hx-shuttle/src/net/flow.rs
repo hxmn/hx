@@ -9,6 +9,7 @@ use tokio::sync::mpsc;
 use super::packet::FlowKey;
 use super::reply;
 use super::socket::Flow;
+use crate::activity::{Connection, State as Progress};
 use crate::mux::{Mux, Stream};
 use crate::proto::{Connect, FRAME_HEADER, MAX_FRAME, Target, read_frame, write_end};
 use crate::relay::write_frame;
@@ -30,6 +31,7 @@ pub struct Context {
     pub mux: Mux,
     pub out: mpsc::Sender<Vec<u8>>,
     pub counters: Arc<Counters>,
+    pub connection: Arc<Connection>,
 }
 
 /// Carries the connection that `syn` opens until it ends.
@@ -62,11 +64,19 @@ pub async fn run(
     };
     let answer = match result {
         Ok((Connect::Connected, stream)) => {
+            context.connection.set(Progress::Open);
             carry(flow, stream, packets, &context).await;
             return;
         }
-        Ok((Connect::Refused, _)) | Err(_) => reply::tcp_reset(&syn),
-        Ok((Connect::Unreachable, _)) => reply::host_unreachable(&syn),
+        Ok((Connect::Refused, _)) => {
+            context.connection.set(Progress::Refused);
+            reply::tcp_reset(&syn)
+        }
+        Ok((Connect::Unreachable, _)) => {
+            context.connection.set(Progress::Unreachable);
+            reply::host_unreachable(&syn)
+        }
+        Err(_) => reply::tcp_reset(&syn),
     };
     if let Some(answer) = answer {
         let _ = context.out.send(answer).await;
@@ -91,7 +101,7 @@ async fn carry(
     let (down_queue, mut down) = mpsc::channel(CHUNKS);
     tokio::spawn(write_stream(writer, up_queue));
     let reading = tokio::spawn(read_stream(reader, down_queue));
-    let counters = &context.counters;
+    let (counters, connection) = (&context.counters, &context.connection);
 
     // Data for the program that did not fit into the socket yet.
     let mut rest: Option<(Vec<u8>, usize)> = None;
@@ -125,6 +135,7 @@ async fn carry(
             let len = socket.recv_slice(&mut frame[FRAME_HEADER..]).unwrap_or(0);
             frame.truncate(FRAME_HEADER + len);
             Counters::add(&counters.up, len);
+            Counters::add(&connection.up, len);
             permit.send(Piece::Data(frame));
         }
 
@@ -157,6 +168,7 @@ async fn carry(
             piece = down.recv(), if rest.is_none() && !down_ended => match piece {
                 Some(Piece::Data(data)) => {
                     Counters::add(&counters.down, data.len());
+                    Counters::add(&connection.down, data.len());
                     rest = Some((data, 0));
                 }
                 Some(Piece::End) => down_ended = true,

@@ -18,16 +18,32 @@ use super::app::{App, History, SPAN, Status};
 /// Rows of the log, when there is room.
 const LOG_ROWS: u16 = 6;
 
+/// Rows that are always there, besides warnings: header, title, traffic,
+/// counts and keys.
+const FIXED_ROWS: u16 = 5;
+
+/// The graph needs this many rows.
+const GRAPH_ROWS: u16 = 4;
+
 pub fn draw(frame: &mut Frame, app: &App, now: Duration) {
     let warnings = warnings(app);
-    let [head, alarm, title, graph, traffic, counts, log, keys] = Layout::vertical([
+    let (graph, rest) = if app.details.is_some() {
+        // The graph gives most of its room to the details.
+        let fixed = FIXED_ROWS + warnings.len() as u16;
+        let room = frame.area().height.saturating_sub(fixed);
+        let graph = Constraint::Length((room / 3).max(GRAPH_ROWS));
+        (graph, Constraint::Fill(1))
+    } else {
+        (Constraint::Min(GRAPH_ROWS), Constraint::Max(LOG_ROWS))
+    };
+    let [head, alarm, title, graph, traffic, counts, rest, keys] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(warnings.len() as u16),
         Constraint::Length(1),
-        Constraint::Min(4),
+        graph,
         Constraint::Length(1),
         Constraint::Length(1),
-        Constraint::Max(LOG_ROWS),
+        rest,
         Constraint::Length(1),
     ])
     .areas(frame.area());
@@ -42,13 +58,22 @@ pub fn draw(frame: &mut Frame, app: &App, now: Duration) {
     draw_graph(frame, app, now, graph);
     frame.render_widget(traffic_line(app), traffic);
     frame.render_widget(counts_line(app), counts);
-    draw_log(frame, app, log);
+    match &app.details {
+        Some(details) => details.draw(frame, rest),
+        None => draw_log(frame, app, rest),
+    }
     frame.render_widget(
         Line::from(vec![
             " q".bold(),
             " quit   ".into(),
             "r".bold(),
-            " reconnect, ssh may ask".into(),
+            " reconnect, ssh may ask   ".into(),
+            "d".bold(),
+            if app.details.is_some() {
+                " hide details".into()
+            } else {
+                " details".into()
+            },
         ]),
         keys,
     );
@@ -203,6 +228,7 @@ fn draw_log(frame: &mut Frame, app: &App, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hx_shuttle::net::packet::FlowKey;
     use hx_shuttle::session::Event;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -284,9 +310,33 @@ mod tests {
     }
 
     #[test]
+    fn details_replace_the_log_and_leave_the_graph() {
+        let mut app = app();
+        let key = FlowKey {
+            program: "198.18.0.1:40000".parse().unwrap(),
+            target: "192.0.2.1:443".parse().unwrap(),
+        };
+        app.counters.activity.open(key, Transport::Ssh);
+        app.toggle_details();
+        app.tick(Duration::from_secs(2530));
+        let details = screen(&app, 80, 24);
+        for part in ["50│", "-5m", "192.0.2.1:443", "DNS lookups", "d hide"] {
+            assert!(details.contains(part), "{part}\n{details}");
+        }
+        assert!(details.chars().any(|c| ('⠁'..='⣿').contains(&c)));
+        assert!(!details.contains("only the tunnel is open"));
+        app.toggle_details();
+        assert!(screen(&app, 80, 24).contains("only the tunnel is open"));
+    }
+
+    #[test]
     fn a_tiny_terminal_is_no_problem() {
-        for (width, height) in [(1, 1), (10, 3), (30, 8), (300, 100)] {
-            screen(&app(), width, height);
+        let mut app = app();
+        for _ in 0..2 {
+            for (width, height) in [(1, 1), (10, 3), (30, 8), (300, 100)] {
+                screen(&app, width, height);
+            }
+            app.toggle_details();
         }
     }
 

@@ -6,6 +6,7 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::Arc;
 use std::time::Duration;
 
+use hx_shuttle::activity::{Answer, State as Progress};
 use hx_shuttle::choice::Transport;
 use hx_shuttle::mux::{self, Mux, Stream};
 use hx_shuttle::net::MTU;
@@ -250,6 +251,11 @@ async fn data_and_half_closed_connections_get_through() {
         };
         assert_eq!(count(&machine.counters.up), data.len());
         assert_eq!(count(&machine.counters.down), data.len());
+        let shown = machine.counters.activity.snapshot().connections;
+        assert_eq!(shown.len(), 1);
+        assert_eq!((shown[0].target, shown[0].port), (target, 40000));
+        assert_eq!(shown[0].via, via);
+        assert_eq!((shown[0].up, shown[0].down), (3_000_000, 3_000_000));
     }
 }
 
@@ -289,6 +295,8 @@ async fn the_syn_is_held_and_a_refusal_is_passed_on() {
             })
             .await;
         assert!(!established, "the program saw a connection that never was");
+        let shown = machine.counters.activity.snapshot().connections;
+        assert_eq!(shown[0].state, Progress::Refused);
     }
 }
 
@@ -380,6 +388,42 @@ async fn dns_to_any_address_is_answered_by_the_servers_resolver() {
             assert_eq!(udp.payload(), b"id query answered");
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_is_known_when_the_program_gets_its_address() {
+    let (listener, target) = listener().await;
+    let resolver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let address = resolver.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut query = [0; 512];
+        let (len, from) = resolver.recv_from(&mut query).await.unwrap();
+        let mut answer = query[..len].to_vec();
+        answer[2] |= 0x80;
+        answer[7] = 1;
+        answer.extend(b"\xc0\x0c\0\x01\0\x01\0\0\0\x3c\0\x04\x7f\0\0\x01");
+        resolver.send_to(&answer, from).await.unwrap();
+    });
+    let mut machine = Machine::new(address);
+    let query = b"\0\x07\x01\0\0\x01\0\0\0\0\0\0\x04test\0\0\x01\0\x01";
+    let asked = "8.8.8.8:53".parse().unwrap();
+    let program = SocketAddrV4::new(PROGRAM, 5353);
+    machine.stack.handle(&reply::udp(program, asked, query));
+    tokio::time::timeout(LIMIT, machine.out.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let handle = machine.connect(target, 40000);
+    machine.state(handle, State::Established).await;
+
+    let shown = machine.counters.activity.snapshot();
+    assert_eq!(shown.connections[0].name.as_deref(), Some("test"));
+    assert_eq!(shown.connections[0].state, Progress::Open);
+    let lookup = &shown.lookups[0];
+    assert_eq!((&*lookup.name, &*lookup.kind), ("test", "A"));
+    let loopback = Ipv4Addr::LOCALHOST.into();
+    assert_eq!(lookup.answer, Answer::Addresses(vec![loopback]));
+    drop(listener);
 }
 
 /// yamux allows 256 streams without an answer. Targets that never answer

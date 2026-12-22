@@ -6,12 +6,14 @@ use std::io;
 use std::net::SocketAddrV4;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 use tokio::sync::{mpsc, watch};
 
 use super::packet::{FlowKey, Verdict, classify};
 use super::tun::Tun;
 use super::{MTU, dns, flow, reply};
+use crate::activity::{Answer, Lookup};
 use crate::mux::{MAX_CONNECTIONS, Mux};
 use crate::proto::Target;
 use crate::stats::Counters;
@@ -104,11 +106,13 @@ impl Stack {
         };
         let (sender, packets) = mpsc::channel(FLOW_QUEUE);
         self.flows.insert(key, sender);
-        let seed = self.random.hash_one((key, std::time::Instant::now()));
+        let seed = self.random.hash_one((key, Instant::now()));
+        let connection = self.counters.activity.open(key, mux.transport());
         let context = flow::Context {
             mux,
             out: self.out.clone(),
             counters: Arc::clone(&self.counters),
+            connection: Arc::clone(&connection),
         };
         let packet = packet.to_vec();
         tokio::spawn(async move {
@@ -116,6 +120,7 @@ impl Stack {
             counters.connections.fetch_add(1, Ordering::Relaxed);
             flow::run(key, target, packet, seed, packets, context).await;
             counters.connections.fetch_sub(1, Ordering::Relaxed);
+            counters.activity.close(&connection);
         });
     }
 
@@ -128,8 +133,23 @@ impl Stack {
             return;
         };
         let out = self.out.clone();
+        let counters = Arc::clone(&self.counters);
         tokio::spawn(async move {
-            if let Ok(answer) = dns::resolve(&mux, &query).await {
+            let start = Instant::now();
+            let answer = dns::resolve(&mux, &query).await;
+            // Before the program gets the answer: it connects right after.
+            if let Some((name, kind)) = dns::question(&query) {
+                counters.activity.looked_up(Lookup {
+                    name,
+                    kind,
+                    answer: answer
+                        .as_ref()
+                        .map_or(Answer::Missing, |answer| dns::read(answer)),
+                    took: start.elapsed(),
+                    end: Instant::now(),
+                });
+            }
+            if let Ok(answer) = answer {
                 let _ = out.send(reply::udp(resolver, program, &answer)).await;
             }
             drop(permit);

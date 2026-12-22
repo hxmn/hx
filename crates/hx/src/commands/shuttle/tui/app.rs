@@ -13,6 +13,7 @@ use hx_shuttle::stats::Counters;
 use ipnet::Ipv4Net;
 
 use super::super::plain;
+use super::details::Details;
 
 /// How far the graph reaches back.
 pub const SPAN: Duration = Duration::from_secs(300);
@@ -53,6 +54,8 @@ pub struct App {
     pub lost: VecDeque<Duration>,
     pub rates: Rates,
     pub log: VecDeque<(Duration, String)>,
+    /// Shown instead of the log, while there.
+    pub details: Option<Details>,
 }
 
 impl App {
@@ -70,6 +73,7 @@ impl App {
             lost: VecDeque::new(),
             rates: Rates::default(),
             log: VecDeque::new(),
+            details: None,
         }
     }
 
@@ -120,10 +124,18 @@ impl App {
         while self.lost.front().is_some_and(|at| *at + SPAN < now) {
             self.lost.pop_front();
         }
+        if let Some(details) = &mut self.details {
+            details.update(now, self.counters.activity.snapshot());
+        }
     }
-}
 
-impl App {
+    pub fn toggle_details(&mut self) {
+        self.details = match self.details {
+            Some(_) => None,
+            None => Some(Details::default()),
+        };
+    }
+
     /// The share of pings over QUIC that were lost, in percent.
     pub fn loss(&self) -> Option<usize> {
         let answered = self.quic.0.len();
@@ -180,7 +192,7 @@ impl History {
 pub struct Rates(VecDeque<(Duration, u64, u64)>);
 
 impl Rates {
-    fn add(&mut self, now: Duration, down: u64, up: u64) {
+    pub fn add(&mut self, now: Duration, down: u64, up: u64) {
         self.0.push_back((now, down, up));
         // The oldest one stays until the next one is old enough.
         while self.0.get(1).is_some_and(|(at, ..)| *at + RATE_SPAN <= now) {

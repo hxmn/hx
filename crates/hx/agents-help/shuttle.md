@@ -107,6 +107,19 @@ connects again with an ssh that may ask for a password. The output of
 `--exec` is not shown there, except with `--restore`, when the screen is
 closed first.
 
+`d` shows details in place of the events, and hides them again:
+
+- Connections, the busiest first: name and port of the target, way (ssh or
+  QUIC), time open or state, rate, bytes down and up. From 110 columns on
+  also the address and the program's port, which `lsof -nP -iTCP:<PORT>`
+  turns into the program. Ended connections stay for 5 seconds. The name is
+  the one last looked up for the address; without one the address is shown.
+- The latest DNS lookups: name, type, time taken and answer. Not listed are
+  lookups over TCP, lookups while the tunnel is down, answers from a cache
+  of the system, and encrypted DNS, which is a connection like any other.
+
+These details are kept in memory only, and are not available with `--no-tui`.
+
 With `--no-tui`, or when stdin, stdout or stderr is no terminal, events go to
 stderr, one line each, with the time since the start. The summary at the end
 always goes to stdout.

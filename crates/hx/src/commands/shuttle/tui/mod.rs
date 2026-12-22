@@ -1,9 +1,11 @@
-//! The screen of `hx shuttle`: a latency graph, traffic and what happened.
+//! The screen of `hx shuttle`: a latency graph, traffic, and what happened or
+//! the details of connections.
 //!
 //! It runs in a thread of its own, on stderr. When the terminal fails, the
 //! screen is given up and the tunnel goes on.
 
 mod app;
+mod details;
 mod draw;
 
 use std::io::{self, Stderr};
@@ -141,7 +143,9 @@ impl Show {
             if event::poll(POLL)? {
                 match event::read()? {
                     event::Event::Key(key) if key.kind != KeyEventKind::Release => {
-                        if self.key(key.code, key.modifiers) {
+                        // It may change what is shown.
+                        drawn = None;
+                        if self.key(app, key.code, key.modifiers) {
                             // ssh reads the password from the terminal
                             // itself, so it must be back to normal first.
                             screen = None;
@@ -157,7 +161,7 @@ impl Show {
     }
 
     /// Returns whether the user wants to log in again.
-    fn key(&self, code: KeyCode, modifiers: KeyModifiers) -> bool {
+    fn key(&self, app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> bool {
         match code {
             // Raw mode turns Ctrl-C into a key.
             KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
@@ -167,6 +171,7 @@ impl Show {
             KeyCode::Char('q') => {
                 let _ = self.commands.send(Command::Quit);
             }
+            KeyCode::Char('d') => app.toggle_details(),
             KeyCode::Char('r') => return true,
             _ => {}
         }

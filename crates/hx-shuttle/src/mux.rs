@@ -6,6 +6,7 @@ use std::task::{Context, Poll};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+use crate::choice::Transport;
 use crate::proto::{self, Target};
 use crate::quic::QuicStream;
 
@@ -38,6 +39,13 @@ impl Mux {
         target.write(&mut stream).await?;
         proto::read_accepted(&mut stream).await?;
         Ok(stream)
+    }
+
+    pub fn transport(&self) -> Transport {
+        match self {
+            Mux::Ssh(_) => Transport::Ssh,
+            Mux::Quic(_) => Transport::Quic,
+        }
     }
 
     /// Waits until the connection under the streams is gone.

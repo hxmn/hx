@@ -270,7 +270,21 @@ $ hx shuttle me@vps.example.com
  connections 37   dns 1204   rejected udp 310  icmp 4
 
  00:00:02 up: only the tunnel is open; local networks are blocked
- q quit   r reconnect, ssh may ask
+ q quit   r reconnect, ssh may ask   d details
+```
+
+`d` keeps the graph and shows what is behind the numbers: every connection,
+the busiest first, and the latest DNS lookups.
+
+```console
+ connections, 3 of 37         via  time        rate         down       up
+ downloads.example.com:443    QUIC 00:01:15    2.9 MiB/s    210.4 MiB  1.1 MiB
+ chat.example.com:443         QUIC 00:41:52    310 B/s      4.2 MiB    1.9 MiB
+ 192.0.2.7:8443               QUIC refused     0 B/s        0 B        0 B
+
+          DNS lookups              type   took     answer
+ 00:42:08 chat.example.com         A      26 ms    192.0.2.80
+ 00:42:01 chat.example.com         AAAA   25 ms    no records
 ```
 
 ```bash
