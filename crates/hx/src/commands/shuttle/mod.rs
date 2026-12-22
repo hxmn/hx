@@ -87,9 +87,8 @@ fn start(
 
     let mut pinned = None;
     if !args.dry_run {
-        let openings = Openings::new(&policy, &networks);
         let session = env::var("SSH_CONNECTION").ok();
-        preflight::check_ssh_session(session.as_deref(), &openings)
+        preflight::check_ssh_session(session.as_deref(), &policy, &networks)
             .unwrap_or_else(|message| usage_error(&message));
         let previous = preflight::previous(&Journal::default(), &destination.to_string());
         match previous.map_err(|err| format!("cannot read what an earlier run left: {err}"))? {

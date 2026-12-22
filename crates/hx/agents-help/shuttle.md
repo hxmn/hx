@@ -93,7 +93,9 @@ Outside a terminal nothing may ask: `sudo` must work without a password
 
 Inside an SSH session hx refuses to start (exit code 2) unless the client's
 address is in an allowed local network, because the lock would cut the
-session.
+session. The error has a tip that fits the address. For a client behind a
+VPN or a router, `--lan` and `--exclude` do not help: they allow only
+networks that the machine is directly connected to.
 
 ### Output and exit codes
 

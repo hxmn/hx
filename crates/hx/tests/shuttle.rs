@@ -150,7 +150,8 @@ fn an_ssh_session_is_not_cut() {
         .env("SSH_CONNECTION", "198.51.100.7 50000 192.0.2.9 22")
         .assert()
         .code(2)
-        .stderr(predicate::str::contains("SSH session from 198.51.100.7"));
+        .stderr(predicate::str::contains("SSH session from 198.51.100.7"))
+        .stderr(predicate::str::contains("\n  tip: run hx shuttle in"));
 }
 
 #[test]
