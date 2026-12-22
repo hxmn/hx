@@ -29,7 +29,7 @@ pub fn note(line: &str) {
 pub fn line(event: &Event) -> Option<String> {
     Some(match event {
         Event::Connecting => "connecting".into(),
-        Event::Connected => "connected, taking the lock".into(),
+        Event::Connected => "connected; taking the lock with sudo".into(),
         Event::Locked { local, notes } => {
             let mut text = format!("up: only the tunnel is open; {}", networks(local));
             for note in notes {

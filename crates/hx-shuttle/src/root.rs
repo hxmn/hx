@@ -20,6 +20,11 @@ use tokio::sync::mpsc;
 /// How long undoing may take.
 const STOP_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// ssh may have asked for the server's password just before, and a bare
+/// "Password:" would look like the same question again. As a variable, since
+/// a `sudo` that does not know it ignores it.
+const PROMPT: (&str, &str) = ("SUDO_PROMPT", "sudo password for this computer: ");
+
 pub struct Root {
     stream: UnixStream,
     notices: mpsc::UnboundedReceiver<Notice>,
@@ -36,6 +41,7 @@ pub struct Locked {
 /// `sudo`, which never asks if `ask` is false.
 fn sudo(ask: bool) -> Command {
     let mut command = Command::new("sudo");
+    command.env(PROMPT.0, PROMPT.1);
     if !ask {
         command.arg("-n");
     }
