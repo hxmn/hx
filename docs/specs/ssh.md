@@ -10,8 +10,8 @@
   error.
 - `ProxyCommand` expands `%`, so a literal one is `%%`, and is run by the
   user's shell.
-- When a connection ends, ssh prints the reason first and a remark such as
-  `Connection to host closed.` last.
+- When a connection behind a `ProxyCommand` ends, ssh prints the reason first
+  and `Connection closed by UNKNOWN` last.
 - `ServerAliveInterval` times `ServerAliveCountMax` is how long ssh waits for a
   silent server.
 

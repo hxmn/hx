@@ -9,53 +9,49 @@ use tokio::sync::mpsc;
 use super::packet::FlowKey;
 use super::reply;
 use super::socket::Flow;
-use crate::activity::{Connection, State as Progress};
+use crate::activity::{Connection, ConnectionState};
 use crate::mux::{Mux, Stream};
-use crate::proto::{Connect, FRAME_HEADER, MAX_FRAME, Target, read_frame, write_end};
+use crate::protocol::{ConnectResult, FRAME_HEADER, MAX_FRAME, Target, read_frame, write_end};
 use crate::relay::write_frame;
-use crate::stats::Counters;
+use crate::statistics::Counters;
 
-/// Chunks that may wait between the socket and the stream.
-const CHUNKS: usize = 4;
+const PIECE_QUEUE: usize = 4;
 
-/// A piece of a connection's data, or its regular end. A channel that closes
-/// without `End` means that the connection broke.
 enum Piece {
-    Data(Vec<u8>),
+    Frame(Vec<u8>),
     End,
 }
 
 /// Everything a connection needs besides its own packets.
 #[derive(Clone)]
-pub struct Context {
+pub struct FlowContext {
     pub mux: Mux,
-    pub out: mpsc::Sender<Vec<u8>>,
+    pub to_tun: mpsc::Sender<Vec<u8>>,
     pub counters: Arc<Counters>,
     pub connection: Arc<Connection>,
 }
 
 /// Carries the connection that `syn` opens until it ends.
-pub async fn run(
+pub async fn run_flow(
     key: FlowKey,
     target: Target,
     syn: Vec<u8>,
     seed: u64,
     mut packets: mpsc::Receiver<Vec<u8>>,
-    context: Context,
+    context: FlowContext,
 ) {
     let Ok(mut flow) = Flow::new(key, syn.clone(), seed) else {
         return;
     };
-    let connecting = connect(&context.mux, target);
+    let connecting = open_stream(&context.mux, target);
     tokio::pin!(connecting);
     let result = loop {
         tokio::select! {
             result = &mut connecting => break result,
             packet = packets.recv() => {
                 let Some(packet) = packet else { return };
-                flow.take(packet, &mut packets);
+                flow.take_packets(packet, &mut packets);
                 flow.poll();
-                // The program gave up: its RST has put the socket back.
                 if flow.socket().state() != State::SynReceived {
                     return;
                 }
@@ -63,30 +59,30 @@ pub async fn run(
         }
     };
     let answer = match result {
-        Ok((Connect::Connected, stream)) => {
-            context.connection.set(Progress::Open);
+        Ok((ConnectResult::Connected, stream)) => {
+            context.connection.set_state(ConnectionState::Open);
             carry(flow, stream, packets, &context).await;
             return;
         }
-        Ok((Connect::Refused, _)) => {
-            context.connection.set(Progress::Refused);
+        Ok((ConnectResult::Refused, _)) => {
+            context.connection.set_state(ConnectionState::Refused);
             reply::tcp_reset(&syn)
         }
-        Ok((Connect::Unreachable, _)) => {
-            context.connection.set(Progress::Unreachable);
+        Ok((ConnectResult::Unreachable, _)) => {
+            context.connection.set_state(ConnectionState::Unreachable);
             reply::host_unreachable(&syn)
         }
         Err(_) => reply::tcp_reset(&syn),
     };
     if let Some(answer) = answer {
-        let _ = context.out.send(answer).await;
+        let _ = context.to_tun.send(answer).await;
     }
 }
 
-async fn connect(mux: &Mux, target: Target) -> io::Result<(Connect, Stream)> {
+async fn open_stream(mux: &Mux, target: Target) -> io::Result<(ConnectResult, Stream)> {
     use tokio::io::AsyncReadExt;
     let mut stream = mux.open(target).await?;
-    let answer = Connect::from_byte(stream.read_u8().await?)?;
+    let answer = ConnectResult::from_byte(stream.read_u8().await?)?;
     Ok((answer, stream))
 }
 
@@ -94,16 +90,15 @@ async fn carry(
     mut flow: Flow,
     stream: Stream,
     mut packets: mpsc::Receiver<Vec<u8>>,
-    context: &Context,
+    context: &FlowContext,
 ) {
     let (reader, writer) = tokio::io::split(stream);
-    let (up, up_queue) = mpsc::channel(CHUNKS);
-    let (down_queue, mut down) = mpsc::channel(CHUNKS);
+    let (up, up_queue) = mpsc::channel(PIECE_QUEUE);
+    let (down_queue, mut down) = mpsc::channel(PIECE_QUEUE);
     tokio::spawn(write_stream(writer, up_queue));
     let reading = tokio::spawn(read_stream(reader, down_queue));
     let (counters, connection) = (&context.counters, &context.connection);
 
-    // Data for the program that did not fit into the socket yet.
     let mut rest: Option<(Vec<u8>, usize)> = None;
     let mut up_ended = false;
     let mut down_ended = false;
@@ -111,11 +106,9 @@ async fn carry(
     loop {
         flow.poll();
 
-        // From the program to the stream.
         let mut up_full = false;
         let socket = flow.socket();
         while !up_ended && (socket.can_recv() || !socket.may_recv()) {
-            // Before the handshake is over nothing can be received either.
             if socket.state() == State::SynReceived || socket.state() == State::Closed {
                 break;
             }
@@ -136,10 +129,9 @@ async fn carry(
             frame.truncate(FRAME_HEADER + len);
             Counters::add(&counters.up, len);
             Counters::add(&connection.up, len);
-            permit.send(Piece::Data(frame));
+            permit.send(Piece::Frame(frame));
         }
 
-        // From the stream to the program.
         if let Some((data, sent)) = &mut rest {
             *sent += socket.send_slice(&data[*sent..]).unwrap_or(0);
             if *sent == data.len() {
@@ -150,23 +142,22 @@ async fn carry(
             socket.close();
         }
 
-        // Send what the changes above allow: data, window updates, a FIN.
         flow.poll();
-        flow.send_packets(&context.out).await;
+        flow.send_packets(&context.to_tun).await;
         let state = flow.socket().state();
         if matches!(state, State::Closed | State::TimeWait | State::Listen) {
             break;
         }
 
-        let delay = flow.delay();
+        let delay = flow.poll_delay();
         tokio::select! {
             packet = packets.recv() => {
                 let Some(packet) = packet else { break };
-                flow.take(packet, &mut packets);
+                flow.take_packets(packet, &mut packets);
             }
             _ = up.reserve(), if up_full => {}
             piece = down.recv(), if rest.is_none() && !down_ended => match piece {
-                Some(Piece::Data(data)) => {
+                Some(Piece::Frame(data)) => {
                     Counters::add(&counters.down, data.len());
                     Counters::add(&connection.down, data.len());
                     rest = Some((data, 0));
@@ -175,22 +166,21 @@ async fn carry(
                 None => {
                     flow.socket().abort();
                     flow.poll();
-                    flow.send_packets(&context.out).await;
+                    flow.send_packets(&context.to_tun).await;
                     break;
                 }
             },
             () = tokio::time::sleep(delay) => {}
         }
     }
-    // If the program broke the connection, `End` was not sent, and closing
-    // the channel without it makes the writer reset the stream.
+    // Without an end frame the other side sees a broken connection: docs/specs/shuttle-protocol.md
     reading.abort();
 }
 
 async fn write_stream(mut stream: tokio::io::WriteHalf<Stream>, mut queue: mpsc::Receiver<Piece>) {
     while let Some(piece) = queue.recv().await {
         let result = match piece {
-            Piece::Data(mut frame) => write_frame(&mut stream, &mut frame).await,
+            Piece::Frame(mut frame) => write_frame(&mut stream, &mut frame).await,
             Piece::End => write_end(&mut stream).await,
         };
         if result.is_err() {
@@ -203,7 +193,7 @@ async fn read_stream(mut stream: tokio::io::ReadHalf<Stream>, queue: mpsc::Sende
     loop {
         let mut data = Vec::new();
         let piece = match read_frame(&mut stream, &mut data).await {
-            Ok(Some(())) => Piece::Data(data),
+            Ok(Some(())) => Piece::Frame(data),
             Ok(None) => Piece::End,
             Err(_) => return,
         };

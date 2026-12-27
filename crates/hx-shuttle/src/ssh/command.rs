@@ -24,7 +24,7 @@ pub struct SshCommand<'a> {
     /// Never ask for a password or anything else.
     pub batch: bool,
     /// See [`super::config::SshConfig::known`].
-    pub newer: &'a [&'static str],
+    pub newer_options: &'a [&'static str],
     /// What runs on the server.
     pub remote: &'a str,
 }
@@ -42,13 +42,13 @@ impl SshCommand<'_> {
             "PermitLocalCommand=no".into(),
             "RemoteCommand=none".into(),
             format!("ServerAliveInterval={ALIVE_INTERVAL}"),
-            // ssh must not give up before the watchdog does.
+            // ssh must not give up before the watchdog: docs/adrs/0010-shuttle-server-helper-and-transport.md
             format!("ServerAliveCountMax={count}"),
         ];
         if self.batch {
             options.push("BatchMode=yes".into());
         }
-        options.extend(self.newer.iter().map(ToString::to_string));
+        options.extend(self.newer_options.iter().map(ToString::to_string));
         let mut arguments = vec!["-T".to_string()];
         for option in options {
             arguments.extend(["-o".into(), option]);
@@ -64,7 +64,7 @@ impl SshCommand<'_> {
         Ok(arguments)
     }
 
-    /// ssh expands `%` and hands the rest to the user's shell.
+    // ssh expands % and hands the rest to a shell: docs/specs/ssh.md
     fn proxy_command(&self) -> Result<String, String> {
         let hx = self
             .hx
@@ -91,7 +91,7 @@ mod tests {
             tun: None,
             dead_after: Duration::from_secs(15),
             batch: false,
-            newer: &[],
+            newer_options: &[],
             remote: "true",
         };
         change(&mut command);
@@ -122,7 +122,7 @@ mod tests {
             command.batch = true;
             command.tun = Some("utun9");
             command.dead_after = Duration::from_secs(61);
-            command.newer = &["StdinNull=no"];
+            command.newer_options = &["StdinNull=no"];
         })
         .unwrap()
         .join(" ");

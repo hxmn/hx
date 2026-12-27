@@ -7,8 +7,8 @@ use tokio::net::unix::pipe::{Receiver, Sender};
 
 use crate::fd;
 
-/// macOS puts the address family in front of every packet.
-const HEADER: usize = if cfg!(target_os = "macos") { 4 } else { 0 };
+// macOS puts the address family in front of every packet: docs/specs/macos.md
+const HEADER_SIZE: usize = if cfg!(target_os = "macos") { 4 } else { 0 };
 
 pub struct Tun {
     from_programs: Receiver,
@@ -19,33 +19,36 @@ impl Tun {
     /// Must be called inside a tokio runtime.
     pub fn new(fd: OwnedFd) -> io::Result<Self> {
         Ok(Self {
-            to_programs: fd::writer(fd.try_clone()?)?,
-            from_programs: fd::reader(fd)?,
+            to_programs: fd::into_writer(fd.try_clone()?)?,
+            from_programs: fd::into_reader(fd)?,
         })
     }
 
     /// Reads one packet and returns its length.
     pub async fn read(&self, packet: &mut [u8]) -> io::Result<usize> {
-        let mut header = [0; HEADER];
+        let mut header = [0; HEADER_SIZE];
         loop {
             self.from_programs.readable().await?;
             let mut buffers = [IoSliceMut::new(&mut header), IoSliceMut::new(packet)];
             match self
                 .from_programs
-                .try_read_vectored(&mut buffers[skipped()..])
+                .try_read_vectored(&mut buffers[skipped_buffers()..])
             {
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
-                result => return Ok(result?.saturating_sub(HEADER)),
+                result => return Ok(result?.saturating_sub(HEADER_SIZE)),
             }
         }
     }
 
     pub async fn write(&self, packet: &[u8]) -> io::Result<()> {
-        let header = family(packet);
+        let header = family_header(packet);
         let buffers = [IoSlice::new(&header), IoSlice::new(packet)];
         loop {
             self.to_programs.writable().await?;
-            match self.to_programs.try_write_vectored(&buffers[skipped()..]) {
+            match self
+                .to_programs
+                .try_write_vectored(&buffers[skipped_buffers()..])
+            {
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
                 result => return result.map(|_| ()),
             }
@@ -53,13 +56,11 @@ impl Tun {
     }
 }
 
-/// How many of the two buffers to leave out: Linux has no header.
-fn skipped() -> usize {
-    usize::from(HEADER == 0)
+fn skipped_buffers() -> usize {
+    usize::from(HEADER_SIZE == 0)
 }
 
-/// `AF_INET` or `AF_INET6` of macOS, in network byte order.
-fn family(packet: &[u8]) -> [u8; 4] {
+fn family_header(packet: &[u8]) -> [u8; 4] {
     let version = packet.first().map_or(4, |byte| byte >> 4);
     [0, 0, 0, if version == 6 { 30 } else { 2 }]
 }
@@ -70,7 +71,7 @@ mod tests {
 
     #[test]
     fn the_header_names_the_family() {
-        assert_eq!(family(&[0x45]), [0, 0, 0, 2]);
-        assert_eq!(family(&[0x60]), [0, 0, 0, 30]);
+        assert_eq!(family_header(&[0x45]), [0, 0, 0, 2]);
+        assert_eq!(family_header(&[0x60]), [0, 0, 0, 30]);
     }
 }

@@ -1,6 +1,5 @@
-//! What programs do with the tunnel: their connections and DNS lookups, for
-//! whoever shows them. Only the latest are kept, and only in memory: they
-//! tell where the user has been.
+//! What programs do with the tunnel: their latest connections and DNS lookups.
+//! They tell where the user has been, so never store them.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddrV4};
@@ -8,24 +7,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::choice::Transport;
 use crate::net::packet::FlowKey;
+use crate::transport::Transport;
 
-/// How long a connection is still reported after its end, so that short and
-/// refused ones can be seen.
-const ENDED_FOR: Duration = Duration::from_secs(5);
+const MAX_ENDED_AGE: Duration = Duration::from_secs(5);
 
-/// Ended connections kept at most.
 const MAX_ENDED: usize = 100;
 
 const MAX_LOOKUPS: usize = 100;
 
-/// Addresses whose names are remembered. Programs and the system cache
-/// answers, so a name may be needed long after its lookup.
 const MAX_NAMES: usize = 10_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
+pub enum ConnectionState {
     /// The server has not reached the target yet.
     Connecting,
     Open,
@@ -42,18 +36,18 @@ pub struct Connection {
     name: Option<String>,
     via: Transport,
     start: Instant,
-    state: Mutex<State>,
+    state: Mutex<ConnectionState>,
     pub up: AtomicU64,
     pub down: AtomicU64,
 }
 
 impl Connection {
-    pub fn set(&self, state: State) {
+    pub fn set_state(&self, state: ConnectionState) {
         *lock(&self.state) = state;
     }
 
-    fn info(&self) -> ConnectionInfo {
-        ConnectionInfo {
+    fn snapshot(&self) -> ConnectionSnapshot {
+        ConnectionSnapshot {
             id: self.id,
             port: self.key.program.port(),
             target: self.key.target,
@@ -69,7 +63,7 @@ impl Connection {
 
 /// A connection at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConnectionInfo {
+pub struct ConnectionSnapshot {
     /// Grows with every connection.
     pub id: u64,
     /// The port of the program.
@@ -79,7 +73,7 @@ pub struct ConnectionInfo {
     /// share the address, so this is a good guess.
     pub name: Option<String>,
     pub via: Transport,
-    pub state: State,
+    pub state: ConnectionState,
     pub age: Duration,
     /// Payload bytes from the program.
     pub up: u64,
@@ -88,7 +82,7 @@ pub struct ConnectionInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Answer {
+pub enum DnsAnswer {
     Addresses(Vec<IpAddr>),
     /// Records without an address, and how many. There may be none.
     Records(u16),
@@ -104,8 +98,8 @@ pub enum Answer {
 pub struct Lookup {
     pub name: String,
     /// The type of record, such as `AAAA`.
-    pub kind: String,
-    pub answer: Answer,
+    pub record_type: String,
+    pub answer: DnsAnswer,
     pub took: Duration,
     /// When it was over.
     pub end: Instant,
@@ -114,15 +108,15 @@ pub struct Lookup {
 /// Everything there is to show, the oldest first.
 #[derive(Debug, Default)]
 pub struct Snapshot {
-    pub connections: Vec<ConnectionInfo>,
+    pub connections: Vec<ConnectionSnapshot>,
     pub lookups: Vec<Lookup>,
 }
 
 #[derive(Debug, Default)]
-pub struct Activity(Mutex<Book>);
+pub struct Activity(Mutex<Records>);
 
 #[derive(Debug, Default)]
-struct Book {
+struct Records {
     next: u64,
     connections: BTreeMap<u64, Arc<Connection>>,
     ended: VecDeque<(Instant, Arc<Connection>)>,
@@ -139,7 +133,7 @@ impl Activity {
             name: book.names.get(key.target.ip()).cloned(),
             via,
             start: Instant::now(),
-            state: Mutex::new(State::Connecting),
+            state: Mutex::new(ConnectionState::Connecting),
             up: AtomicU64::new(0),
             down: AtomicU64::new(0),
         });
@@ -152,8 +146,8 @@ impl Activity {
     pub fn close(&self, connection: &Connection) {
         {
             let mut state = lock(&connection.state);
-            if matches!(*state, State::Connecting | State::Open) {
-                *state = State::Closed;
+            if matches!(*state, ConnectionState::Connecting | ConnectionState::Open) {
+                *state = ConnectionState::Closed;
             }
         }
         let mut book = lock(&self.0);
@@ -165,11 +159,10 @@ impl Activity {
         }
     }
 
-    pub fn looked_up(&self, lookup: Lookup) {
+    pub fn add_lookup(&self, lookup: Lookup) {
         let mut book = lock(&self.0);
-        if let Answer::Addresses(addresses) = &lookup.answer {
+        if let DnsAnswer::Addresses(addresses) = &lookup.answer {
             if book.names.len() + addresses.len() > MAX_NAMES {
-                // Rare, and the names in use are soon looked up again.
                 book.names.clear();
             }
             for address in addresses {
@@ -186,11 +179,11 @@ impl Activity {
 
     pub fn snapshot(&self) -> Snapshot {
         let mut book = lock(&self.0);
-        book.ended.retain(|(end, _)| end.elapsed() < ENDED_FOR);
+        book.ended.retain(|(end, _)| end.elapsed() < MAX_ENDED_AGE);
         let ended = book.ended.iter().map(|(_, connection)| connection);
-        let mut connections: Vec<ConnectionInfo> = ended
+        let mut connections: Vec<ConnectionSnapshot> = ended
             .chain(book.connections.values())
-            .map(|connection| connection.info())
+            .map(|connection| connection.snapshot())
             .collect();
         connections.sort_by_key(|connection| connection.id);
         Snapshot {
@@ -200,7 +193,7 @@ impl Activity {
     }
 }
 
-/// A panic elsewhere is no reason to stop the tunnel.
+// A panic of the display must not stop the tunnel: docs/adrs/0009-shuttle-tunnel-and-lock.md
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -219,8 +212,8 @@ mod tests {
     fn lookup(name: &str, addresses: &[&str]) -> Lookup {
         Lookup {
             name: name.into(),
-            kind: "A".into(),
-            answer: Answer::Addresses(addresses.iter().map(|ip| ip.parse().unwrap()).collect()),
+            record_type: "A".into(),
+            answer: DnsAnswer::Addresses(addresses.iter().map(|ip| ip.parse().unwrap()).collect()),
             took: Duration::ZERO,
             end: Instant::now(),
         }
@@ -229,8 +222,8 @@ mod tests {
     #[test]
     fn connections_have_the_name_that_led_to_them() {
         let activity = Activity::default();
-        activity.looked_up(lookup("one.example", &["192.0.2.1", "192.0.2.2"]));
-        activity.looked_up(lookup("two.example", &["192.0.2.2", "2001:db8::1"]));
+        activity.add_lookup(lookup("one.example", &["192.0.2.1", "192.0.2.2"]));
+        activity.add_lookup(lookup("two.example", &["192.0.2.2", "2001:db8::1"]));
         for target in ["192.0.2.1:443", "192.0.2.2:443", "192.0.2.3:443"] {
             activity.open(key(target), Transport::Ssh);
         }
@@ -250,8 +243,8 @@ mod tests {
         let refused = activity.open(key("192.0.2.1:443"), Transport::Ssh);
         let closed = activity.open(key("192.0.2.1:443"), Transport::Quic);
         let _open = activity.open(key("192.0.2.1:443"), Transport::Quic);
-        refused.set(State::Refused);
-        closed.set(State::Open);
+        refused.set_state(ConnectionState::Refused);
+        closed.set_state(ConnectionState::Open);
         activity.close(&closed);
         activity.close(&refused);
         let states: Vec<_> = activity
@@ -260,17 +253,24 @@ mod tests {
             .iter()
             .map(|connection| connection.state)
             .collect();
-        assert_eq!(states, [State::Refused, State::Closed, State::Connecting]);
+        assert_eq!(
+            states,
+            [
+                ConnectionState::Refused,
+                ConnectionState::Closed,
+                ConnectionState::Connecting
+            ]
+        );
     }
 
     #[test]
-    fn memory_is_bounded() {
+    fn old_connections_and_lookups_are_forgotten() {
         let activity = Activity::default();
         for n in 0..(MAX_NAMES as u32 + 10) {
             let connection = activity.open(key("192.0.2.1:443"), Transport::Ssh);
             activity.close(&connection);
             let address = Ipv4Addr::from(n).to_string();
-            activity.looked_up(lookup("example.com", &[&address]));
+            activity.add_lookup(lookup("example.com", &[&address]));
         }
         let book = lock(&activity.0);
         assert!(book.connections.is_empty());

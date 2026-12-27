@@ -1,5 +1,4 @@
-//! `hx shuttle`: checks what can be checked, then runs the session of plan
-//! US-04.
+//! `hx shuttle`: checks what can be checked, then runs the session.
 
 pub mod hidden;
 mod live;
@@ -14,13 +13,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use hx_shuttle::fast::Fast;
-use hx_shuttle::fetch::{Source, tool_dirs};
-use hx_shuttle::link::Server;
-use hx_shuttle::preflight::{self, Previous};
-use hx_shuttle::session::Options;
+use hx_shuttle::fast_path::FastPathPort;
+use hx_shuttle::fetch::{BinarySource, tool_dirs};
+use hx_shuttle::link::LinkSettings;
+use hx_shuttle::preflight::{self, PreviousRun};
+use hx_shuttle::session::SessionOptions;
 use hx_shuttle::ssh::Destination;
-use hx_shuttle::{ShuttleConfig, config, root};
+use hx_shuttle::{ShuttleConfig, config, root_helper};
 use hx_shuttle_root::device::SAMPLE_NAME;
 use hx_shuttle_root::journal::Journal;
 use hx_shuttle_root::lock::{Os, TunDevice, describe};
@@ -34,7 +33,7 @@ use crate::config::Config;
 use crate::ui::mode::all_terminals;
 
 pub fn run(args: &ShuttleArgs, config: &Config) -> anyhow::Result<ExitCode> {
-    if preflight::under_sudo() {
+    if preflight::is_under_sudo() {
         usage_error("run hx shuttle without sudo: it asks for sudo when it needs it");
     }
     let hx = env::current_exe()?;
@@ -43,17 +42,17 @@ pub fn run(args: &ShuttleArgs, config: &Config) -> anyhow::Result<ExitCode> {
     if args.unlock {
         return unlock(&runtime, &hx, interactive);
     }
-    start(args, &config.shuttle, &runtime, hx, interactive).map_err(anyhow::Error::msg)
+    start_session(args, &config.shuttle, &runtime, hx, interactive).map_err(anyhow::Error::msg)
 }
 
 fn unlock(runtime: &Runtime, hx: &Path, interactive: bool) -> anyhow::Result<ExitCode> {
-    match preflight::previous(&Journal::default(), "")? {
-        Previous::Nothing => println!("Nothing to unlock."),
-        Previous::Running => anyhow::bail!("hx shuttle is running: quit it instead"),
-        Previous::Resume(_) | Previous::Other(_) => {
+    match preflight::read_previous_run(&Journal::default(), "")? {
+        PreviousRun::Nothing => println!("Nothing to unlock."),
+        PreviousRun::Running => anyhow::bail!("hx shuttle is running: quit it instead"),
+        PreviousRun::Resume(_) | PreviousRun::Other(_) => {
             require_sudo(runtime, interactive);
             runtime
-                .block_on(root::unlock(hx, interactive))
+                .block_on(root_helper::unlock(hx, interactive))
                 .map_err(anyhow::Error::msg)?;
             println!("Unlocked: the network is as before.");
         }
@@ -61,14 +60,13 @@ fn unlock(runtime: &Runtime, hx: &Path, interactive: bool) -> anyhow::Result<Exi
     Ok(ExitCode::SUCCESS)
 }
 
-/// Without a terminal nothing may ask, so `sudo` must work without asking.
 fn require_sudo(runtime: &Runtime, interactive: bool) {
-    if !interactive && !runtime.block_on(root::sudo_is_free()) {
+    if !interactive && !runtime.block_on(root_helper::is_sudo_free()) {
         usage_error("sudo would ask for a password: run hx shuttle in a terminal");
     }
 }
 
-fn start(
+fn start_session(
     args: &ShuttleArgs,
     config: &ShuttleConfig,
     runtime: &Runtime,
@@ -77,7 +75,6 @@ fn start(
 ) -> Result<ExitCode, String> {
     let destination = destination(args, config)?;
     let mut policy = Policy {
-        // Replaced by the pinned address below.
         server: SocketAddrV4::new([0, 0, 0, 0].into(), 0),
         lan: args.lan || config.lan,
         exclude: [&args.exclude[..], &config.exclude].concat(),
@@ -95,27 +92,28 @@ fn start(
                     .skip(1)
                     .map(|arg| arg.to_string_lossy().into_owned())
                     .collect();
-                usage_error(&refusal::message(&cut, &args, &destination))
+                usage_error(&refusal::refusal_text(&cut, &args, &destination))
             },
         );
-        let previous = preflight::previous(&Journal::default(), &destination.to_string());
+        let previous = preflight::read_previous_run(&Journal::default(), &destination.to_string());
         match previous.map_err(|err| format!("cannot read what an earlier run left: {err}"))? {
-            Previous::Nothing => {}
-            Previous::Resume(server) => pinned = Some(server),
-            Previous::Other(host) => usage_error(&format!(
+            PreviousRun::Nothing => {}
+            PreviousRun::Resume(server) => pinned = Some(server),
+            PreviousRun::Other(host) => usage_error(&format!(
                 "a crashed run left this machine locked for {host}: run hx shuttle --unlock first"
             )),
-            Previous::Running => return Err("hx shuttle is already running".into()),
+            PreviousRun::Running => return Err("hx shuttle is already running".into()),
         }
         require_sudo(runtime, interactive);
     }
 
-    let ssh = preflight::ssh_config(&destination)?.unwrap_or_else(|message| usage_error(&message));
+    let ssh =
+        preflight::read_ssh_config(&destination)?.unwrap_or_else(|message| usage_error(&message));
     policy.server = match pinned {
-        // There is no DNS under the old lock, and only this address answers.
+        // Only the pinned address answers under the old lock: docs/adrs/0009-shuttle-tunnel-and-lock.md
         Some(server) => server,
         None => {
-            let server = preflight::resolve(&ssh)?;
+            let server = preflight::resolve_server(&ssh)?;
             preflight::check_route(&mut RealSystem, *server.ip())?;
             server
         }
@@ -126,7 +124,7 @@ fn start(
     let openings = Openings::new(&policy, &networks);
     if policy.lan {
         for net in networks_kept_closed(&networks) {
-            plain::note(&format!("{net} is not a private network and stays blocked"));
+            plain::print_note(&format!("{net} is not a private network and stays blocked"));
         }
     }
     if args.dry_run {
@@ -150,17 +148,17 @@ fn start(
 
     let home = env::var_os("HOME");
     let tui = interactive && !args.no_tui;
-    let options = Options {
-        server: Server {
-            source: Source {
+    let options = SessionOptions {
+        server: LinkSettings {
+            source: BinarySource {
                 version: env!("CARGO_PKG_VERSION").into(),
                 given: args.server_binary.clone(),
                 hx: hx.clone(),
-                cache: hx_core::dirs::cache_dir(
+                cache_dir: hx_core::dirs::cache_dir(
                     env::var_os("XDG_CACHE_HOME").as_deref(),
                     home.as_deref().map(OsStr::new),
                 ),
-                tools: tool_dirs(),
+                tool_dirs: tool_dirs(),
             },
             destination,
             address: policy.server,
@@ -170,22 +168,21 @@ fn start(
                 .dead_after
                 .or(config.dead_after)
                 .unwrap_or(config::DEFAULT_DEAD_AFTER),
-            newer_options: ssh.known,
+            newer_options: ssh.known_options,
             binary: None,
         },
         policy,
         exec: args.exec.clone(),
-        // It would be written over the screen.
         exec_output: !tui,
-        fast: match (args.transport, args.udp_port) {
-            (TransportArg::Ssh, _) => Fast::Off,
-            (TransportArg::Auto, None) => Fast::AnyPort,
-            (TransportArg::Auto, Some(port)) => Fast::Port(port),
+        fast_path: match (args.transport, args.udp_port) {
+            (TransportArg::Ssh, _) => FastPathPort::Off,
+            (TransportArg::Auto, None) => FastPathPort::AnyPort,
+            (TransportArg::Auto, Some(port)) => FastPathPort::Port(port),
         },
         interactive,
         counters: Arc::default(),
     };
-    runtime.block_on(live::tunnel(options, tui))
+    runtime.block_on(live::run_tunnel(options, tui))
 }
 
 fn destination(args: &ShuttleArgs, config: &ShuttleConfig) -> Result<Destination, String> {

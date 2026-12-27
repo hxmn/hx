@@ -11,17 +11,14 @@ use tokio::net::{TcpStream, UdpSocket};
 use tokio::time::timeout;
 
 use crate::mux::{self, Stream};
-use crate::proto::{ACCEPTED, Connect, Target};
+use crate::protocol::{ACCEPTED, ConnectResult, Target};
 use crate::relay::relay;
 
-mod fast;
+mod fast_path;
 
-/// How long one resolver may take before the next one is asked.
 const DNS_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// The client pings every second. Longer silence means that it is gone and
-/// sshd has not noticed.
-const CLIENT_SILENCE: Duration = Duration::from_secs(120);
+const MAX_CLIENT_SILENCE: Duration = Duration::from_secs(120);
 
 /// The resolvers the server asks: `dns`, or those of `resolv.conf`.
 pub fn resolvers(dns: Option<IpAddr>, resolv_conf: &str) -> Vec<SocketAddr> {
@@ -35,7 +32,7 @@ pub fn resolvers(dns: Option<IpAddr>, resolv_conf: &str) -> Vec<SocketAddr> {
                     (words.next() == Some("nameserver")).then(|| words.next()?.parse().ok())?
                 })
                 .collect();
-            // resolv.conf(5): without an entry it is the local machine.
+            // Without an entry it is the local machine: docs/specs/linux.md
             if listed.is_empty() {
                 vec![Ipv4Addr::LOCALHOST.into()]
             } else {
@@ -57,8 +54,7 @@ where
         let resolvers = Arc::clone(&resolvers);
         let gone = gone.clone();
         tokio::spawn(async move {
-            // An error concerns this stream only and ends it.
-            let _ = handle(stream, &resolvers, &gone).await;
+            let _ = on_stream(stream, &resolvers, &gone).await;
         });
     };
     tokio::select! {
@@ -67,7 +63,7 @@ where
     }
 }
 
-async fn handle(
+async fn on_stream(
     mut stream: Stream,
     resolvers: &Arc<[SocketAddr]>,
     gone: &tokio::sync::mpsc::Sender<()>,
@@ -82,23 +78,26 @@ async fn handle(
             }
             Ok(())
         }
-        Target::FastPath => fast::offer(stream, resolvers).await,
-        target => reach(stream, target, resolvers).await,
+        Target::FastPath => fast_path::offer_fast_path(stream, resolvers).await,
+        target => join_target(stream, target, resolvers).await,
     }
 }
 
-/// Joins the stream to what it leads to, whichever way it came.
-async fn reach(mut stream: Stream, target: Target, resolvers: &[SocketAddr]) -> io::Result<()> {
+async fn join_target(
+    mut stream: Stream,
+    target: Target,
+    resolvers: &[SocketAddr],
+) -> io::Result<()> {
     match target {
-        // Only the connection inside ssh is in charge.
+        // Only the ssh connection is in charge: docs/adrs/0010-shuttle-server-helper-and-transport.md
         Target::Control | Target::FastPath => Err(io::ErrorKind::InvalidInput.into()),
-        Target::Tcp(address) => connect(stream, &[address.into()]).await,
-        Target::DnsTcp => connect(stream, resolvers).await,
+        Target::Tcp(address) => join_tcp(stream, &[address.into()]).await,
+        Target::DnsTcp => join_tcp(stream, resolvers).await,
         Target::DnsQuery => {
             let len = stream.read_u16().await?;
             let mut query = vec![0; len.into()];
             stream.read_exact(&mut query).await?;
-            let answer = ask(&query, resolvers).await.unwrap_or_default();
+            let answer = ask_resolvers(&query, resolvers).await.unwrap_or_default();
             stream.write_u16(answer.len() as u16).await?;
             stream.write_all(&answer).await?;
             stream.shutdown().await
@@ -106,10 +105,9 @@ async fn reach(mut stream: Stream, target: Target, resolvers: &[SocketAddr]) -> 
     }
 }
 
-/// Echoes pings. Returns `true` when the client has gone silent.
 async fn echo_pings(stream: &mut Stream) -> bool {
     loop {
-        match timeout(CLIENT_SILENCE, stream.read_u32()).await {
+        match timeout(MAX_CLIENT_SILENCE, stream.read_u32()).await {
             Ok(Ok(number)) => {
                 if stream.write_u32(number).await.is_err() || stream.flush().await.is_err() {
                     return false;
@@ -121,12 +119,12 @@ async fn echo_pings(stream: &mut Stream) -> bool {
     }
 }
 
-async fn connect(mut stream: Stream, addresses: &[SocketAddr]) -> io::Result<()> {
+async fn join_tcp(mut stream: Stream, addresses: &[SocketAddr]) -> io::Result<()> {
     let result = TcpStream::connect(addresses).await;
     let answer = match &result {
-        Ok(_) => Connect::Connected,
-        Err(err) if err.kind() == io::ErrorKind::ConnectionRefused => Connect::Refused,
-        Err(_) => Connect::Unreachable,
+        Ok(_) => ConnectResult::Connected,
+        Err(err) if err.kind() == io::ErrorKind::ConnectionRefused => ConnectResult::Refused,
+        Err(_) => ConnectResult::Unreachable,
     };
     stream.write_u8(answer.to_byte()).await?;
     stream.flush().await?;
@@ -137,12 +135,10 @@ async fn connect(mut stream: Stream, addresses: &[SocketAddr]) -> io::Result<()>
     Ok(())
 }
 
-/// Asks each resolver in turn. A truncated answer is passed on as it is: the
-/// program then repeats the query over TCP.
-async fn ask(query: &[u8], resolvers: &[SocketAddr]) -> io::Result<Vec<u8>> {
+async fn ask_resolvers(query: &[u8], resolvers: &[SocketAddr]) -> io::Result<Vec<u8>> {
     let mut last = io::Error::from(io::ErrorKind::NotFound);
     for resolver in resolvers {
-        match timeout(DNS_TIMEOUT, ask_one(query, *resolver)).await {
+        match timeout(DNS_TIMEOUT, ask_resolver(query, *resolver)).await {
             Ok(Ok(answer)) => return Ok(answer),
             Ok(Err(err)) => last = err,
             Err(_) => last = io::ErrorKind::TimedOut.into(),
@@ -151,7 +147,7 @@ async fn ask(query: &[u8], resolvers: &[SocketAddr]) -> io::Result<Vec<u8>> {
     Err(last)
 }
 
-async fn ask_one(query: &[u8], resolver: SocketAddr) -> io::Result<Vec<u8>> {
+async fn ask_resolver(query: &[u8], resolver: SocketAddr) -> io::Result<Vec<u8>> {
     let any: IpAddr = match resolver {
         SocketAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
         SocketAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
@@ -162,7 +158,7 @@ async fn ask_one(query: &[u8], resolver: SocketAddr) -> io::Result<Vec<u8>> {
     let mut answer = vec![0; usize::from(u16::MAX)];
     loop {
         let len = socket.recv(&mut answer).await?;
-        // The first two bytes are the query's id.
+        // The first two bytes are the id of the query: docs/specs/ip.md
         if len >= 2 && query.len() >= 2 && answer[..2] == query[..2] {
             answer.truncate(len);
             return Ok(answer);

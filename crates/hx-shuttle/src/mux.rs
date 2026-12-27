@@ -6,9 +6,9 @@ use std::task::{Context, Poll};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-use crate::choice::Transport;
-use crate::proto::{self, Target};
+use crate::protocol::{self, Target};
 use crate::quic::QuicStream;
+use crate::transport::Transport;
 
 mod yamux;
 
@@ -32,12 +32,16 @@ impl Mux {
     pub async fn open(&self, target: Target) -> io::Result<Stream> {
         let mut stream = match self {
             Mux::Ssh(opener) => Stream::Ssh(opener.open().await?),
-            Mux::Quic(connection) => {
-                Stream::Quic(connection.open_bi().await.map_err(|_| closed())?.into())
-            }
+            Mux::Quic(connection) => Stream::Quic(
+                connection
+                    .open_bi()
+                    .await
+                    .map_err(|_| closed_error())?
+                    .into(),
+            ),
         };
         target.write(&mut stream).await?;
-        proto::read_accepted(&mut stream).await?;
+        protocol::read_accepted(&mut stream).await?;
         Ok(stream)
     }
 
@@ -49,9 +53,9 @@ impl Mux {
     }
 
     /// Waits until the connection under the streams is gone.
-    pub async fn closed(&self) {
+    pub async fn wait_for_close(&self) {
         match self {
-            Mux::Ssh(opener) => opener.closed().await,
+            Mux::Ssh(opener) => opener.wait_for_close().await,
             Mux::Quic(connection) => {
                 connection.closed().await;
             }
@@ -59,7 +63,7 @@ impl Mux {
     }
 }
 
-fn closed() -> io::Error {
+fn closed_error() -> io::Error {
     io::Error::new(io::ErrorKind::ConnectionAborted, "the tunnel is closed")
 }
 

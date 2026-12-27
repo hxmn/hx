@@ -17,15 +17,12 @@ use tokio::net::UnixListener;
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
-/// How long undoing may take.
 const STOP_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// ssh may have asked for the server's password just before, and a bare
-/// "Password:" would look like the same question again. As a variable, since
-/// a `sudo` that does not know it ignores it.
-const PROMPT: (&str, &str) = ("SUDO_PROMPT", "sudo password for this computer: ");
+// A variable is ignored by a sudo that does not know it: docs/specs/ssh.md
+const SUDO_PROMPT: (&str, &str) = ("SUDO_PROMPT", "sudo password for this computer: ");
 
-pub struct Root {
+pub struct RootHelper {
     stream: UnixStream,
     notices: mpsc::UnboundedReceiver<Notice>,
 }
@@ -38,10 +35,9 @@ pub struct Locked {
     pub notes: Vec<String>,
 }
 
-/// `sudo`, which never asks if `ask` is false.
-fn sudo(ask: bool) -> Command {
+fn sudo_command(ask: bool) -> Command {
     let mut command = Command::new("sudo");
-    command.env(PROMPT.0, PROMPT.1);
+    command.env(SUDO_PROMPT.0, SUDO_PROMPT.1);
     if !ask {
         command.arg("-n");
     }
@@ -49,8 +45,8 @@ fn sudo(ask: bool) -> Command {
 }
 
 /// Whether `sudo` works without asking.
-pub async fn sudo_is_free() -> bool {
-    let status = sudo(false)
+pub async fn is_sudo_free() -> bool {
+    let status = sudo_command(false)
         .arg("true")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -66,12 +62,12 @@ pub async fn lock(
     host: String,
     policy: Policy,
     ask: bool,
-) -> Result<(Root, Locked), String> {
+) -> Result<(RootHelper, Locked), String> {
     let dir = PrivateDir::new().map_err(|err| format!("cannot make a socket: {err}"))?;
     let socket = dir.0.join("root");
     let listener =
         UnixListener::bind(&socket).map_err(|err| format!("cannot make a socket: {err}"))?;
-    let mut child = sudo(ask)
+    let mut child = sudo_command(ask)
         .arg("--")
         .arg(hx)
         .args([OsStr::new(helper::SUBCOMMAND), socket.as_os_str()])
@@ -81,9 +77,8 @@ pub async fn lock(
     let accepted = tokio::select! {
         accepted = listener.accept() => accepted,
         status = child.wait() => match status {
-            // The helper connects before sudo returns.
             Ok(status) if status.success() => listener.accept().await,
-            status => return Err(failed(status)),
+            status => return Err(failure_reason(status)),
         },
     };
     let (stream, _) = accepted.map_err(|err| err.to_string())?;
@@ -91,7 +86,6 @@ pub async fn lock(
     if peer.uid() != 0 {
         return Err("the root helper does not run as root".into());
     }
-    // sudo ends as soon as the helper stands on its own.
     let _ = child.wait().await;
     let stream = stream.into_std().map_err(|err| err.to_string())?;
     stream
@@ -132,26 +126,25 @@ pub async fn lock(
             }
         }
     });
-    Ok((Root { stream, notices }, locked))
+    Ok((RootHelper { stream, notices }, locked))
 }
 
-fn failed(status: io::Result<ExitStatus>) -> String {
+fn failure_reason(status: io::Result<ExitStatus>) -> String {
     match status {
-        // sudo or the helper has said why.
         Ok(_) => "the root helper did not start".into(),
         Err(err) => format!("sudo: {err}"),
     }
 }
 
-impl Root {
+impl RootHelper {
     /// The next notice, or `None` when the helper is gone.
-    pub async fn notice(&mut self) -> Option<Notice> {
+    pub async fn next_notice(&mut self) -> Option<Notice> {
         self.notices.recv().await
     }
 
     /// Asks for this UDP port of the server to be opened. The answer is a
     /// notice. An error means that the helper is gone.
-    pub fn fast_path(&self, port: Option<u16>) -> io::Result<()> {
+    pub fn request_fast_path(&self, port: Option<u16>) -> io::Result<()> {
         ipc::send(&self.stream, &Request::FastPath(port), None)
     }
 
@@ -179,7 +172,7 @@ impl Root {
 
 /// Runs the helper once more to undo what a crashed run left behind.
 pub async fn unlock(hx: &Path, ask: bool) -> Result<(), String> {
-    let status = sudo(ask)
+    let status = sudo_command(ask)
         .arg("--")
         .arg(hx)
         .args([helper::SUBCOMMAND, helper::UNLOCK])
@@ -192,7 +185,6 @@ pub async fn unlock(hx: &Path, ask: bool) -> Result<(), String> {
     }
 }
 
-/// A new directory that only this user can enter. Removed when dropped.
 struct PrivateDir(PathBuf);
 
 impl PrivateDir {

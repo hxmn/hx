@@ -19,19 +19,19 @@ pub enum Health {
 #[derive(Debug, Clone)]
 pub struct Watchdog {
     dead_after: Duration,
-    shown: Health,
+    health: Health,
 }
 
 impl Watchdog {
     pub fn new(dead_after: Duration) -> Self {
         Self {
             dead_after,
-            shown: Health::Good,
+            health: Health::Good,
         }
     }
 
     /// The new health, if it has changed.
-    pub fn look(&mut self, silence: Duration) -> Option<Health> {
+    pub fn check(&mut self, silence: Duration) -> Option<Health> {
         let health = if silence >= self.dead_after {
             Health::Dead
         } else if silence >= DEGRADED_AFTER {
@@ -39,8 +39,8 @@ impl Watchdog {
         } else {
             Health::Good
         };
-        (health != self.shown).then(|| {
-            self.shown = health;
+        (health != self.health).then(|| {
+            self.health = health;
             health
         })
     }
@@ -48,15 +48,15 @@ impl Watchdog {
 
 /// Pauses between attempts to reconnect: 1, 2, 4 ... 30 seconds.
 #[derive(Debug, Clone)]
-pub struct Pauses(Duration);
+pub struct RetryPauses(Duration);
 
-impl Default for Pauses {
+impl Default for RetryPauses {
     fn default() -> Self {
         Self(Duration::from_secs(1))
     }
 }
 
-impl Iterator for Pauses {
+impl Iterator for RetryPauses {
     type Item = Duration;
 
     fn next(&mut self) -> Option<Duration> {
@@ -96,23 +96,26 @@ mod tests {
     #[test]
     fn silence_degrades_then_kills() {
         let mut watchdog = Watchdog::new(secs(15));
-        assert_eq!(watchdog.look(secs(0)), None);
-        assert_eq!(watchdog.look(secs(2)), None);
-        assert_eq!(watchdog.look(secs(3)), Some(Health::Degraded));
-        assert_eq!(watchdog.look(secs(14)), None);
-        assert_eq!(watchdog.look(secs(1)), Some(Health::Good));
-        assert_eq!(watchdog.look(secs(15)), Some(Health::Dead));
+        assert_eq!(watchdog.check(secs(0)), None);
+        assert_eq!(watchdog.check(secs(2)), None);
+        assert_eq!(watchdog.check(secs(3)), Some(Health::Degraded));
+        assert_eq!(watchdog.check(secs(14)), None);
+        assert_eq!(watchdog.check(secs(1)), Some(Health::Good));
+        assert_eq!(watchdog.check(secs(15)), Some(Health::Dead));
     }
 
     #[test]
     fn a_short_limit_skips_the_warning() {
         let mut watchdog = Watchdog::new(secs(2));
-        assert_eq!(watchdog.look(secs(2)), Some(Health::Dead));
+        assert_eq!(watchdog.check(secs(2)), Some(Health::Dead));
     }
 
     #[test]
     fn pauses_grow_to_a_limit() {
-        let seconds: Vec<u64> = Pauses::default().take(7).map(|p| p.as_secs()).collect();
+        let seconds: Vec<u64> = RetryPauses::default()
+            .take(7)
+            .map(|p| p.as_secs())
+            .collect();
         assert_eq!(seconds, [1, 2, 4, 8, 16, 30, 30]);
     }
 }

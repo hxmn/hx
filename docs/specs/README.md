@@ -7,6 +7,7 @@ systems it relies on, and formats that other processes or versions read.
 |------|---------|
 | [git.md](git.md) | How hx runs git, and what git does unasked |
 | [ssh.md](ssh.md) | ssh, sshd and sudo |
+| [ip.md](ip.md) | Rules of IP, TCP, ICMP and DNS that hx keeps |
 | [macos.md](macos.md) | App bundles, pf, interfaces and routes, the TUN device |
 | [linux.md](linux.md) | nftables, the reverse path filter, interfaces |
 | [shuttle-protocol.md](shuttle-protocol.md) | hx and its server helper |

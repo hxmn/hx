@@ -9,17 +9,16 @@ use serde::{Deserialize, Deserializer, de};
 
 pub const DEFAULT_DEAD_AFTER: Duration = Duration::from_secs(15);
 
-/// `exec` and `restore` are flags only, so that whatever weakens the lock is
-/// visible on the command line.
+/// Whatever weakens the lock is a flag only, and not in here.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ShuttleConfig {
     pub host: Option<String>,
     pub lan: bool,
-    #[serde(deserialize_with = "networks")]
+    #[serde(deserialize_with = "deserialize_networks")]
     pub exclude: Vec<Ipv4Net>,
     pub dns: Option<IpAddr>,
-    #[serde(deserialize_with = "duration")]
+    #[serde(deserialize_with = "deserialize_dead_after")]
     pub dead_after: Option<Duration>,
 }
 
@@ -45,20 +44,24 @@ pub fn parse_dead_after(text: &str) -> Result<Duration, String> {
         .and_then(|(at, unit)| Some((text[..at].parse::<u64>().ok()?, factor(unit)?)))
         .and_then(|(number, factor)| number.checked_mul(factor))
         .ok_or_else(|| format!("\"{text}\" is not a time like 15s or 2m"))?;
-    // Pings go out every second, so less would see gaps everywhere.
+    // Pings go out every second: docs/adrs/0010-shuttle-server-helper-and-transport.md
     if !(3..=3600).contains(&seconds) {
         return Err("the time must be between 3s and 60m".into());
     }
     Ok(Duration::from_secs(seconds))
 }
 
-fn networks<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Ipv4Net>, D::Error> {
+fn deserialize_networks<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<Ipv4Net>, D::Error> {
     let texts = Vec::<String>::deserialize(deserializer)?;
     let nets = texts.iter().map(|text| parse_network(text));
     nets.collect::<Result<_, _>>().map_err(de::Error::custom)
 }
 
-fn duration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Duration>, D::Error> {
+fn deserialize_dead_after<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Duration>, D::Error> {
     let text = String::deserialize(deserializer)?;
     parse_dead_after(&text).map(Some).map_err(de::Error::custom)
 }
@@ -68,7 +71,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn times() {
+    fn a_time_is_a_number_of_seconds_or_minutes() {
         assert_eq!(parse_dead_after("15s"), Ok(Duration::from_secs(15)));
         assert_eq!(parse_dead_after("2m"), Ok(Duration::from_secs(120)));
         for text in ["", "s", "15", "15h", "2s", "61m", "-5s", "1.5m", "ы"] {
@@ -88,7 +91,7 @@ mod tests {
     }
 
     #[test]
-    fn section() {
+    fn the_section_is_checked_while_it_is_read() {
         let config: ShuttleConfig = serde_json::from_value(serde_json::json!({
             "host": "me@vps", "exclude": ["10.0.0.0/8"], "dead_after": "30s", "dns": "9.9.9.9"
         }))

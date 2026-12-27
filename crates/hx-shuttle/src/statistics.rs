@@ -28,10 +28,9 @@ impl Counters {
 
 /// Round-trip times of the whole run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Latency {
+pub struct LatencyTotals {
     count: u32,
-    sum: Duration,
-    /// Shortest and longest.
+    total: Duration,
     range: Option<(Duration, Duration)>,
 }
 
@@ -39,14 +38,14 @@ pub struct Latency {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LatencySummary {
     pub min: Duration,
-    pub avg: Duration,
+    pub average: Duration,
     pub max: Duration,
 }
 
-impl Latency {
+impl LatencyTotals {
     pub fn add(&mut self, latency: Duration) {
         self.count = self.count.saturating_add(1);
-        self.sum += latency;
+        self.total += latency;
         let (min, max) = self.range.unwrap_or((latency, latency));
         self.range = Some((min.min(latency), max.max(latency)));
     }
@@ -56,7 +55,7 @@ impl Latency {
         let (min, max) = self.range?;
         Some(LatencySummary {
             min,
-            avg: self.sum / self.count,
+            average: self.total / self.count,
             max,
         })
     }
@@ -68,14 +67,14 @@ mod tests {
 
     #[test]
     fn latency_is_summed_up() {
-        let mut latency = Latency::default();
+        let mut latency = LatencyTotals::default();
         assert_eq!(latency.summary(), None);
         for millis in [20, 10, 60] {
             latency.add(Duration::from_millis(millis));
         }
         let expected = LatencySummary {
             min: Duration::from_millis(10),
-            avg: Duration::from_millis(30),
+            average: Duration::from_millis(30),
             max: Duration::from_millis(60),
         };
         assert_eq!(latency.summary(), Some(expected));

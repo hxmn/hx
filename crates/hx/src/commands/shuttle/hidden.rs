@@ -14,36 +14,36 @@ pub fn dispatch(args: impl Iterator<Item = OsString>) -> Option<anyhow::Result<(
     let (name, args) = args.split_first()?;
     let result = match name.to_str()? {
         helper::SUBCOMMAND => helper::run(args),
-        SERVER_SUBCOMMAND => server(args),
-        DIAL_SUBCOMMAND => dial(args),
+        SERVER_SUBCOMMAND => run_server(args),
+        DIAL_SUBCOMMAND => run_dial(args),
         _ => return None,
     };
     Some(result.map_err(anyhow::Error::msg))
 }
 
-fn server(args: &[OsString]) -> Result<(), String> {
+fn run_server(args: &[OsString]) -> Result<(), String> {
     let dns = match args {
         [] => None,
-        [dns] => Some(parse(dns)?),
-        _ => return Err(started_by_hx()),
+        [dns] => Some(parse_argument(dns)?),
+        _ => return Err(not_for_people()),
     };
     hx_shuttle::hidden::run_server(dns)
 }
 
-fn dial(args: &[OsString]) -> Result<(), String> {
+fn run_dial(args: &[OsString]) -> Result<(), String> {
     let [ip, port, tun] = args else {
-        return Err(started_by_hx());
+        return Err(not_for_people());
     };
-    let server = SocketAddrV4::new(parse(ip)?, parse(port)?);
+    let server = SocketAddrV4::new(parse_argument(ip)?, parse_argument(port)?);
     hx_shuttle::hidden::run_dial(server, &tun.to_string_lossy())
 }
 
-fn parse<T: std::str::FromStr>(text: &OsString) -> Result<T, String> {
+fn parse_argument<T: std::str::FromStr>(text: &OsString) -> Result<T, String> {
     let parsed = text.to_str().and_then(|text| text.parse().ok());
-    parsed.ok_or_else(started_by_hx)
+    parsed.ok_or_else(not_for_people)
 }
 
-fn started_by_hx() -> String {
+fn not_for_people() -> String {
     "this subcommand is started by hx shuttle".into()
 }
 

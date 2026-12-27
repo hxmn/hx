@@ -1,5 +1,3 @@
-//! Keeps the connection up for as long as the session lasts.
-
 use std::time::Duration;
 
 use hx_shuttle_root::ipc::Notice;
@@ -7,69 +5,64 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use super::paths::Paths;
-use super::{Command, Event, Options, start_command};
-use crate::choice::Transport;
-use crate::fast::{Fast, FastEvent};
+use super::{SessionCommand, SessionEvent, SessionOptions, start_command};
+use crate::fast_path::{FastEvent, FastPathPort};
 use crate::link::{self, Link};
 use crate::mux::Mux;
-use crate::root::Root;
-use crate::state::{Health, Pauses, Reaction, Watchdog};
-use crate::stats::Latency;
+use crate::root_helper::RootHelper;
+use crate::statistics::LatencyTotals;
+use crate::transport::Transport;
+use crate::watchdog::{Health, Reaction, RetryPauses, Watchdog};
 
-/// How often the watchdog looks.
-const LOOK_EVERY: Duration = Duration::from_millis(500);
+const CHECK_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Why the session ends.
-pub enum End {
+pub enum StopReason {
     Quit,
     /// The connection is dead and `--restore` was given.
     GiveUp(String),
     DeviceFailed(String),
 }
 
-/// What interrupts the work on the connection.
-enum Step {
-    End(End),
-    /// The user wants a new connection.
+enum Interruption {
+    Stop(StopReason),
     Login,
 }
 
 pub struct Session {
-    pub options: Options,
-    pub around: Surroundings,
+    pub options: SessionOptions,
+    pub surroundings: Surroundings,
     pub tun: String,
     pub link: watch::Sender<Option<Mux>>,
     pub ping_sender: mpsc::UnboundedSender<Duration>,
     pub pings: mpsc::UnboundedReceiver<Duration>,
-    pub latency: Latency,
-    pub fast_latency: Latency,
+    pub ssh_latency: LatencyTotals,
+    pub quic_latency: LatencyTotals,
     pub outages: u32,
     /// The user knows that there is no fast path.
-    pub fast_path_missed: bool,
+    pub no_path_reported: bool,
 }
 
 impl Session {
-    fn tell(&self, event: Event) {
-        // Whoever listened may be gone; the tunnel goes on.
-        let _ = self.around.events.send(event);
+    fn send_event(&self, event: SessionEvent) {
+        let _ = self.surroundings.events.send(event);
     }
 
     /// Watches the connection and replaces it when it dies.
-    pub async fn keep_up(&mut self, mut link: Link) -> End {
+    pub async fn keep_connected(&mut self, mut link: Link) -> StopReason {
         loop {
-            let lost = match self.watch(link).await {
+            let lost = match self.watch_link(link).await {
                 Ok(reason) => Some(reason),
-                Err(Step::Login) => None,
-                Err(Step::End(end)) => return end,
+                Err(Interruption::Login) => None,
+                Err(Interruption::Stop(end)) => return end,
             };
-            // Resets every open connection, and refuses new ones.
             self.link.send_replace(None);
             let login = lost.is_none();
             if let Some(reason) = lost {
                 self.outages += 1;
-                self.tell(Event::Lost(reason.clone()));
+                self.send_event(SessionEvent::Lost(reason.clone()));
                 if Reaction::new(self.options.policy.restore) == Reaction::Restore {
-                    return End::GiveUp(reason);
+                    return StopReason::GiveUp(reason);
                 }
                 self.run_command(&reason);
             }
@@ -78,12 +71,12 @@ impl Session {
                 Err(end) => return end,
             };
             self.link.send_replace(Some(link.mux.clone()));
-            self.tell(Event::Reconnected);
+            self.send_event(SessionEvent::Reconnected);
         }
     }
 
     fn run_command(&self, reason: &str) {
-        let Options {
+        let SessionOptions {
             exec: Some(command),
             server,
             exec_output,
@@ -94,125 +87,121 @@ impl Session {
         };
         let started = start_command(command, &server.destination, reason, *exec_output);
         if let Err(err) = started {
-            self.tell(Event::CommandFailed(err));
+            self.send_event(SessionEvent::CommandFailed(err));
         }
     }
 
-    /// Returns why the connection is dead.
-    async fn watch(&mut self, link: Link) -> Result<String, Step> {
-        let fast = self.options.fast;
+    async fn watch_link(&mut self, link: Link) -> Result<String, Interruption> {
+        let fast = self.options.fast_path;
         let server = *self.options.server.address.ip();
         let paths = Paths::new(link.mux.clone(), fast, server, &self.tun);
         let result = self.watch_paths(link, paths).await;
-        if fast != Fast::Off && !matches!(result, Err(Step::End(_))) {
-            // The next connection asks for its own port. Without the helper
-            // the port stays open, to the server only.
-            let _ = self.around.root.fast_path(None);
+        if fast != FastPathPort::Off && !matches!(result, Err(Interruption::Stop(_))) {
+            let _ = self.surroundings.root.request_fast_path(None);
         }
         result
     }
 
-    async fn watch_paths(&mut self, mut link: Link, mut paths: Paths) -> Result<String, Step> {
+    async fn watch_paths(
+        &mut self,
+        mut link: Link,
+        mut paths: Paths,
+    ) -> Result<String, Interruption> {
         let mut watchdog = Watchdog::new(self.options.server.dead_after);
-        let mut looks = tokio::time::interval(LOOK_EVERY);
+        let mut looks = tokio::time::interval(CHECK_INTERVAL);
         loop {
             tokio::select! {
-                reason = link.ended() => return Ok(reason),
-                _ = looks.tick() => match watchdog.look(link.silence()) {
+                reason = link.wait_for_end() => return Ok(reason),
+                _ = looks.tick() => match watchdog.check(link.silence()) {
                     Some(Health::Dead) => {
                         let silence = link.silence().as_secs();
                         return Ok(format!("no answer for {silence} seconds"));
                     }
-                    Some(health) => self.tell(Event::Health(health)),
+                    Some(health) => self.send_event(SessionEvent::Health(health)),
                     None => {}
                 },
                 Some(latency) = self.pings.recv() => {
-                    self.latency.add(latency);
-                    self.measured(&mut paths, Transport::Ssh, latency);
+                    self.ssh_latency.add(latency);
+                    self.on_latency(&mut paths, Transport::Ssh, latency);
                 }
-                event = paths.event() => self.fast_path(&mut paths, event),
-                step = self.around.step() => return Err(step),
+                event = paths.next_event() => self.on_fast_event(&mut paths, event),
+                step = self.surroundings.next_interruption() => return Err(step),
             }
         }
     }
 
-    fn measured(&self, paths: &mut Paths, via: Transport, latency: Duration) {
-        self.tell(Event::Latency(via, latency));
-        let change = paths.latency(via, latency);
+    fn on_latency(&self, paths: &mut Paths, via: Transport, latency: Duration) {
+        self.send_event(SessionEvent::Latency(via, latency));
+        let change = paths.on_latency(via, latency);
         let why = match &change {
             Some((Transport::Ssh, _)) => "QUIC has become slow",
             _ => "it answers quickly",
         };
-        self.switch(change, why);
+        self.switch_transport(change, why);
     }
 
-    fn fast_path(&mut self, paths: &mut Paths, event: FastEvent) {
+    fn on_fast_event(&mut self, paths: &mut Paths, event: FastEvent) {
         match event {
             FastEvent::Open(port, opened) => {
-                // Without the helper nobody answers, and dropping `opened`
-                // says so.
-                if self.around.root.fast_path(Some(port)).is_ok() {
-                    self.around.opening = Some((port, opened));
+                if self.surroundings.root.request_fast_path(Some(port)).is_ok() {
+                    self.surroundings.requested_port = Some((port, opened));
                 }
             }
-            FastEvent::Up(mux) => paths.quic_is_up(mux),
+            FastEvent::Up(mux) => paths.on_quic_up(mux),
             FastEvent::Latency(latency) => {
-                self.fast_latency.add(latency);
-                self.measured(paths, Transport::Quic, latency);
+                self.quic_latency.add(latency);
+                self.on_latency(paths, Transport::Quic, latency);
             }
-            FastEvent::PingLost => self.tell(Event::PingLost),
-            FastEvent::Down(why) => self.switch(paths.quic_died(), &why),
+            FastEvent::PingLost => self.send_event(SessionEvent::PingLost),
+            FastEvent::Down(why) => self.switch_transport(paths.on_quic_down(), &why),
             FastEvent::Unavailable(why) => {
-                if !std::mem::replace(&mut self.fast_path_missed, true) {
-                    self.tell(Event::NoFastPath(why));
+                if !std::mem::replace(&mut self.no_path_reported, true) {
+                    self.send_event(SessionEvent::NoFastPath(why));
                 }
             }
         }
     }
 
-    /// Sends new connections another way. The open ones stay where they are.
-    fn switch(&self, change: Option<(Transport, Mux)>, why: &str) {
+    fn switch_transport(&self, change: Option<(Transport, Mux)>, why: &str) {
         if let Some((via, mux)) = change {
             self.link.send_replace(Some(mux));
             let why = why.to_string();
-            self.tell(Event::Using { via, why });
+            self.send_event(SessionEvent::Using { via, why });
         }
     }
 
-    /// Tries until it succeeds. With `login`, the first attempt starts at
-    /// once and ssh may ask.
-    async fn reconnect(&mut self, mut login: bool) -> Result<Link, End> {
-        let mut pauses = Pauses::default();
+    async fn reconnect(&mut self, mut login: bool) -> Result<Link, StopReason> {
+        let mut pauses = RetryPauses::default();
         loop {
             if !login && let Some(pause) = pauses.next() {
-                self.tell(Event::Retrying(pause));
+                self.send_event(SessionEvent::Retrying(pause));
                 tokio::select! {
                     () = tokio::time::sleep(pause) => {}
-                    step = self.around.step() => match step {
-                        Step::Login => login = true,
-                        Step::End(end) => return Err(end),
+                    step = self.surroundings.next_interruption() => match step {
+                        Interruption::Login => login = true,
+                        Interruption::Stop(end) => return Err(end),
                     }
                 }
             }
             if login {
-                self.tell(Event::LoggingIn);
+                self.send_event(SessionEvent::LoggingIn);
             }
             let batch = !std::mem::take(&mut login);
             let pings = self.ping_sender.clone();
             let server = &mut self.options.server;
             let result = tokio::select! {
                 link = link::connect(server, Some(&self.tun), batch, pings) => link,
-                step = self.around.step() => match step {
-                    Step::Login => {
+                step = self.surroundings.next_interruption() => match step {
+                    Interruption::Login => {
                         login = true;
                         continue;
                     }
-                    Step::End(end) => return Err(end),
+                    Interruption::Stop(end) => return Err(end),
                 }
             };
             match result {
                 Ok(link) => return Ok(link),
-                Err(err) => self.tell(Event::AttemptFailed(err)),
+                Err(err) => self.send_event(SessionEvent::AttemptFailed(err)),
             }
         }
     }
@@ -220,23 +209,22 @@ impl Session {
 
 /// What can happen at any time besides the connection itself.
 pub struct Surroundings {
-    pub root: Root,
+    pub root: RootHelper,
     pub root_gone: bool,
     /// The port the helper was asked to open, and who waits for it.
-    pub opening: Option<(u16, oneshot::Sender<bool>)>,
-    pub commands: mpsc::UnboundedReceiver<Command>,
+    pub requested_port: Option<(u16, oneshot::Sender<bool>)>,
+    pub commands: mpsc::UnboundedReceiver<SessionCommand>,
     pub stack: JoinHandle<std::io::Result<()>>,
-    pub events: mpsc::UnboundedSender<Event>,
+    pub events: mpsc::UnboundedSender<SessionEvent>,
 }
 
 impl Surroundings {
-    /// Waits for a reason to act. Passes on what the root helper reports.
-    async fn step(&mut self) -> Step {
+    async fn next_interruption(&mut self) -> Interruption {
         loop {
             tokio::select! {
                 Some(command) = self.commands.recv() => return match command {
-                    Command::Quit => Step::End(End::Quit),
-                    Command::Login => Step::Login,
+                    SessionCommand::Quit => Interruption::Stop(StopReason::Quit),
+                    SessionCommand::Login => Interruption::Login,
                 },
                 result = &mut self.stack => {
                     let why = match result {
@@ -244,21 +232,21 @@ impl Surroundings {
                         Ok(Err(err)) => err.to_string(),
                         Err(err) => err.to_string(),
                     };
-                    return Step::End(End::DeviceFailed(why));
+                    return Interruption::Stop(StopReason::DeviceFailed(why));
                 }
-                notice = self.root.notice(), if !self.root_gone => {
+                notice = self.root.next_notice(), if !self.root_gone => {
                     let event = match notice {
                         Some(Notice::FastPath(result)) => {
-                            self.opened(&result);
+                            self.on_port_opened(&result);
                             continue;
                         }
-                        Some(Notice::Local(local)) => Event::LocalNetworks(local),
-                        Some(Notice::Relocked(why)) => Event::Relocked(why),
-                        Some(Notice::Unlocked(why)) => Event::Unlocked(why),
+                        Some(Notice::Local(local)) => SessionEvent::LocalNetworks(local),
+                        Some(Notice::Relocked(why)) => SessionEvent::Relocked(why),
+                        Some(Notice::Unlocked(why)) => SessionEvent::Unlocked(why),
                         Some(_) => continue,
                         None => {
                             self.root_gone = true;
-                            Event::RootGone
+                            SessionEvent::RootGone
                         }
                     };
                     let _ = self.events.send(event);
@@ -267,16 +255,13 @@ impl Surroundings {
         }
     }
 
-    /// Passes the helper's answer on to the fast path that waits for it.
-    fn opened(&mut self, result: &Result<Option<u16>, String>) {
+    fn on_port_opened(&mut self, result: &Result<Option<u16>, String>) {
         let port = result.as_ref().ok().copied().flatten();
-        if let Some((wanted, opened)) = self.opening.take() {
+        if let Some((wanted, opened)) = self.requested_port.take() {
             if port == Some(wanted) || result.is_err() {
-                // The fast path may be gone by now.
                 let _ = opened.send(port == Some(wanted));
             } else {
-                // An older request was answered.
-                self.opening = Some((wanted, opened));
+                self.requested_port = Some((wanted, opened));
             }
         }
     }

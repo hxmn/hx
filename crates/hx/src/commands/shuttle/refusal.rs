@@ -1,35 +1,31 @@
-//! What hx says when the lock would cut the SSH session it was started from:
-//! commands to run instead, ready to copy.
-
 use hx_shuttle::preflight::CutSession;
 use hx_shuttle::ssh::Destination;
 
-/// Where the suggested ssh command offers its SOCKS proxy.
-const PROXY: &str = "127.0.0.1:1080";
+const PROXY_PORT: &str = "127.0.0.1:1080";
 
 /// `args` are the arguments hx was started with, without its own name.
-pub fn message(cut: &CutSession, args: &[String], destination: &Destination) -> String {
+pub fn refusal_text(cut: &CutSession, args: &[String], destination: &Destination) -> String {
     let client = &cut.client;
     let problem = format!("this is an SSH session from {client}, which the lock would cut");
     if let Some(exclude) = cut.exclude {
-        let command = command(args, &["--exclude".into(), exclude.to_string()]);
+        let command = command_line(args, &["--exclude".into(), exclude.to_string()]);
         return format!(
             "{problem}\n\n\
              Nothing was changed. This command keeps {client} connected:\n\n    {command}"
         );
     }
-    let same = command(args, &[]);
+    let same = command_line(args, &[]);
     let port = destination
         .port
         .map_or(String::new(), |port| format!("-p {port} "));
-    let target = quote(&destination.target);
+    let target = quoted(&destination.target);
     format!(
         "{problem}\n\n\
          Nothing was changed. No flag can keep this session: only clients on a private IPv4\n\
          network that this machine is directly connected to can stay connected.\n\n\
          Safe in this session, a proxy without the lock:\n\n    \
-         ssh -N -D {PROXY} {port}{target}\n\n\
-         Only programs that use the SOCKS proxy {PROXY} go through the server. Everything\n\
+         ssh -N -D {PROXY_PORT} {port}{target}\n\n\
+         Only programs that use the SOCKS proxy {PROXY_PORT} go through the server. Everything\n\
          else still goes out directly.\n\n\
          For the lock, run this in a terminal on the machine's own screen. SSH from {client}\n\
          does not work while it runs:\n\n    \
@@ -37,16 +33,14 @@ pub fn message(cut: &CutSession, args: &[String], destination: &Destination) -> 
     )
 }
 
-/// The command line of hx with more flags, for a shell.
-fn command(args: &[String], more: &[String]) -> String {
-    // What follows "--" is no flag.
+fn command_line(args: &[String], more: &[String]) -> String {
     let end = args.iter().position(|arg| arg == "--");
     let (before, after) = args.split_at(end.unwrap_or(args.len()));
     let words = before.iter().chain(more).chain(after);
-    words.fold("hx".into(), |line, word| line + " " + &quote(word))
+    words.fold("hx".into(), |line, word| line + " " + &quoted(word))
 }
 
-fn quote(word: &str) -> String {
+fn quoted(word: &str) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "@%+=:,./_-".contains(c);
     if !word.is_empty() && word.chars().all(plain) {
         word.into()
@@ -73,7 +67,7 @@ mod tests {
     #[test]
     fn a_session_that_can_be_kept_gets_the_corrected_command() {
         let args = words("shuttle me@vps --restore");
-        let text = message(
+        let text = refusal_text(
             &cut(Some("192.168.1.5/32")),
             &args,
             &"me@vps".parse().unwrap(),
@@ -85,7 +79,7 @@ mod tests {
     #[test]
     fn other_sessions_get_a_proxy_and_the_command_for_the_screen() {
         let args = words("shuttle me@vps:2222 --lan");
-        let text = message(&cut(None), &args, &"me@vps:2222".parse().unwrap());
+        let text = refusal_text(&cut(None), &args, &"me@vps:2222".parse().unwrap());
         assert!(text.contains("\n    ssh -N -D 127.0.0.1:1080 -p 2222 me@vps\n"));
         assert!(text.ends_with("own screen. SSH from 192.168.1.5\ndoes not work while it runs:\n\n    hx shuttle me@vps:2222 --lan"));
     }
@@ -94,10 +88,10 @@ mod tests {
     fn commands_survive_the_shell() {
         let args = ["shuttle", "--exec", "say 'down'; x", "--", "vps"].map(String::from);
         assert_eq!(
-            command(&args, &["--lan".into()]),
+            command_line(&args, &["--lan".into()]),
             r"hx shuttle --exec 'say '\''down'\''; x' --lan -- vps"
         );
-        assert_eq!(quote(r"corp\me@vps"), r"'corp\me@vps'");
-        assert_eq!(quote(""), "''");
+        assert_eq!(quoted(r"corp\me@vps"), r"'corp\me@vps'");
+        assert_eq!(quoted(""), "''");
     }
 }

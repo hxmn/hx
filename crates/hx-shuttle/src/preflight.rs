@@ -16,7 +16,7 @@ use crate::ssh::config::{self, SshConfig};
 
 /// What an earlier run left behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Previous {
+pub enum PreviousRun {
     Nothing,
     /// The same server: connect to this address under the old lock.
     Resume(SocketAddrV4),
@@ -26,27 +26,27 @@ pub enum Previous {
     Running,
 }
 
-pub fn previous(journal: &Journal, host: &str) -> io::Result<Previous> {
+pub fn read_previous_run(journal: &Journal, host: &str) -> io::Result<PreviousRun> {
     let Some(state) = journal.read()? else {
-        return Ok(Previous::Nothing);
+        return Ok(PreviousRun::Nothing);
     };
     Ok(if !state.orphaned && is_alive(state.pid) {
-        Previous::Running
+        PreviousRun::Running
     } else if state.host == host {
-        Previous::Resume(state.server)
+        PreviousRun::Resume(state.server)
     } else {
-        Previous::Other(state.host)
+        PreviousRun::Other(state.host)
     })
 }
 
 /// Whether the user wrote `sudo hx shuttle`.
-pub fn under_sudo() -> bool {
+pub fn is_under_sudo() -> bool {
     rustix::process::geteuid().is_root()
         && std::env::var_os("SUDO_UID").is_some_and(|uid| uid != "0")
 }
 
 fn is_alive(pid: i32) -> bool {
-    // A process of root answers with "not permitted".
+    // The helper runs as root, so a signal to it is not permitted: docs/specs/shuttle-root.md
     Pid::from_raw(pid).is_some_and(|pid| test_kill_process(pid) != Err(rustix::io::Errno::SRCH))
 }
 
@@ -95,7 +95,7 @@ pub fn check_ssh_session(
 
 /// Reads ssh's configuration of the destination. The inner error is about
 /// what the configuration says.
-pub fn ssh_config(destination: &Destination) -> Result<Result<SshConfig, String>, String> {
+pub fn read_ssh_config(destination: &Destination) -> Result<Result<SshConfig, String>, String> {
     let mut command = Command::new("ssh");
     command.arg("-G");
     if let Some(port) = destination.port {
@@ -113,7 +113,7 @@ pub fn ssh_config(destination: &Destination) -> Result<Result<SshConfig, String>
 }
 
 /// The IPv4 address that is pinned: while disconnected there is no DNS.
-pub fn resolve(config: &SshConfig) -> Result<SocketAddrV4, String> {
+pub fn resolve_server(config: &SshConfig) -> Result<SocketAddrV4, String> {
     let host = &config.hostname;
     let addresses = (host.as_str(), config.port)
         .to_socket_addrs()
@@ -134,7 +134,7 @@ pub fn check_route(system: &mut dyn System, server: Ipv4Addr) -> Result<(), Stri
             let output = system.run("ip", &["-4", "route", "get", &server], "")?;
             let interface = word_after(&output.stdout, "dev");
             let path = format!("/sys/class/net/{interface}/type");
-            // 1 is Ethernet and Wi-Fi; 512 is PPP, 65534 a TUN device.
+            // 512 is PPP, 65534 a TUN device: docs/specs/linux.md
             let kind = system.read(&path).unwrap_or_default();
             let tunnel = matches!(kind.trim(), "512" | "65534");
             (interface, tunnel)
@@ -214,7 +214,6 @@ mod tests {
         let connected = ["192.168.1.62/24".parse().unwrap()];
         let connection = Some("192.168.1.5 5000 192.168.1.62 22");
         assert_eq!(check_ssh_session(connection, &policy, &connected), Ok(()));
-        // Both flags name the first one, but it is behind a router or a VPN.
         for client in ["172.16.109.6", "198.51.100.7", "fe80::1%en0"] {
             assert_eq!(exclude(client, true), None, "{client}");
         }
@@ -224,7 +223,10 @@ mod tests {
     fn a_crashed_run_is_resumed_for_the_same_host_only() {
         let tmp = tempfile::tempdir().unwrap();
         let journal = Journal::new(tmp.path());
-        assert_eq!(previous(&journal, "me@vps").unwrap(), Previous::Nothing);
+        assert_eq!(
+            read_previous_run(&journal, "me@vps").unwrap(),
+            PreviousRun::Nothing
+        );
         let mut state = LockState {
             host: "me@vps".into(),
             server: "203.0.113.1:22".parse().unwrap(),
@@ -234,27 +236,29 @@ mod tests {
         };
         journal.write(&state).unwrap();
         assert_eq!(
-            previous(&journal, "me@vps").unwrap(),
-            Previous::Resume(state.server)
+            read_previous_run(&journal, "me@vps").unwrap(),
+            PreviousRun::Resume(state.server)
         );
         assert_eq!(
-            previous(&journal, "vps").unwrap(),
-            Previous::Other("me@vps".into())
+            read_previous_run(&journal, "vps").unwrap(),
+            PreviousRun::Other("me@vps".into())
         );
         state.orphaned = false;
         journal.write(&state).unwrap();
-        assert_eq!(previous(&journal, "me@vps").unwrap(), Previous::Running);
-        // A helper that was killed leaves its lock behind too.
+        assert_eq!(
+            read_previous_run(&journal, "me@vps").unwrap(),
+            PreviousRun::Running
+        );
         state.pid = i32::MAX;
         journal.write(&state).unwrap();
         assert_eq!(
-            previous(&journal, "me@vps").unwrap(),
-            Previous::Resume(state.server)
+            read_previous_run(&journal, "me@vps").unwrap(),
+            PreviousRun::Resume(state.server)
         );
     }
 
     #[test]
-    fn words() {
+    fn the_word_after_a_name_is_found() {
         let route = "1.1.1.1 via 192.168.1.1 dev eth0 src 192.168.1.62 uid 501";
         assert_eq!(word_after(route, "dev"), "eth0");
         assert_eq!(word_after(route, "interface:"), "");

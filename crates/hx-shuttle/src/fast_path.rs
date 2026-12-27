@@ -1,5 +1,5 @@
-//! Probes for the fast path and keeps it: QUIC straight to the server
-//! helper, next to the ssh connection that is in charge.
+//! The fast path: QUIC straight to the server helper, next to the ssh
+//! connection that is in charge (ADR-0010).
 
 use std::collections::VecDeque;
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -14,31 +14,27 @@ use tokio::time::timeout;
 
 use crate::dial;
 use crate::mux::Mux;
-use crate::proto::{Offer, Target};
+use crate::protocol::{Offer, Target};
 use crate::quic::{self, Identity};
 
 /// Which UDP port of the server to use, if any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fast {
+pub enum FastPathPort {
     Off,
     /// One that the server finds free.
     AnyPort,
     Port(u16),
 }
 
-const PING_EVERY: Duration = Duration::from_secs(1);
+const PING_INTERVAL: Duration = Duration::from_secs(1);
 
-/// How long the server may take to answer the first packet.
-const CONNECT: Duration = Duration::from_secs(5);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// No ping was answered for this long: QUIC is dead. ssh is there
-/// to replace it, so this is short.
-const SILENCE: Duration = Duration::from_secs(5);
+const MAX_SILENCE: Duration = Duration::from_secs(5);
 
-/// A ping without an answer for this long is lost.
-const LOST: Duration = Duration::from_secs(2);
+const PING_TIMEOUT: Duration = Duration::from_secs(2);
 
-const RETRY_EVERY: Duration = Duration::from_secs(60);
+const RETRY_INTERVAL: Duration = Duration::from_secs(60);
 
 pub enum FastEvent {
     /// The packet filter must let UDP to this port of the server through.
@@ -65,7 +61,7 @@ impl FastPath {
     pub fn start(ssh: Mux, server: Ipv4Addr, tun: String, port: u16) -> Self {
         let (sender, events) = mpsc::unbounded_channel();
         let task = tokio::spawn(async move {
-            if let Err(why) = keep(&ssh, server, tun, port, &sender).await {
+            if let Err(why) = keep_fast_path(&ssh, server, tun, port, &sender).await {
                 let _ = sender.send(FastEvent::Unavailable(why));
             }
         });
@@ -73,7 +69,7 @@ impl FastPath {
     }
 
     /// The next event. Never returns once there will be none.
-    pub async fn event(&mut self) -> FastEvent {
+    pub async fn next_event(&mut self) -> FastEvent {
         match self.events.recv().await {
             Some(event) => event,
             None => std::future::pending().await,
@@ -87,18 +83,15 @@ impl Drop for FastPath {
     }
 }
 
-/// Closes the connection and with it every stream, whoever else holds it.
-struct Closing(Connection);
+struct ClosingConnection(Connection);
 
-impl Drop for Closing {
+impl Drop for ClosingConnection {
     fn drop(&mut self) {
         self.0.close(VarInt::from_u32(0), b"");
     }
 }
 
-/// Arranges the fast path over ssh, then connects again and again. Returns
-/// an error if the server cannot offer it.
-async fn keep(
+async fn keep_fast_path(
     ssh: &Mux,
     server: Ipv4Addr,
     tun: String,
@@ -126,14 +119,14 @@ async fn keep(
     let probing = async {
         loop {
             let event = match connect(to, &tun, &identity, offer.fingerprint).await {
-                Ok(connection) => FastEvent::Down(run(connection, events).await),
+                Ok(connection) => FastEvent::Down(measure_until_down(connection, events).await),
                 Err(why) => FastEvent::Unavailable(why),
             };
             let _ = events.send(event);
-            tokio::time::sleep(RETRY_EVERY).await;
+            tokio::time::sleep(RETRY_INTERVAL).await;
         }
     };
-    // The server keeps the port open for as long as this stream lasts.
+    // The port is open for as long as this stream lasts: docs/adrs/0010-shuttle-server-helper-and-transport.md
     tokio::select! {
         () = probing => {}
         _ = stream.read_u8() => {}
@@ -146,35 +139,35 @@ async fn connect(
     tun: &str,
     identity: &Identity,
     expected: quic::Fingerprint,
-) -> Result<Closing, String> {
+) -> Result<ClosingConnection, String> {
     let tun = tun.to_string();
-    // The network may have changed, so the interface is looked up each time.
-    let socket = tokio::task::spawn_blocking(move || dial::udp_socket(*to.ip(), &tun));
+    let socket = tokio::task::spawn_blocking(move || dial::open_udp_socket(*to.ip(), &tun));
     let socket = socket.await.map_err(|err| err.to_string())??;
     let connecting = quic::connect(socket, to, identity, expected);
-    match timeout(CONNECT, connecting).await {
-        Ok(result) => result.map(Closing),
+    match timeout(CONNECT_TIMEOUT, connecting).await {
+        Ok(result) => result.map(ClosingConnection),
         Err(_) => Err(format!("UDP port {} does not answer", to.port())),
     }
 }
 
-/// Measures the connection until it dies. Returns why.
-async fn run(connection: Closing, events: &mpsc::UnboundedSender<FastEvent>) -> String {
+async fn measure_until_down(
+    connection: ClosingConnection,
+    events: &mpsc::UnboundedSender<FastEvent>,
+) -> String {
     let connection = &connection.0;
     let _ = events.send(FastEvent::Up(Mux::Quic(connection.clone())));
-    let mut ticks = tokio::time::interval(PING_EVERY);
+    let mut ticks = tokio::time::interval(PING_INTERVAL);
     let mut sent: VecDeque<(u32, Instant)> = VecDeque::new();
     let mut number = 0_u32;
-    // Other packets are no proof: when only the way there is blocked, the
-    // server still repeats what it has sent. Pings do not wait behind data.
+    // Only pings prove that both directions work: docs/adrs/0010-shuttle-server-helper-and-transport.md
     let mut alive = Instant::now();
     loop {
         tokio::select! {
             _ = ticks.tick() => {
-                if alive.elapsed() >= SILENCE {
+                if alive.elapsed() >= MAX_SILENCE {
                     return format!("no answer for {} seconds", alive.elapsed().as_secs());
                 }
-                while sent.front().is_some_and(|(_, at)| at.elapsed() >= LOST) {
+                while sent.front().is_some_and(|(_, at)| at.elapsed() >= PING_TIMEOUT) {
                     sent.pop_front();
                     let _ = events.send(FastEvent::PingLost);
                 }

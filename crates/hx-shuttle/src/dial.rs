@@ -1,8 +1,5 @@
-//! `hx __shuttle-dial`: connects ssh to the server, past the tunnel.
-//!
-//! The routes lead everything into the TUN device. A socket that is bound to
-//! the physical interface ignores them, and needs neither root nor a route
-//! of its own.
+//! `hx __shuttle-dial`: connects ssh to the server, past the tunnel
+//! (ADR-0009).
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
@@ -17,24 +14,25 @@ use tokio::time::timeout;
 
 use crate::fd;
 
-const TIMEOUT: Duration = Duration::from_secs(15);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Copies between stdin, stdout and `server`. `tun` is the interface to
 /// avoid.
 pub async fn run(server: SocketAddrV4, tun: &str) -> Result<(), String> {
-    let interface = &interface_to(*server.ip(), tun)?;
-    let mut socket = timeout(TIMEOUT, connect(server, interface))
+    let interface = &find_interface(*server.ip(), tun)?;
+    let mut socket = timeout(CONNECT_TIMEOUT, connect(server, interface))
         .await
         .map_err(|_| format!("{server} does not answer"))?
         .map_err(|err| format!("cannot connect to {server} through {interface}: {err}"))?;
-    let (mut input, mut output) = fd::stdio().map_err(|err| err.to_string())?.into_inner();
+    let (mut input, mut output) = fd::open_stdio()
+        .map_err(|err| err.to_string())?
+        .into_inner();
     let (mut from_server, mut to_server) = socket.split();
     let up = async {
         copy(&mut input, &mut to_server).await?;
         to_server.shutdown().await
     };
     let down = async { copy(&mut from_server, &mut output).await };
-    // When the server has closed, nothing is left to be said.
     let result = tokio::select! {
         result = down => result.map(|_| ()),
         Err(err) = up => Err(err),
@@ -42,8 +40,7 @@ pub async fn run(server: SocketAddrV4, tun: &str) -> Result<(), String> {
     result.map_err(|err| err.to_string())
 }
 
-/// The physical interface that leads to `server`.
-fn interface_to(server: Ipv4Addr, tun: &str) -> Result<String, String> {
+fn find_interface(server: Ipv4Addr, tun: &str) -> Result<String, String> {
     let (_, routes) = read_network(&mut RealSystem)?;
     interface_for(&routes, server, Some(tun))
         .map(ToString::to_string)
@@ -51,8 +48,8 @@ fn interface_to(server: Ipv4Addr, tun: &str) -> Result<String, String> {
 }
 
 /// A UDP socket that reaches `server` past the tunnel.
-pub fn udp_socket(server: Ipv4Addr, tun: &str) -> Result<UdpSocket, String> {
-    let interface = interface_to(server, tun)?;
+pub fn open_udp_socket(server: Ipv4Addr, tun: &str) -> Result<UdpSocket, String> {
+    let interface = find_interface(server, tun)?;
     let bound = || {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
         bind_to(SockRef::from(&socket), &interface)?;
@@ -77,7 +74,7 @@ fn bind_to(socket: SockRef<'_>, interface: &str) -> io::Result<()> {
 #[cfg(target_os = "macos")]
 fn bind_to(socket: SockRef<'_>, interface: &str) -> io::Result<()> {
     use std::net::{SocketAddr, ToSocketAddrs};
-    // The scope of a link-local address is the interface's number.
+    // The scope of a link-local address is the interface's number: docs/specs/macos.md
     let scoped = (format!("fe80::1%{interface}"), 0)
         .to_socket_addrs()?
         .next();

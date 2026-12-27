@@ -10,53 +10,52 @@ use predicates::prelude::*;
 use tempfile::TempDir;
 
 struct Hx {
-    tmp: TempDir,
+    temp_dir: TempDir,
 }
 
 impl Hx {
     fn new() -> Self {
         let hx = Self {
-            tmp: tempfile::tempdir().unwrap(),
+            temp_dir: tempfile::tempdir().unwrap(),
         };
-        hx.ssh("hostname 192.0.2.1\nport 2222");
+        hx.write_ssh("hostname 192.0.2.1\nport 2222");
         hx
     }
 
-    /// Makes `ssh -G` print `config`, and any other use of ssh fail.
-    fn ssh(&self, config: &str) {
+    fn write_ssh(&self, config: &str) {
         let script = format!("#!/bin/sh\n[ \"$1\" = -G ] || exit 9\ncat <<END\n{config}\nEND\n");
         self.tool("ssh", &script);
         self.tool("sudo", "#!/bin/sh\nexit 1\n");
     }
 
     fn tool(&self, name: &str, script: &str) {
-        let path = self.tmp.path().join(name);
+        let path = self.temp_dir.path().join(name);
         fs::write(&path, script).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     fn config(&self, text: &str) {
-        let dir = self.tmp.path().join("hx");
+        let dir = self.temp_dir.path().join("hx");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("config.toml"), text).unwrap();
     }
 
     fn shuttle(&self, args: &[&str]) -> assert_cmd::Command {
-        let mut path = std::ffi::OsString::from(self.tmp.path());
+        let mut path = std::ffi::OsString::from(self.temp_dir.path());
         path.push(":/usr/bin:/bin:/usr/sbin:/sbin");
-        let mut cmd = assert_cmd::Command::cargo_bin("hx").unwrap();
-        cmd.env("XDG_CONFIG_HOME", self.tmp.path())
-            .env("XDG_CACHE_HOME", self.tmp.path())
+        let mut command = assert_cmd::Command::cargo_bin("hx").unwrap();
+        command
+            .env("XDG_CONFIG_HOME", self.temp_dir.path())
+            .env("XDG_CACHE_HOME", self.temp_dir.path())
             .env("PATH", path)
             .env_remove("HX_CONFIG")
             .env_remove("SSH_CONNECTION")
             .arg("shuttle")
             .args(args);
-        cmd
+        command
     }
 }
 
-/// `--dry-run` asks the system for its addresses and routes.
 fn has_network_tools() -> bool {
     cfg!(target_os = "macos") || hx_shuttle_root::system::find_tool("ip").is_some()
 }
@@ -72,7 +71,7 @@ fn dry_run_prints_the_whole_change() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     if stderr.contains("Network is unreachable") {
-        return; // This machine is offline.
+        return;
     }
     assert!(output.status.success(), "{stderr}");
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -119,7 +118,7 @@ fn a_jump_host_is_a_usage_error() {
         return;
     }
     let hx = Hx::new();
-    hx.ssh("hostname vps\nport 22\nproxyjump bastion");
+    hx.write_ssh("hostname vps\nport 22\nproxyjump bastion");
     hx.shuttle(&["vps", "--dry-run"])
         .assert()
         .code(2)
@@ -132,7 +131,7 @@ fn port_53_is_a_usage_error() {
         return;
     }
     let hx = Hx::new();
-    hx.ssh("hostname 192.0.2.1\nport 53");
+    hx.write_ssh("hostname 192.0.2.1\nport 53");
     let assert = hx.shuttle(&["vps", "--dry-run"]).assert();
     let stderr = String::from_utf8_lossy(&assert.get_output().stderr).into_owned();
     if !stderr.contains("Network is unreachable") {
@@ -194,14 +193,13 @@ fn hidden_subcommands_stay_hidden_and_refuse_people() {
         assert_cmd::Command::cargo_bin("hx")
             .unwrap()
             .args(["__shuttle-root", "--unlock"])
-            .env("XDG_CONFIG_HOME", hx.tmp.path())
+            .env("XDG_CONFIG_HOME", hx.temp_dir.path())
             .assert()
             .code(1)
             .stderr(predicate::str::contains("started by hx shuttle"));
     }
 }
 
-/// The owner of a new file is the user the tests run as.
 fn runs_as_root() -> bool {
     use std::os::unix::fs::MetadataExt;
     let tmp = tempfile::tempdir().unwrap();

@@ -1,12 +1,5 @@
-//! What travels inside the streams between hx and its server helper.
-//!
-//! Every stream starts with a [`Target`] sent by the client. The server
-//! answers at once with [`ACCEPTED`], which also tells yamux that the stream
-//! is acknowledged: it allows only 256 unacknowledged streams, and a
-//! connection to a host that never answers would hold its place for minutes.
-//! A TCP target is then answered with a [`Connect`] byte, and both sides send
-//! data in frames, so that the end of the data can be told from a tunnel or
-//! a connection that broke: yamux reports both as the end of the stream.
+//! What travels inside the streams between hx and its server helper
+//! (`docs/specs/shuttle-protocol.md`).
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -93,7 +86,7 @@ impl Target {
             2 => Ok(Target::DnsQuery),
             3 => Ok(Target::DnsTcp),
             4 => Ok(Target::FastPath),
-            _ => Err(invalid("unknown kind of stream")),
+            _ => Err(invalid_data("unknown kind of stream")),
         }
     }
 
@@ -111,28 +104,28 @@ impl Target {
 
 /// How the server's attempt to connect ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Connect {
+pub enum ConnectResult {
     Connected,
     Refused,
     /// No route, no answer, or not permitted.
     Unreachable,
 }
 
-impl Connect {
+impl ConnectResult {
     pub fn to_byte(self) -> u8 {
         match self {
-            Connect::Connected => 0,
-            Connect::Refused => 1,
-            Connect::Unreachable => 2,
+            ConnectResult::Connected => 0,
+            ConnectResult::Refused => 1,
+            ConnectResult::Unreachable => 2,
         }
     }
 
-    pub fn from_byte(byte: u8) -> io::Result<Connect> {
+    pub fn from_byte(byte: u8) -> io::Result<ConnectResult> {
         match byte {
-            0 => Ok(Connect::Connected),
-            1 => Ok(Connect::Refused),
-            2 => Ok(Connect::Unreachable),
-            _ => Err(invalid("unknown answer to a connection request")),
+            0 => Ok(ConnectResult::Connected),
+            1 => Ok(ConnectResult::Refused),
+            2 => Ok(ConnectResult::Unreachable),
+            _ => Err(invalid_data("unknown answer to a connection request")),
         }
     }
 }
@@ -141,7 +134,7 @@ impl Connect {
 pub async fn read_accepted(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<()> {
     match stream.read_u8().await? {
         ACCEPTED => Ok(()),
-        _ => Err(invalid("unexpected answer from the server helper")),
+        _ => Err(invalid_data("unexpected answer from the server helper")),
     }
 }
 
@@ -156,7 +149,7 @@ pub async fn read_frame(
         return Ok(None);
     }
     if len > MAX_FRAME {
-        return Err(invalid("frame too long"));
+        return Err(invalid_data("frame too long"));
     }
     buffer.resize(len, 0);
     stream.read_exact(buffer).await?;
@@ -180,7 +173,7 @@ pub async fn write_end(stream: &mut (impl AsyncWrite + Unpin)) -> io::Result<()>
     stream.flush().await
 }
 
-fn invalid(message: &str) -> io::Error {
+fn invalid_data(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
@@ -204,10 +197,14 @@ mod tests {
 
     #[test]
     fn connect_answers_round_trip() {
-        for answer in [Connect::Connected, Connect::Refused, Connect::Unreachable] {
-            assert_eq!(Connect::from_byte(answer.to_byte()).unwrap(), answer);
+        for answer in [
+            ConnectResult::Connected,
+            ConnectResult::Refused,
+            ConnectResult::Unreachable,
+        ] {
+            assert_eq!(ConnectResult::from_byte(answer.to_byte()).unwrap(), answer);
         }
-        assert!(Connect::from_byte(7).is_err());
+        assert!(ConnectResult::from_byte(7).is_err());
     }
 
     #[tokio::test]

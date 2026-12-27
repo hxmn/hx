@@ -1,9 +1,3 @@
-//! The screen of `hx shuttle`: a latency graph, traffic, and what happened or
-//! the details of connections.
-//!
-//! It runs in a thread of its own, on stderr. When the terminal fails, the
-//! screen is given up and the tunnel goes on.
-
 mod app;
 mod details;
 mod draw;
@@ -12,8 +6,8 @@ use std::io::{self, Stderr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use hx_shuttle::session::{Command, Event};
-use hx_shuttle::stats::Counters;
+use hx_shuttle::session::{SessionCommand, SessionEvent};
+use hx_shuttle::statistics::Counters;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::event::{self, KeyCode, KeyEventKind, KeyModifiers};
@@ -28,13 +22,10 @@ use super::live::Interrupted;
 use super::plain;
 use app::App;
 
-/// How long a key press or an event may wait.
-const POLL: Duration = Duration::from_millis(50);
+const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-/// How often the screen is drawn.
-const DRAW: Duration = Duration::from_millis(250);
+const DRAW_INTERVAL: Duration = Duration::from_millis(250);
 
-/// Raw mode and the alternate screen, until dropped.
 struct Screen(Terminal<CrosstermBackend<Stderr>>);
 
 impl Screen {
@@ -59,53 +50,48 @@ fn close() {
 }
 
 /// Everything the screen needs from outside.
-pub struct Show {
+pub struct Display {
     pub host: String,
     pub counters: Arc<Counters>,
-    pub events: UnboundedReceiver<Event>,
-    pub commands: UnboundedSender<Command>,
+    pub events: UnboundedReceiver<SessionEvent>,
+    pub commands: UnboundedSender<SessionCommand>,
     pub interrupted: Interrupted,
     pub start: Instant,
 }
 
 /// Prints lines until the lock is on, since ssh and sudo may ask until then.
 /// After that it shows the screen, until the session has ended.
-pub fn show(mut show: Show) {
+pub fn show(mut show: Display) {
     let mut app = App::new(show.host.clone(), Arc::clone(&show.counters));
     loop {
         let Some(event) = show.events.blocking_recv() else {
             return;
         };
         let now = show.start.elapsed();
-        app.event(now, &event);
-        if matches!(event, Event::Locked { .. }) {
+        app.on_event(now, &event);
+        if matches!(event, SessionEvent::Locked { .. }) {
             break;
         }
-        plain::print(now, &event);
+        plain::print_event(now, &event);
     }
-    if show.screen(&mut app).is_err() {
-        // Without a screen, lines have to do.
+    if show.run_screen(&mut app).is_err() {
         while let Some(event) = show.events.blocking_recv() {
-            plain::print(show.start.elapsed(), &event);
+            plain::print_event(show.start.elapsed(), &event);
         }
     }
 }
 
-/// Whether ssh has the terminal.
 #[derive(PartialEq)]
-enum Login {
+enum LoginStep {
     No,
-    /// The user has asked for it.
     Wanted,
     Running,
 }
 
-impl Show {
-    /// Returns when the session has ended. An error means that the terminal
-    /// is of no use.
-    fn screen(&mut self, app: &mut App) -> io::Result<()> {
+impl Display {
+    fn run_screen(&mut self, app: &mut App) -> io::Result<()> {
         let mut screen = Some(Screen::open()?);
-        let mut login = Login::No;
+        let mut login = LoginStep::No;
         let mut drawn: Option<Instant> = None;
         loop {
             loop {
@@ -114,17 +100,19 @@ impl Show {
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => return Ok(()),
                 };
-                app.event(self.start.elapsed(), &event);
+                app.on_event(self.start.elapsed(), &event);
                 match event {
-                    Event::LoggingIn => login = Login::Running,
-                    Event::AttemptFailed(_) | Event::Reconnected if login == Login::Running => {
-                        login = Login::No;
+                    SessionEvent::LoggingIn => login = LoginStep::Running,
+                    SessionEvent::AttemptFailed(_) | SessionEvent::Reconnected
+                        if login == LoginStep::Running =>
+                    {
+                        login = LoginStep::No;
                     }
                     _ => {}
                 }
             }
-            if login != Login::No {
-                std::thread::sleep(POLL);
+            if login != LoginStep::No {
+                std::thread::sleep(POLL_INTERVAL);
                 continue;
             }
             let open = match &mut screen {
@@ -134,23 +122,21 @@ impl Show {
                     screen.insert(Screen::open()?)
                 }
             };
-            if drawn.is_none_or(|at| at.elapsed() >= DRAW) {
+            if drawn.is_none_or(|at| at.elapsed() >= DRAW_INTERVAL) {
                 let now = self.start.elapsed();
-                app.tick(now);
+                app.on_tick(now);
                 open.0.draw(|frame| draw::draw(frame, app, now))?;
                 drawn = Some(Instant::now());
             }
-            if event::poll(POLL)? {
+            if event::poll(POLL_INTERVAL)? {
                 match event::read()? {
                     event::Event::Key(key) if key.kind != KeyEventKind::Release => {
-                        // It may change what is shown.
                         drawn = None;
-                        if self.key(app, key.code, key.modifiers) {
-                            // ssh reads the password from the terminal
-                            // itself, so it must be back to normal first.
+                        if self.on_key(app, key.code, key.modifiers) {
+                            // ssh reads the password from the terminal itself: docs/adrs/0009-shuttle-tunnel-and-lock.md
                             screen = None;
-                            login = Login::Wanted;
-                            let _ = self.commands.send(Command::Login);
+                            login = LoginStep::Wanted;
+                            let _ = self.commands.send(SessionCommand::Login);
                         }
                     }
                     event::Event::Resize(..) => drawn = None,
@@ -160,16 +146,14 @@ impl Show {
         }
     }
 
-    /// Returns whether the user wants to log in again.
-    fn key(&self, app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> bool {
+    fn on_key(&self, app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> bool {
         match code {
-            // Raw mode turns Ctrl-C into a key.
             KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => {
                 self.interrupted.set();
-                let _ = self.commands.send(Command::Quit);
+                let _ = self.commands.send(SessionCommand::Quit);
             }
             KeyCode::Char('q') => {
-                let _ = self.commands.send(Command::Quit);
+                let _ = self.commands.send(SessionCommand::Quit);
             }
             KeyCode::Char('d') => app.toggle_details(),
             KeyCode::Char('r') => return true,

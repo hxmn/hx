@@ -18,21 +18,21 @@ use tokio::io::{
 use tokio::process::{Child, ChildStderr, Command};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::fetch::Source;
+use crate::fetch::BinarySource;
 use crate::mux::{self, Mux};
-use crate::proto::Target;
+use crate::protocol::Target;
 use crate::ssh::Destination;
 use crate::ssh::bootstrap::{self, Binary};
 use crate::ssh::command::SshCommand;
 
-const PING_EVERY: Duration = Duration::from_secs(1);
+const PING_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Everything that stays the same from one connection to the next.
-pub struct Server {
+pub struct LinkSettings {
     pub destination: Destination,
     pub address: SocketAddrV4,
     pub hx: PathBuf,
-    pub source: Source,
+    pub source: BinarySource,
     pub dns: Option<std::net::IpAddr>,
     pub dead_after: Duration,
     pub newer_options: Vec<&'static str>,
@@ -44,18 +44,17 @@ pub struct Server {
 pub struct Link {
     pub mux: Mux,
     ssh: Child,
-    alive: Alive,
+    last_seen: LastSeen,
     last_words: oneshot::Receiver<String>,
 }
 
-/// The time of the last byte from the server.
 #[derive(Clone)]
-struct Alive {
+struct LastSeen {
     start: Instant,
     millis: Arc<AtomicU64>,
 }
 
-impl Alive {
+impl LastSeen {
     fn new() -> Self {
         Self {
             start: Instant::now(),
@@ -74,13 +73,12 @@ impl Alive {
     }
 }
 
-/// Notes the time of every byte read.
-struct Watched<R> {
+struct WatchedReader<R> {
     inner: R,
-    alive: Alive,
+    last_seen: LastSeen,
 }
 
-impl<R: AsyncRead + Unpin> AsyncRead for Watched<R> {
+impl<R: AsyncRead + Unpin> AsyncRead for WatchedReader<R> {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -89,7 +87,7 @@ impl<R: AsyncRead + Unpin> AsyncRead for Watched<R> {
         let before = buf.filled().len();
         let result = Pin::new(&mut self.inner).poll_read(cx, buf);
         if buf.filled().len() > before {
-            self.alive.touch();
+            self.last_seen.touch();
         }
         result
     }
@@ -99,7 +97,7 @@ impl<R: AsyncRead + Unpin> AsyncRead for Watched<R> {
 /// never asks, and what it prints becomes part of the error; without it, the
 /// user sees it. Latencies go to `pings`.
 pub async fn connect(
-    server: &mut Server,
+    server: &mut LinkSettings,
     tun: Option<&str>,
     batch: bool,
     pings: mpsc::UnboundedSender<Duration>,
@@ -112,7 +110,7 @@ pub async fn connect(
         tun,
         dead_after: server.dead_after,
         batch,
-        newer: &server.newer_options,
+        newer_options: &server.newer_options,
         remote: &remote,
     };
     let mut ssh = Command::new("ssh")
@@ -131,22 +129,22 @@ pub async fn connect(
         unreachable!("both are pipes");
     };
     let mut last_words = collect_last_words(ssh.stderr.take());
-    let alive = Alive::new();
-    let mut from = BufReader::new(Watched {
+    let alive = LastSeen::new();
+    let mut from = BufReader::new(WatchedReader {
         inner: from,
-        alive: alive.clone(),
+        last_seen: alive.clone(),
     });
     let started = async {
         let system = bootstrap::read_system(&mut from).await?;
         if server.binary.is_none() {
             let source = server.source.clone();
-            let found = tokio::task::spawn_blocking(move || source.find(&system)).await;
+            let found = tokio::task::spawn_blocking(move || source.find_binary(&system)).await;
             server.binary = Some(found.map_err(|err| err.to_string())??);
         }
         let Some(binary) = &server.binary else {
             unreachable!("set above");
         };
-        bootstrap::start(&mut from, &mut to, binary).await?;
+        bootstrap::start_server(&mut from, &mut to, binary).await?;
         let mux = mux::client(tokio::io::join(from, to));
         let control = mux.open(Target::Control).await;
         let control = control.map_err(|err| format!("the server helper does not answer: {err}"))?;
@@ -156,17 +154,16 @@ pub async fn connect(
         Ok(started) => started,
         Err(message) => {
             drop(ssh);
-            // ssh knows better why it ended.
             let words = (&mut last_words).await.unwrap_or_default();
             return Err(if words.is_empty() { message } else { words });
         }
     };
-    tokio::spawn(ping(control, pings));
+    tokio::spawn(send_pings(control, pings));
     alive.touch();
     Ok(Link {
         mux,
         ssh,
-        alive,
+        last_seen: alive,
         last_words,
     })
 }
@@ -174,13 +171,13 @@ pub async fn connect(
 impl Link {
     /// How long nothing has come from the server.
     pub fn silence(&self) -> Duration {
-        self.alive.silence()
+        self.last_seen.silence()
     }
 
     /// Waits until ssh or the streams in it end, and says why.
-    pub async fn ended(&mut self) -> String {
+    pub async fn wait_for_end(&mut self) -> String {
         tokio::select! {
-            () = self.mux.closed() => {}
+            () = self.mux.wait_for_close() => {}
             _ = self.ssh.wait() => {}
         }
         let _ = self.ssh.start_kill();
@@ -192,8 +189,6 @@ impl Link {
     }
 }
 
-/// The last line ssh prints, once it has ended. The user sees the others'
-/// stderr directly.
 fn collect_last_words(stderr: Option<ChildStderr>) -> oneshot::Receiver<String> {
     let (sender, receiver) = oneshot::channel();
     tokio::spawn(async move {
@@ -202,7 +197,7 @@ fn collect_last_words(stderr: Option<ChildStderr>) -> oneshot::Receiver<String> 
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let line = line.trim();
-                // The closing remark hides the reason.
+                // The closing remark hides the reason: docs/specs/ssh.md
                 if !line.is_empty() && !line.starts_with("Connection closed by UNKNOWN") {
                     last = line.to_string();
                 }
@@ -213,12 +208,11 @@ fn collect_last_words(stderr: Option<ChildStderr>) -> oneshot::Receiver<String> 
     receiver
 }
 
-/// Sends a number every second and measures how long it takes to come back.
-async fn ping(control: mux::Stream, pings: mpsc::UnboundedSender<Duration>) {
+async fn send_pings(control: mux::Stream, pings: mpsc::UnboundedSender<Duration>) {
     let (mut from, mut to) = split(control);
     let sent = Mutex::new(VecDeque::new());
     let sending = async {
-        let mut ticks = tokio::time::interval(PING_EVERY);
+        let mut ticks = tokio::time::interval(PING_INTERVAL);
         for number in 0_u32.. {
             ticks.tick().await;
             if let Ok(mut sent) = sent.lock() {
@@ -243,6 +237,5 @@ async fn ping(control: mux::Stream, pings: mpsc::UnboundedSender<Duration>) {
             }
         }
     };
-    // An error means that the link has ended, which others notice too.
     let _: io::Result<((), ())> = async { tokio::try_join!(sending, receiving) }.await;
 }

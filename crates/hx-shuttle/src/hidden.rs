@@ -12,7 +12,7 @@ pub fn run_server(dns: Option<IpAddr>) -> Result<(), String> {
     let resolv_conf = std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default();
     let resolvers = server::resolvers(dns, &resolv_conf);
     let runtime = Runtime::new().map_err(|err| err.to_string())?;
-    let result = runtime.block_on(async { server::serve(fd::stdio()?, resolvers).await });
+    let result = runtime.block_on(async { server::serve(fd::open_stdio()?, resolvers).await });
     result.map_err(|err| err.to_string())
 }
 

@@ -1,5 +1,3 @@
-//! Streams over ssh's standard input and output, with yamux.
-
 use std::future::poll_fn;
 use std::io;
 use std::task::{Context, Poll};
@@ -9,10 +7,10 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::compat::{Compat, FuturesAsyncReadCompatExt, TokioAsyncReadCompatExt};
 use yamux::{Config, Connection, Mode};
 
-use super::{MAX_STREAMS, Mux, Stream, closed};
+use super::{MAX_STREAMS, Mux, Stream, closed_error};
 
-/// yamux insists on 256 KiB for each stream.
-const RECEIVE_WINDOW: usize = 256 * 1024 * MAX_STREAMS;
+// yamux wants 256 KiB for each stream: docs/specs/shuttle-protocol.md
+const MAX_RECEIVE_WINDOW: usize = 256 * 1024 * MAX_STREAMS;
 
 pub type YamuxStream = Compat<yamux::Stream>;
 
@@ -27,19 +25,19 @@ pub struct Opener {
 impl Opener {
     pub async fn open(&self) -> io::Result<YamuxStream> {
         let (reply, answer) = oneshot::channel();
-        self.requests.send(reply).map_err(|_| closed())?;
-        answer.await.map_err(|_| closed())?
+        self.requests.send(reply).map_err(|_| closed_error())?;
+        answer.await.map_err(|_| closed_error())?
     }
 
-    pub async fn closed(&self) {
+    pub async fn wait_for_close(&self) {
         self.requests.closed().await;
     }
 }
 
 fn config() -> Config {
     let mut config = Config::default();
-    // The window is checked against the number of streams, so it goes first.
-    config.set_max_connection_receive_window(Some(RECEIVE_WINDOW));
+    // yamux checks the window against the streams, so it goes first: docs/specs/shuttle-protocol.md
+    config.set_max_connection_receive_window(Some(MAX_RECEIVE_WINDOW));
     config.set_max_num_streams(MAX_STREAMS);
     config
 }
@@ -80,7 +78,6 @@ struct Driver<T> {
     connection: Connection<Compat<T>>,
     queue: mpsc::UnboundedReceiver<OpenRequest>,
     waiting: Option<OpenRequest>,
-    /// Every [`Mux`] is gone: close the connection.
     finished: bool,
 }
 
@@ -104,7 +101,6 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Driver<T> {
                 match self.connection.poll_new_outbound(cx) {
                     Poll::Ready(result) => {
                         let result = result.map(|s| s.compat()).map_err(io::Error::other);
-                        // The caller may have given up waiting.
                         let _ = request.send(result);
                         continue;
                     }
@@ -112,7 +108,6 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Driver<T> {
                 }
             }
             match self.connection.poll_next_inbound(cx) {
-                // The server never opens streams; drop it.
                 Poll::Ready(Some(Ok(_))) => {}
                 Poll::Ready(Some(Err(_)) | None) => return Poll::Ready(()),
                 Poll::Pending => return Poll::Pending,

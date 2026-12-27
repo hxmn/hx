@@ -31,6 +31,8 @@
   `10/8`. An address without a prefix length stands for 8 bits per part.
 - The flag `I` marks a route that only sockets bound to its interface use.
 - The routes of a TUN device disappear with it.
+- A socket is bound to an interface by its number. The scope of a link-local
+  address such as `fe80::1%en0` is that number.
 - `route -n monitor` prints a line for each change of an interface or route. A
   change of network comes as a burst of them.
 - Values set with `scutil` below `State:` live in memory and are gone after a

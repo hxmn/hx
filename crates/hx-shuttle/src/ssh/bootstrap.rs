@@ -1,10 +1,5 @@
-//! Gets the server helper running at the other end of an ssh connection.
-//!
-//! ssh runs [`SCRIPT`] on the server. It says which system it is on, takes
-//! the hx binary if the server does not have it yet, and becomes the helper.
-//! hx sends nothing after the binary until the script has confirmed it: the
-//! tool that reads the binary may read ahead, and would swallow the first
-//! bytes of the tunnel.
+//! Gets the server helper running at the other end of an ssh connection
+//! (`docs/specs/shuttle-protocol.md`).
 
 use std::io;
 use std::net::IpAddr;
@@ -14,17 +9,12 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWr
 
 pub const SERVER_SUBCOMMAND: &str = "__shuttle-server";
 
-/// Starts every line the script means for hx. Login scripts may print
-/// anything else before it.
+// Login scripts may print anything before it: docs/specs/ssh.md
 const MARKER: &str = "hx-shuttle: ";
 
-/// More noise than this is no login script.
 const MAX_NOISE: u64 = 64 * 1024;
 
-/// Runs under any POSIX shell. sshd hands it to the login shell first, which
-/// may be fish or tcsh: with the single quotes around it, those pass it on
-/// unchanged as long as it has no single quote, backslash, exclamation mark
-/// or line break. `ARGS` is replaced.
+// No single quote, backslash, exclamation mark or line break: docs/specs/ssh.md
 const SCRIPT: &str = concat!(
     r#"umask 077; m="hx-shuttle:"; "#,
     r#"echo "$m system $(uname -s) $(uname -m)"; "#,
@@ -60,7 +50,7 @@ pub struct ServerSystem {
 
 impl ServerSystem {
     /// The release of hx that runs there.
-    pub fn target(&self) -> Result<&'static str, String> {
+    pub fn release_target(&self) -> Result<&'static str, String> {
         match (self.os.as_str(), self.machine.as_str()) {
             ("Linux", "x86_64" | "amd64") => Ok("x86_64-unknown-linux-musl"),
             ("Linux", "aarch64" | "arm64") => Ok("aarch64-unknown-linux-musl"),
@@ -90,22 +80,22 @@ pub async fn read_system(from: &mut (impl AsyncBufRead + Unpin)) -> Result<Serve
             os: os.into(),
             machine: machine.into(),
         }),
-        _ => Err(unexpected(&line)),
+        _ => Err(unexpected_answer(&line)),
     }
 }
 
 /// Sends `binary` if the server does not have it. Afterwards the server
 /// helper is at the other end.
-pub async fn start(
+pub async fn start_server(
     from: &mut (impl AsyncBufRead + Unpin),
     to: &mut (impl AsyncWrite + Unpin),
     binary: &Binary,
 ) -> Result<(), String> {
     let header = format!("{} {}\n", binary.key, binary.bytes.len());
-    send(to, header.as_bytes()).await?;
+    send_bytes(to, header.as_bytes()).await?;
     let mut answer = read_marked(from).await?;
     if answer == "need" {
-        send(to, &binary.bytes).await?;
+        send_bytes(to, &binary.bytes).await?;
         answer = read_marked(from).await?;
     } else if answer == "have" {
         answer = read_marked(from).await?;
@@ -113,11 +103,11 @@ pub async fn start(
     match answer.strip_prefix("failed ") {
         Some(problem) => Err(format!("on the server: {problem}")),
         None if answer == "run" => Ok(()),
-        None => Err(unexpected(&answer)),
+        None => Err(unexpected_answer(&answer)),
     }
 }
 
-async fn send(to: &mut (impl AsyncWrite + Unpin), bytes: &[u8]) -> Result<(), String> {
+async fn send_bytes(to: &mut (impl AsyncWrite + Unpin), bytes: &[u8]) -> Result<(), String> {
     let result: io::Result<()> = async {
         to.write_all(bytes).await?;
         to.flush().await
@@ -126,7 +116,6 @@ async fn send(to: &mut (impl AsyncWrite + Unpin), bytes: &[u8]) -> Result<(), St
     result.map_err(|err| format!("the connection broke: {err}"))
 }
 
-/// The rest of the next line that starts with the marker.
 async fn read_marked(from: &mut (impl AsyncBufRead + Unpin)) -> Result<String, String> {
     let mut limited = from.take(MAX_NOISE);
     loop {
@@ -137,14 +126,14 @@ async fn read_marked(from: &mut (impl AsyncBufRead + Unpin)) -> Result<String, S
             return Err("ssh ended before the server helper ran".into());
         }
         let line = String::from_utf8_lossy(&line);
-        // Noise without a line break may stand in front of the marker.
+        // The noise may have no line break: docs/specs/ssh.md
         if let Some(at) = line.find(MARKER) {
             return Ok(line[at + MARKER.len()..].trim_end().to_string());
         }
     }
 }
 
-fn unexpected(line: &str) -> String {
+fn unexpected_answer(line: &str) -> String {
     format!("unexpected answer from the server: {line}")
 }
 
@@ -157,7 +146,6 @@ mod tests {
     use tokio::io::BufReader;
     use tokio::process::{Child, Command};
 
-    /// Stands in for hx on the "server": passes the check, then echoes.
     const FAKE_HX: &str =
         "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\necho \"ran $*\"\nexec cat\n";
 
@@ -168,7 +156,6 @@ mod tests {
         }
     }
 
-    /// What sshd does: the login shell runs the command.
     fn login(shell: &str, home: &Path, noise: &str) -> Child {
         let command = remote_command(Some("9.9.9.9".parse().unwrap()));
         Command::new(shell)
@@ -188,9 +175,8 @@ mod tests {
         let mut to = child.stdin.take().unwrap();
         let mut from = BufReader::new(child.stdout.take().unwrap());
         let system = read_system(&mut from).await?;
-        assert!(system.target().is_ok(), "{system:?}");
-        start(&mut from, &mut to, binary).await?;
-        // The very first bytes of the tunnel must arrive.
+        assert!(system.release_target().is_ok(), "{system:?}");
+        start_server(&mut from, &mut to, binary).await?;
         to.write_all(b"first bytes\n").await.unwrap();
         drop(to);
         let mut rest = String::new();
@@ -218,7 +204,6 @@ mod tests {
         let binary = binary(FAKE_HX);
         let first = run(shell, home.path(), "", &binary).await;
         assert_eq!(first.as_deref(), Ok(RAN), "{shell}");
-        // The second time there is nothing to send.
         let known = Binary {
             bytes: [].into(),
             ..binary
@@ -264,12 +249,11 @@ mod tests {
 
     #[tokio::test]
     async fn nothing_is_sent_before_the_confirmation() {
-        // A duplex pipe in place of the server shows the order of events.
         let (hx, server) = tokio::io::duplex(1024);
         let (from, mut to) = tokio::io::split(hx);
         let starting = tokio::spawn(async move {
             let mut from = BufReader::new(from);
-            start(&mut from, &mut to, &binary("1234")).await
+            start_server(&mut from, &mut to, &binary("1234")).await
         });
         let (mut from_hx, mut to_hx) = tokio::io::split(server);
         let mut buffer = vec![0; 64];
@@ -285,13 +269,13 @@ mod tests {
     }
 
     #[test]
-    fn targets() {
+    fn each_supported_system_has_a_release() {
         let target = |os: &str, machine: &str| {
             let system = ServerSystem {
                 os: os.into(),
                 machine: machine.into(),
             };
-            system.target()
+            system.release_target()
         };
         assert_eq!(target("Linux", "x86_64"), Ok("x86_64-unknown-linux-musl"));
         assert_eq!(target("Darwin", "arm64"), Ok("aarch64-apple-darwin"));

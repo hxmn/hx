@@ -1,5 +1,4 @@
-//! Decides which way new connections take: through ssh or through QUIC. The
-//! clock is passed in.
+//! Which way new connections take: through ssh or through QUIC (ADR-0010).
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -20,55 +19,59 @@ impl fmt::Display for Transport {
     }
 }
 
-/// Latencies are compared over this time.
-const SPAN: Duration = Duration::from_secs(10);
+const WINDOW_SPAN: Duration = Duration::from_secs(10);
 
-/// QUIC is trusted after so many answers.
-const ENOUGH: usize = 3;
+const MIN_ANSWERS: usize = 3;
 
-/// QUIC may be this much slower and is still used: under load it is better.
-const LEAVE: Duration = Duration::from_millis(10);
+// Two margins, so that the choice does not flap: docs/adrs/0010-shuttle-server-helper-and-transport.md
+const LEAVE_MARGIN: Duration = Duration::from_millis(10);
 
-/// To be used again it must be closer, so that the choice does not flap.
-const RETURN: Duration = Duration::from_millis(5);
+const RETURN_MARGIN: Duration = Duration::from_millis(5);
 
 #[derive(Debug)]
-pub struct Choice {
-    ssh: Window,
-    quic: Window,
+pub struct TransportChoice {
+    ssh: LatencyWindow,
+    quic: LatencyWindow,
     used: Transport,
 }
 
-impl Default for Choice {
+impl Default for TransportChoice {
     fn default() -> Self {
         Self {
-            ssh: Window::default(),
-            quic: Window::default(),
+            ssh: LatencyWindow::default(),
+            quic: LatencyWindow::default(),
             used: Transport::Ssh,
         }
     }
 }
 
-impl Choice {
+impl TransportChoice {
     /// Adds a measurement. Returns the way to use from now on, if it has
     /// changed.
-    pub fn add(&mut self, now: Duration, via: Transport, latency: Duration) -> Option<Transport> {
+    pub fn on_latency(
+        &mut self,
+        now: Duration,
+        via: Transport,
+        latency: Duration,
+    ) -> Option<Transport> {
         match via {
             Transport::Ssh => self.ssh.0.push_back((now, latency)),
             Transport::Quic => self.quic.0.push_back((now, latency)),
         }
-        self.ssh.forget(now);
-        self.quic.forget(now);
-        let quic = self.quic.middle().filter(|_| self.quic.0.len() >= ENOUGH)?;
-        // Without an answer from ssh there is nothing better than QUIC.
-        let good = self.ssh.middle().is_none_or(|ssh| {
+        self.ssh.drop_old(now);
+        self.quic.drop_old(now);
+        let quic = self
+            .quic
+            .median()
+            .filter(|_| self.quic.0.len() >= MIN_ANSWERS)?;
+        let good = self.ssh.median().is_none_or(|ssh| {
             let more = match self.used {
-                Transport::Quic => LEAVE,
-                Transport::Ssh => RETURN,
+                Transport::Quic => LEAVE_MARGIN,
+                Transport::Ssh => RETURN_MARGIN,
             };
             quic <= ssh + more
         });
-        self.switch(if good {
+        self.switch_to(if good {
             Transport::Quic
         } else {
             Transport::Ssh
@@ -76,29 +79,31 @@ impl Choice {
     }
 
     /// QUIC is dead. What it measured counts no more.
-    pub fn quic_died(&mut self) -> Option<Transport> {
+    pub fn on_quic_down(&mut self) -> Option<Transport> {
         self.quic.0.clear();
-        self.switch(Transport::Ssh)
+        self.switch_to(Transport::Ssh)
     }
 
-    fn switch(&mut self, to: Transport) -> Option<Transport> {
+    fn switch_to(&mut self, to: Transport) -> Option<Transport> {
         (std::mem::replace(&mut self.used, to) != to).then_some(to)
     }
 }
 
-/// The latencies of the last seconds.
 #[derive(Debug, Default)]
-struct Window(VecDeque<(Duration, Duration)>);
+struct LatencyWindow(VecDeque<(Duration, Duration)>);
 
-impl Window {
-    fn forget(&mut self, now: Duration) {
-        while self.0.front().is_some_and(|(at, _)| *at + SPAN < now) {
+impl LatencyWindow {
+    fn drop_old(&mut self, now: Duration) {
+        while self
+            .0
+            .front()
+            .is_some_and(|(at, _)| *at + WINDOW_SPAN < now)
+        {
             self.0.pop_front();
         }
     }
 
-    /// The median: a single slow answer decides nothing.
-    fn middle(&self) -> Option<Duration> {
+    fn median(&self) -> Option<Duration> {
         let mut latencies: Vec<Duration> = self.0.iter().map(|(_, latency)| *latency).collect();
         latencies.sort_unstable();
         latencies.get(latencies.len() / 2).copied()
@@ -110,14 +115,13 @@ mod tests {
     use super::*;
     use Transport::{Quic, Ssh};
 
-    /// One answer of each per second. Returns the changes and when.
     fn run(answers: impl IntoIterator<Item = (u64, u64)>) -> Vec<(usize, Transport)> {
-        let mut choice = Choice::default();
+        let mut choice = TransportChoice::default();
         let mut changes = Vec::new();
         for (second, (ssh, quic)) in answers.into_iter().enumerate() {
             let now = Duration::from_secs(second as u64);
             for (via, millis) in [(Ssh, ssh), (Quic, quic)] {
-                let change = choice.add(now, via, Duration::from_millis(millis));
+                let change = choice.on_latency(now, via, Duration::from_millis(millis));
                 changes.extend(change.map(|to| (second, to)));
             }
         }
@@ -151,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn it_does_not_flap_near_the_limit() {
+    fn the_choice_does_not_flap_near_the_limit() {
         assert_eq!(run([(30, 38); 60]), []);
         let near = [(30, 30); 10].into_iter().chain([(30, 38); 60]);
         assert_eq!(run(near), [(2, Quic)]);
@@ -159,16 +163,16 @@ mod tests {
 
     #[test]
     fn a_dead_quic_must_prove_itself_again() {
-        let mut choice = Choice::default();
+        let mut choice = TransportChoice::default();
         let ms = Duration::from_millis(20);
         for second in 0..5 {
-            choice.add(Duration::from_secs(second), Quic, ms);
+            choice.on_latency(Duration::from_secs(second), Quic, ms);
         }
-        assert_eq!(choice.quic_died(), Some(Ssh));
-        assert_eq!(choice.quic_died(), None);
+        assert_eq!(choice.on_quic_down(), Some(Ssh));
+        assert_eq!(choice.on_quic_down(), None);
         let now = Duration::from_secs(6);
-        assert_eq!(choice.add(now, Quic, ms), None);
-        assert_eq!(choice.add(now, Quic, ms), None);
-        assert_eq!(choice.add(now, Quic, ms), Some(Quic));
+        assert_eq!(choice.on_latency(now, Quic, ms), None);
+        assert_eq!(choice.on_latency(now, Quic, ms), None);
+        assert_eq!(choice.on_latency(now, Quic, ms), Some(Quic));
     }
 }

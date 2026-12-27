@@ -33,8 +33,7 @@ impl FromStr for Destination {
             }
             None => (host, None),
         };
-        // ssh would take a leading dash for an option, and a login shell on
-        // the way must not see anything special.
+        // ssh would take a leading dash for an option: docs/specs/ssh.md
         let plain = |part: &str| {
             !part.is_empty()
                 && !part.starts_with('-')

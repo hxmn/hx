@@ -6,11 +6,10 @@ use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use crate::mux::Stream;
-use crate::proto::{FRAME_HEADER, MAX_FRAME, read_frame, seal_frame, write_end};
+use crate::protocol::{FRAME_HEADER, MAX_FRAME, read_frame, seal_frame, write_end};
 
-/// Copies both ways until both directions have ended. When either breaks,
-/// the other one is reset too, so that neither program mistakes a broken
-/// connection for the end of the data.
+/// Copies both ways until both directions have ended. When either breaks, the
+/// other one is reset too.
 pub async fn relay(mut socket: TcpStream, stream: Stream) {
     let (mut from_client, mut to_client) = tokio::io::split(stream);
     let (mut from_target, mut to_target) = socket.split();
@@ -32,7 +31,6 @@ pub async fn relay(mut socket: TcpStream, stream: Stream) {
         }
     };
     if tokio::try_join!(up, down).is_err() {
-        // Close with a reset. Dropping the stream resets the other side.
         let _ = socket.set_zero_linger();
     }
 }

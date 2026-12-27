@@ -57,8 +57,7 @@ fn classify_v4(packet: &[u8], server: SocketAddrV4) -> Verdict<'_> {
     if target.is_multicast() || target.is_broadcast() || target.is_unspecified() {
         return Verdict::Drop;
     }
-    // Later fragments carry no ports. TCP is never fragmented here, and a
-    // DNS query that needs fragments does not exist.
+    // Later fragments have no ports: docs/specs/ip.md
     if ip.frag_offset() != 0 || ip.more_frags() {
         return Verdict::Drop;
     }
@@ -106,7 +105,7 @@ fn classify_v6(packet: &[u8]) -> Verdict<'_> {
     }
     match ip.next_header() {
         IpProtocol::Tcp => Verdict::ResetTcp,
-        // Never answer an ICMP message with an error.
+        // No error may answer an ICMP error: docs/specs/ip.md
         IpProtocol::Icmpv6 => Verdict::DropIcmp,
         _ => Verdict::RejectV6,
     }
@@ -127,7 +126,7 @@ pub mod samples {
     pub const SERVER: &str = "203.0.113.1:22";
     pub const PROGRAM: &str = "198.18.0.1:40000";
 
-    pub fn addr(text: &str) -> SocketAddrV4 {
+    pub fn address(text: &str) -> SocketAddrV4 {
         text.parse().unwrap()
     }
 
@@ -219,17 +218,17 @@ pub mod samples {
 
 #[cfg(test)]
 mod tests {
-    use super::samples::{PROGRAM, SERVER, addr, ipv4, ipv6, tcp, udp};
+    use super::samples::{PROGRAM, SERVER, address, ipv4, ipv6, tcp, udp};
     use super::*;
     use smoltcp::wire::TcpControl;
 
     fn verdict(packet: &[u8]) -> Verdict<'_> {
-        classify(packet, addr(SERVER))
+        classify(packet, address(SERVER))
     }
 
     #[test]
     fn tcp_segments_belong_to_a_connection() {
-        let (program, target) = (addr(PROGRAM), addr("192.0.2.7:443"));
+        let (program, target) = (address(PROGRAM), address("192.0.2.7:443"));
         let key = FlowKey { program, target };
         let syn = tcp(program, target, TcpControl::Syn, 1, None, b"");
         assert_eq!(verdict(&syn), Verdict::Tcp { key, opens: true });
@@ -241,11 +240,18 @@ mod tests {
 
     #[test]
     fn the_tunnel_never_carries_itself() {
-        let syn = tcp(addr(PROGRAM), addr(SERVER), TcpControl::Syn, 1, None, b"");
+        let syn = tcp(
+            address(PROGRAM),
+            address(SERVER),
+            TcpControl::Syn,
+            1,
+            None,
+            b"",
+        );
         assert_eq!(verdict(&syn), Verdict::ResetTcp);
         let other_port = tcp(
-            addr(PROGRAM),
-            addr("203.0.113.1:443"),
+            address(PROGRAM),
+            address("203.0.113.1:443"),
             TcpControl::Syn,
             1,
             None,
@@ -260,10 +266,10 @@ mod tests {
     #[test]
     fn dns_goes_to_the_server_whatever_its_address() {
         for resolver in ["198.18.0.2:53", "8.8.8.8:53", "192.168.1.1:53"] {
-            let packet = udp(addr(PROGRAM), addr(resolver), b"query");
+            let packet = udp(address(PROGRAM), address(resolver), b"query");
             let expected = Verdict::Dns {
-                program: addr(PROGRAM),
-                resolver: addr(resolver),
+                program: address(PROGRAM),
+                resolver: address(resolver),
                 query: b"query",
             };
             assert_eq!(verdict(&packet), expected);
@@ -272,27 +278,27 @@ mod tests {
 
     #[test]
     fn everything_else_is_rejected_or_dropped() {
-        let program = addr(PROGRAM);
-        let quic = udp(program, addr("192.0.2.7:443"), b"x");
+        let program = address(PROGRAM);
+        let quic = udp(program, address("192.0.2.7:443"), b"x");
         assert_eq!(verdict(&quic), Verdict::RejectUdp);
         for group in ["224.0.0.251:5353", "255.255.255.255:67", "0.0.0.0:9"] {
-            assert_eq!(verdict(&udp(program, addr(group), b"x")), Verdict::Drop);
+            assert_eq!(verdict(&udp(program, address(group), b"x")), Verdict::Drop);
         }
         let ping = ipv4(
             program,
-            addr("192.0.2.7:0"),
+            address("192.0.2.7:0"),
             IpProtocol::Icmp,
             &[8, 0, 0, 0, 0, 0, 0, 0],
         );
         assert_eq!(verdict(&ping), Verdict::DropIcmp);
         let gre = ipv4(
             program,
-            addr("192.0.2.7:0"),
+            address("192.0.2.7:0"),
             IpProtocol::Unknown(47),
             &[0; 8],
         );
         assert_eq!(verdict(&gre), Verdict::Drop);
-        let mut fragment = udp(program, addr("192.0.2.7:53"), b"x");
+        let mut fragment = udp(program, address("192.0.2.7:53"), b"x");
         fragment[6] = 0x20;
         assert_eq!(verdict(&fragment), Verdict::Drop);
         for broken in [&[][..], &[0x45], &[0x60, 0, 0], &[0xff; 40]] {

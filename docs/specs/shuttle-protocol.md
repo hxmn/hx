@@ -35,8 +35,9 @@ and starts it with 7 bytes: a kind, an IPv4 address and a port.
 
 The server answers each stream at once with the byte `0xa5`. yamux allows only
 256 streams that the other side has not acknowledged, and a target that never
-answers would hold its place for minutes. yamux gives each stream a window of
-at least 256 KiB.
+answers would hold its place for minutes. yamux wants a receive window of 256 KiB
+for each stream it may open, and checks that when either number is set: the
+window has to be set first.
 
 ### TCP
 

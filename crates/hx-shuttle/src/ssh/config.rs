@@ -6,7 +6,7 @@ pub struct SshConfig {
     pub hostname: String,
     pub port: u16,
     /// Options that this ssh knows, among those that newer ones added.
-    pub known: Vec<&'static str>,
+    pub known_options: Vec<&'static str>,
 }
 
 /// Newer options, with the values the tunnel needs. An older ssh refuses
@@ -38,7 +38,7 @@ pub fn parse(text: &str) -> Result<SshConfig, String> {
         port: value("port")
             .and_then(|port| port.parse().ok())
             .ok_or("ssh -G names no port")?,
-        known,
+        known_options: known,
     })
 }
 
@@ -51,7 +51,7 @@ mod tests {
         let config = parse("user me\nhostname 203.0.113.1\nport 2222\nstdinnull no\n").unwrap();
         assert_eq!(config.hostname, "203.0.113.1");
         assert_eq!(config.port, 2222);
-        assert_eq!(config.known, ["StdinNull=no"]);
+        assert_eq!(config.known_options, ["StdinNull=no"]);
         assert!(parse("port 22\n").is_err());
     }
 

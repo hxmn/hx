@@ -39,7 +39,7 @@ DNS to the router, sockets bound to an interface, forwarded packets.
 - A userspace TCP/IP stack (`smoltcp`) ends each connection locally, and its
   bytes go to the server as one stream. There is no TCP inside TCP.
 - Every connection has a stack instance and a task of its own, found by its
-  four-tuple. The SYN is held until the server has connected, so a refused
+  four-tuple. No packet is matched against thousands of sockets. The SYN is held until the server has connected, so a refused
   or unreachable target looks the same as without the tunnel.
 - UDP is answered with "port unreachable", IPv6 with a reset or
   "unreachable", so programs fall back at once. Port 53 to any address is
@@ -92,6 +92,8 @@ the old value back.
 - It accepts typed values only, checks the policy again itself, builds every
   rule and argument itself, and runs system tools by absolute path without a
   shell. It checks who owns the socket, and hx checks that the peer is root.
+- `hx` looks for its hidden subcommands before clap sees the arguments. They
+  read no config and no environment, and do not show up in completions.
 - It closes its copy of the device. When hx dies, the device and its routes
   are gone, and the filter stays.
 - It is a crate of its own, `hx-shuttle-root`, so that its `Cargo.toml`
@@ -111,7 +113,8 @@ the old value back.
 - The helper of a crashed run is told to end by its process id. It holds the
   lock file, so it is alive and the id is still its own.
 - What only shows the tunnel cannot stop it: a display that fails or panics
-  is given up, and the session goes on.
+  is given up, and the session goes on. ssh reads a password from the terminal
+  itself, so the screen is closed while it may ask.
 
 ## Consequences
 

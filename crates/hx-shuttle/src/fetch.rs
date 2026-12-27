@@ -7,20 +7,20 @@ use std::process::Command;
 
 use crate::ssh::bootstrap::{Binary, ServerSystem};
 
-const RELEASES: &str = "https://github.com/hxmn/hx/releases/download";
+const RELEASES_URL: &str = "https://github.com/hxmn/hx/releases/download";
 
 /// Where the binary comes from.
 #[derive(Debug, Clone)]
-pub struct Source {
+pub struct BinarySource {
     pub version: String,
     /// `--server-binary`
     pub given: Option<PathBuf>,
     /// This program.
     pub hx: PathBuf,
     /// Downloads are kept here.
-    pub cache: Option<PathBuf>,
+    pub cache_dir: Option<PathBuf>,
     /// Directories with curl, tar and a checksum tool.
-    pub tools: Vec<PathBuf>,
+    pub tool_dirs: Vec<PathBuf>,
 }
 
 /// The directories that are searched for tools, never `PATH`.
@@ -30,8 +30,7 @@ pub fn tool_dirs() -> Vec<PathBuf> {
         .to_vec()
 }
 
-/// The release target of this program, if it runs on other machines of the
-/// same kind: a build for glibc may not.
+// A build for glibc may not run on the server: docs/adrs/0010-shuttle-server-helper-and-transport.md
 fn portable_target() -> Option<&'static str> {
     let portable = cfg!(target_env = "musl") || cfg!(target_os = "macos");
     let target = match (cfg!(target_os = "macos"), cfg!(target_arch = "aarch64")) {
@@ -43,18 +42,18 @@ fn portable_target() -> Option<&'static str> {
     portable.then_some(target)
 }
 
-impl Source {
+impl BinarySource {
     /// Finds the binary for the server. Blocks, and may download.
-    pub fn find(&self, system: &ServerSystem) -> Result<Binary, String> {
+    pub fn find_binary(&self, system: &ServerSystem) -> Result<Binary, String> {
         if let Some(path) = &self.given {
-            return self.read(path);
+            return self.read_binary(path);
         }
-        let target = system.target()?;
+        let target = system.release_target()?;
         if portable_target() == Some(target) {
-            return self.read(&self.hx);
+            return self.read_binary(&self.hx);
         }
         let cache = self
-            .cache
+            .cache_dir
             .as_ref()
             .ok_or("neither HOME nor XDG_CACHE_HOME is set")?;
         let kept = cache
@@ -66,10 +65,10 @@ impl Source {
                 format!("cannot get hx for the server: {err}; --server-binary <FILE> avoids this")
             })?;
         }
-        self.read(&kept)
+        self.read_binary(&kept)
     }
 
-    fn read(&self, path: &Path) -> Result<Binary, String> {
+    fn read_binary(&self, path: &Path) -> Result<Binary, String> {
         let bytes =
             fs::read(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
         let hash = blake3::hash(&bytes).to_hex();
@@ -82,7 +81,7 @@ impl Source {
     fn download(&self, target: &str, kept: &Path) -> Result<(), String> {
         let name = format!("hx-v{}-{target}", self.version);
         let archive = format!("{name}.tar.gz");
-        let base = format!("{RELEASES}/v{}", self.version);
+        let base = format!("{RELEASES_URL}/v{}", self.version);
         let work = kept.with_extension(format!("new-{}", std::process::id()));
         let result = (|| {
             fs::create_dir_all(&work).map_err(|err| err.to_string())?;
@@ -98,31 +97,29 @@ impl Source {
                     file,
                     &url,
                 ];
-                self.run("curl", &args, &work)?;
+                self.run_tool("curl", &args, &work)?;
             }
             let sums =
                 fs::read_to_string(work.join("SHA256SUMS")).map_err(|err| err.to_string())?;
             let expected = checksum_of(&sums, &archive)
                 .ok_or_else(|| format!("the release has no {archive}"))?;
             let printed = self
-                .run("sha256sum", &[&archive], &work)
-                .or_else(|_| self.run("shasum", &["-a", "256", &archive], &work))?;
+                .run_tool("sha256sum", &[&archive], &work)
+                .or_else(|_| self.run_tool("shasum", &["-a", "256", &archive], &work))?;
             if printed.split_whitespace().next() != Some(expected) {
                 return Err(format!("{archive} does not match its checksum"));
             }
             let member = format!("{name}/hx");
-            self.run("tar", &["-xzf", &archive, &member], &work)?;
+            self.run_tool("tar", &["-xzf", &archive, &member], &work)?;
             fs::rename(work.join(member), kept).map_err(|err| err.to_string())
         })();
-        // Only what this function put there.
         let _ = fs::remove_dir_all(&work);
         result
     }
 
-    /// Runs the tool in `dir` and returns what it prints.
-    fn run(&self, tool: &str, args: &[&str], dir: &Path) -> Result<String, String> {
+    fn run_tool(&self, tool: &str, args: &[&str], dir: &Path) -> Result<String, String> {
         let path = self
-            .tools
+            .tool_dirs
             .iter()
             .map(|dir| dir.join(tool))
             .find(|path| path.is_file());
@@ -140,7 +137,6 @@ impl Source {
     }
 }
 
-/// The line of `file` in the output of `sha256sum`.
 fn checksum_of<'a>(sums: &'a str, file: &str) -> Option<&'a str> {
     sums.lines().find_map(|line| {
         let (sum, name) = line.split_once(char::is_whitespace)?;
@@ -154,42 +150,43 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    const SUM: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const CHECKSUM: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
     struct Setup {
-        tmp: tempfile::TempDir,
-        source: Source,
+        temp_dir: tempfile::TempDir,
+        source: BinarySource,
     }
 
-    fn tool(setup: &Setup, name: &str, script: &str) {
-        let path = setup.tmp.path().join("tools").join(name);
+    fn write_tool(setup: &Setup, name: &str, script: &str) {
+        let path = setup.temp_dir.path().join("tools").join(name);
         fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    /// Fakes that "download" an archive with the checksum `sum`.
-    fn setup(sum: &str) -> Setup {
+    fn setup(checksum: &str) -> Setup {
         let tmp = tempfile::tempdir().unwrap();
         let tools = tmp.path().join("tools");
         fs::create_dir(&tools).unwrap();
         let hx = tmp.path().join("this-hx");
         fs::write(&hx, "this").unwrap();
-        let source = Source {
+        let source = BinarySource {
             version: "9.9.9".into(),
             given: None,
             hx,
-            cache: Some(tmp.path().join("cache")),
-            tools: vec![tools],
+            cache_dir: Some(tmp.path().join("cache")),
+            tool_dirs: vec![tools],
         };
-        let setup = Setup { tmp, source };
+        let setup = Setup {
+            temp_dir: tmp,
+            source,
+        };
         let name = "hx-v9.9.9-riscv.tar.gz";
-        // $7 is the output file.
         let curl = format!(
-            "[ \"$7\" = SHA256SUMS ] && echo '{SUM}  {name}' > \"$7\" || echo archive > \"$7\""
+            "[ \"$7\" = SHA256SUMS ] && echo '{CHECKSUM}  {name}' > \"$7\" || echo archive > \"$7\""
         );
-        tool(&setup, "curl", &curl);
-        tool(&setup, "shasum", &format!("echo '{sum}  file'"));
-        tool(
+        write_tool(&setup, "curl", &curl);
+        write_tool(&setup, "shasum", &format!("echo '{checksum}  file'"));
+        write_tool(
             &setup,
             "tar",
             "mkdir hx-v9.9.9-riscv; echo released > hx-v9.9.9-riscv/hx",
@@ -198,7 +195,7 @@ mod tests {
     }
 
     fn download(setup: &Setup) -> Result<String, String> {
-        let kept = setup.tmp.path().join("cache/shuttle/v9.9.9-riscv/hx");
+        let kept = setup.temp_dir.path().join("cache/shuttle/v9.9.9-riscv/hx");
         setup.source.download("riscv", &kept)?;
         let dir = kept.parent().unwrap();
         assert_eq!(fs::read_dir(dir).unwrap().count(), 1, "leftovers");
@@ -207,7 +204,7 @@ mod tests {
 
     #[test]
     fn downloads_a_checked_release() {
-        assert_eq!(download(&setup(SUM)).as_deref(), Ok("released\n"));
+        assert_eq!(download(&setup(CHECKSUM)).as_deref(), Ok("released\n"));
     }
 
     #[test]
@@ -217,7 +214,7 @@ mod tests {
         assert!(err.contains("does not match"), "{err}");
         assert!(
             !setup
-                .tmp
+                .temp_dir
                 .path()
                 .join("cache/shuttle/v9.9.9-riscv/hx")
                 .exists()
@@ -226,30 +223,30 @@ mod tests {
 
     #[test]
     fn a_missing_tool_is_named() {
-        let setup = setup(SUM);
-        fs::remove_file(setup.tmp.path().join("tools/curl")).unwrap();
+        let setup = setup(CHECKSUM);
+        fs::remove_file(setup.temp_dir.path().join("tools/curl")).unwrap();
         assert_eq!(download(&setup).unwrap_err(), "curl is not installed");
     }
 
     #[test]
     fn a_given_file_wins() {
-        let mut setup = setup(SUM);
-        let given = setup.tmp.path().join("given");
+        let mut setup = setup(CHECKSUM);
+        let given = setup.temp_dir.path().join("given");
         fs::write(&given, "given").unwrap();
         setup.source.given = Some(given);
         let system = ServerSystem {
             os: "Plan9".into(),
             machine: "mips".into(),
         };
-        let binary = setup.source.find(&system).unwrap();
+        let binary = setup.source.find_binary(&system).unwrap();
         assert_eq!(&binary.bytes[..], b"given");
         assert!(binary.key.starts_with("9.9.9-") && binary.key.len() == 22);
     }
 
     #[test]
     fn checksums_are_found_by_name() {
-        let sums = format!("{SUM}  other.tar.gz\n{SUM} *hx.tar.gz\nshort  bad.tar.gz\n");
-        assert_eq!(checksum_of(&sums, "hx.tar.gz"), Some(SUM));
+        let sums = format!("{CHECKSUM}  other.tar.gz\n{CHECKSUM} *hx.tar.gz\nshort  bad.tar.gz\n");
+        assert_eq!(checksum_of(&sums, "hx.tar.gz"), Some(CHECKSUM));
         assert_eq!(checksum_of(&sums, "bad.tar.gz"), None);
         assert_eq!(checksum_of(&sums, "x.tar.gz"), None);
     }

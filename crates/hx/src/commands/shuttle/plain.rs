@@ -1,68 +1,68 @@
-//! Plain lines about the tunnel, on stderr, and the summary at the end.
-//!
-//! Nothing here panics when the terminal is gone: the network must still be
-//! restored.
-
 use std::io::{self, Write};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use hx_core::human::format_size;
-use hx_shuttle::session::{Event, Report};
-use hx_shuttle::state::Health;
-use hx_shuttle::stats::Latency;
+use hx_shuttle::session::{SessionEvent, SessionReport};
+use hx_shuttle::statistics::LatencyTotals;
+use hx_shuttle::watchdog::Health;
 use ipnet::Ipv4Net;
 
 /// Prints what there is to say about an event, with the time since the
 /// start.
-pub fn print(elapsed: Duration, event: &Event) {
-    if let Some(line) = line(event) {
+pub fn print_event(elapsed: Duration, event: &SessionEvent) {
+    if let Some(line) = event_line(event) {
         let _ = writeln!(io::stderr(), "{} {line}", clock(elapsed));
     }
 }
 
-pub fn note(line: &str) {
+pub fn print_note(line: &str) {
     let _ = writeln!(io::stderr(), "note: {line}");
 }
 
 /// What to say about an event, if anything.
-pub fn line(event: &Event) -> Option<String> {
+pub fn event_line(event: &SessionEvent) -> Option<String> {
     Some(match event {
-        Event::Connecting => "connecting".into(),
-        Event::Connected => "connected; taking the lock with sudo".into(),
-        Event::Locked { local, notes } => {
-            let mut text = format!("up: only the tunnel is open; {}", networks(local));
+        SessionEvent::Connecting => "connecting".into(),
+        SessionEvent::Connected => "connected; taking the lock with sudo".into(),
+        SessionEvent::Locked { local, notes } => {
+            let mut text = format!("up: only the tunnel is open; {}", network_list(local));
             for note in notes {
                 text += &format!("\nnote: {note}");
             }
             text
         }
-        Event::Health(Health::Good) => "the server answers again".into(),
-        Event::Health(Health::Degraded) => "the server is silent".into(),
-        // `Lost` says it.
-        Event::Health(Health::Dead) | Event::Latency(..) | Event::PingLost => return None,
-        Event::Using { via, why } => format!("new connections use {via}: {why}"),
-        Event::NoFastPath(why) => format!("only ssh is used, QUIC is not available: {why}"),
-        Event::Lost(reason) => format!("down: {reason}"),
-        Event::Retrying(pause) => {
+        SessionEvent::Health(Health::Good) => "the server answers again".into(),
+        SessionEvent::Health(Health::Degraded) => "the server is silent".into(),
+        SessionEvent::Health(Health::Dead) | SessionEvent::Latency(..) | SessionEvent::PingLost => {
+            return None;
+        }
+        SessionEvent::Using { via, why } => format!("new connections use {via}: {why}"),
+        SessionEvent::NoFastPath(why) => format!("only ssh is used, QUIC is not available: {why}"),
+        SessionEvent::Lost(reason) => format!("down: {reason}"),
+        SessionEvent::Retrying(pause) => {
             format!("still locked; reconnecting in {} s", pause.as_secs())
         }
-        Event::AttemptFailed(reason) => format!("cannot connect: {reason}"),
-        Event::LoggingIn => "connecting again; ssh may ask".into(),
-        Event::Reconnected => "up again".into(),
-        Event::LocalNetworks(local) => format!("the network has changed; {}", networks(local)),
-        Event::Relocked(why) => format!("the packet filter was loaded again: {why}"),
-        Event::Unlocked(why) => format!("UNLOCKED: traffic may leave directly: {why}"),
-        Event::RootGone => "the root helper is gone: the lock stays, but nobody watches it; \
+        SessionEvent::AttemptFailed(reason) => format!("cannot connect: {reason}"),
+        SessionEvent::LoggingIn => "connecting again; ssh may ask".into(),
+        SessionEvent::Reconnected => "up again".into(),
+        SessionEvent::LocalNetworks(local) => {
+            format!("the network has changed; {}", network_list(local))
+        }
+        SessionEvent::Relocked(why) => format!("the packet filter was loaded again: {why}"),
+        SessionEvent::Unlocked(why) => format!("UNLOCKED: traffic may leave directly: {why}"),
+        SessionEvent::RootGone => {
+            "the root helper is gone: the lock stays, but nobody watches it; \
              run hx shuttle --unlock after quitting"
-            .into(),
-        Event::Quitting => "restoring the network".into(),
-        Event::Restored => "the network is restored".into(),
-        Event::CommandFailed(why) => format!("--exec: {why}"),
+                .into()
+        }
+        SessionEvent::Quitting => "restoring the network".into(),
+        SessionEvent::Restored => "the network is restored".into(),
+        SessionEvent::CommandFailed(why) => format!("--exec: {why}"),
     })
 }
 
-pub fn networks(local: &[Ipv4Net]) -> String {
+pub fn network_list(local: &[Ipv4Net]) -> String {
     if local.is_empty() {
         return "local networks are blocked".into();
     }
@@ -70,22 +70,22 @@ pub fn networks(local: &[Ipv4Net]) -> String {
     format!("local: {}", names.join(", "))
 }
 
-pub fn summary(report: &Report) -> String {
+pub fn summary_text(report: &SessionReport) -> String {
     let bytes =
         |counter: &std::sync::atomic::AtomicU64| format_size(counter.load(Ordering::Relaxed));
-    let latency = |latency: &Latency| {
+    let latency = |latency: &LatencyTotals| {
         latency.summary().map(|latency| {
             format!(
                 "min {}, avg {}, max {}",
                 millis(latency.min),
-                millis(latency.avg),
+                millis(latency.average),
                 millis(latency.max)
             )
         })
     };
-    let ssh = latency(&report.latency).unwrap_or("unknown".into());
+    let ssh = latency(&report.ssh_latency).unwrap_or("unknown".into());
     let quic =
-        latency(&report.fast_latency).map_or(String::new(), |quic| format!("Over QUIC {quic}\n"));
+        latency(&report.quic_latency).map_or(String::new(), |quic| format!("Over QUIC {quic}\n"));
     format!(
         "Duration  {}\nDown      {}\nUp        {}\nLatency   {ssh}\n{quic}Outages   {}\n",
         clock(report.duration),
@@ -109,12 +109,12 @@ fn millis(time: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hx_shuttle::choice::Transport;
     use hx_shuttle::session::Ending;
+    use hx_shuttle::transport::Transport;
 
     #[test]
-    fn event_lines() {
-        let locked = |local: &[&str]| Event::Locked {
+    fn each_event_has_its_line() {
+        let locked = |local: &[&str]| SessionEvent::Locked {
             local: local.iter().map(|net| net.parse().unwrap()).collect(),
             notes: vec![],
         };
@@ -128,30 +128,33 @@ mod tests {
                 "up: only the tunnel is open; local: 10.0.0.0/8, 192.168.1.0/24",
             ),
             (
-                Event::Retrying(Duration::from_secs(4)),
+                SessionEvent::Retrying(Duration::from_secs(4)),
                 "still locked; reconnecting in 4 s",
             ),
         ] {
-            assert_eq!(line(&event).as_deref(), Some(expected));
+            assert_eq!(event_line(&event).as_deref(), Some(expected));
         }
-        assert_eq!(line(&Event::Latency(Transport::Ssh, Duration::ZERO)), None);
+        assert_eq!(
+            event_line(&SessionEvent::Latency(Transport::Ssh, Duration::ZERO)),
+            None
+        );
     }
 
     #[test]
-    fn summary_text() {
-        let mut latency = Latency::default();
+    fn the_summary_names_every_value() {
+        let mut latency = LatencyTotals::default();
         latency.add(Duration::from_micros(21_400));
-        let report = Report {
+        let report = SessionReport {
             ending: Ending::Quit,
             duration: Duration::from_secs(2530),
             counters: Default::default(),
-            latency,
-            fast_latency: Latency::default(),
+            ssh_latency: latency,
+            quic_latency: LatencyTotals::default(),
             outages: 2,
         };
         report.counters.down.store(2048, Ordering::Relaxed);
         assert_eq!(
-            summary(&report),
+            summary_text(&report),
             format!(
                 "Duration  00:42:10\nDown      {}\nUp        {}\n\
                  Latency   min 21 ms, avg 21 ms, max 21 ms\nOutages   2\n",

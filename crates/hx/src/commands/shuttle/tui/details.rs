@@ -1,11 +1,9 @@
-//! The pane behind `d`: connections and DNS lookups one by one.
-
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::time::Duration;
 
 use hx_core::human::format_size;
-use hx_shuttle::activity::{Answer, ConnectionInfo, Lookup, Snapshot, State};
+use hx_shuttle::activity::{ConnectionSnapshot, ConnectionState, DnsAnswer, Lookup, Snapshot};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
@@ -14,30 +12,25 @@ use ratatui::widgets::{Cell, Row, Table};
 use super::super::plain::clock;
 use super::app::Rates;
 
-/// From this width on there is room for addresses and ports.
-const WIDE: u16 = 110;
+const WIDE_COLUMNS: u16 = 110;
 
-/// The rows a table needs besides its content: an empty one and the header.
-const HEADER: u16 = 2;
+const HEADER_ROWS: u16 = 2;
 
 #[derive(Default)]
 pub struct Details {
-    /// With bytes per second, the busiest first, then the newest.
-    connections: Vec<(ConnectionInfo, u64)>,
-    /// With the time since the start, the newest first.
+    connections: Vec<(ConnectionSnapshot, u64)>,
     lookups: Vec<(Duration, Lookup)>,
     rates: HashMap<u64, Rates>,
 }
 
 impl Details {
     pub fn update(&mut self, now: Duration, snapshot: Snapshot) {
-        // Rates of connections that are gone stay behind.
         let mut before = std::mem::take(&mut self.rates);
         self.connections.clear();
         for connection in snapshot.connections {
             let mut rates = before.remove(&connection.id).unwrap_or_default();
             rates.add(now, connection.down, connection.up);
-            let (down, up) = rates.now();
+            let (down, up) = rates.current();
             self.rates.insert(connection.id, rates);
             self.connections.push((connection, down + up));
         }
@@ -57,8 +50,9 @@ impl Details {
     }
 
     fn draw_connections(&self, frame: &mut Frame, area: Rect) {
-        let wide = area.width >= WIDE;
-        let shown = usize::from(area.height.saturating_sub(HEADER)).min(self.connections.len());
+        let wide = area.width >= WIDE_COLUMNS;
+        let shown =
+            usize::from(area.height.saturating_sub(HEADER_ROWS)).min(self.connections.len());
         let title = match self.connections.len() {
             all if all > shown => format!(" connections, {shown} of {all}"),
             _ => " connections".into(),
@@ -82,7 +76,7 @@ impl Details {
             let mut cells = vec![
                 Cell::from(format!(" {name}:{}", info.target.port())),
                 info.via.to_string().into(),
-                state(info),
+                state_cell(info),
                 format!("{}/s", format_size(*rate)).into(),
                 format_size(info.down).into(),
                 format_size(info.up).into(),
@@ -101,9 +95,9 @@ impl Details {
             Row::new([
                 Cell::from(format!(" {}", clock(*at))).dim(),
                 lookup.name.clone().into(),
-                lookup.kind.clone().into(),
+                lookup.record_type.clone().into(),
                 format!("{} ms", lookup.took.as_millis()).into(),
-                answer(&lookup.answer),
+                answer_cell(&lookup.answer),
             ])
         });
         let widths = [
@@ -127,30 +121,30 @@ fn table<'a>(
     Table::new(rows, widths).header(header)
 }
 
-fn state(info: &ConnectionInfo) -> Cell<'static> {
+fn state_cell(info: &ConnectionSnapshot) -> Cell<'static> {
     match info.state {
-        State::Open => clock(info.age).into(),
-        State::Connecting => Cell::from("connecting").yellow(),
-        State::Refused => Cell::from("refused").red(),
-        State::Unreachable => Cell::from("unreachable").red(),
-        State::Closed => Cell::from("closed").dim(),
+        ConnectionState::Open => clock(info.age).into(),
+        ConnectionState::Connecting => Cell::from("connecting").yellow(),
+        ConnectionState::Refused => Cell::from("refused").red(),
+        ConnectionState::Unreachable => Cell::from("unreachable").red(),
+        ConnectionState::Closed => Cell::from("closed").dim(),
     }
 }
 
-fn answer(answer: &Answer) -> Cell<'static> {
+fn answer_cell(answer: &DnsAnswer) -> Cell<'static> {
     let (text, color) = match answer {
-        Answer::Addresses(addresses) => {
+        DnsAnswer::Addresses(addresses) => {
             let addresses: Vec<String> = addresses.iter().map(ToString::to_string).collect();
             return addresses.join(", ").into();
         }
-        Answer::Records(0) => ("no records".into(), Color::Yellow),
-        Answer::Records(1) => return "1 record".into(),
-        Answer::Records(count) => return format!("{count} records").into(),
-        Answer::NoSuchName => ("no such name".into(), Color::Yellow),
-        Answer::Error(2) => ("the resolver failed".into(), Color::Red),
-        Answer::Error(5) => ("refused".into(), Color::Red),
-        Answer::Error(code) => (format!("error {code}"), Color::Red),
-        Answer::Missing => ("no answer".into(), Color::Red),
+        DnsAnswer::Records(0) => ("no records".into(), Color::Yellow),
+        DnsAnswer::Records(1) => return "1 record".into(),
+        DnsAnswer::Records(count) => return format!("{count} records").into(),
+        DnsAnswer::NoSuchName => ("no such name".into(), Color::Yellow),
+        DnsAnswer::Error(2) => ("the resolver failed".into(), Color::Red),
+        DnsAnswer::Error(5) => ("refused".into(), Color::Red),
+        DnsAnswer::Error(code) => (format!("error {code}"), Color::Red),
+        DnsAnswer::Missing => ("no answer".into(), Color::Red),
     };
     Cell::from(text).style(Style::new().fg(color))
 }
@@ -158,13 +152,18 @@ fn answer(answer: &Answer) -> Cell<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hx_shuttle::choice::Transport;
+    use hx_shuttle::transport::Transport;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use std::time::Instant;
 
-    fn connection(id: u64, name: Option<&str>, state: State, down: u64) -> ConnectionInfo {
-        ConnectionInfo {
+    fn connection(
+        id: u64,
+        name: Option<&str>,
+        state: ConnectionState,
+        down: u64,
+    ) -> ConnectionSnapshot {
+        ConnectionSnapshot {
             id,
             port: 40000 + id as u16,
             target: format!("192.0.2.{id}:443").parse().unwrap(),
@@ -177,27 +176,26 @@ mod tests {
         }
     }
 
-    /// Two updates, a second apart: the first connection loads something.
     fn details() -> Details {
         let mut details = Details::default();
         for second in [99, 100] {
             let loaded = (second - 99) * 2048;
             let connections = vec![
-                connection(1, Some("busy.example"), State::Open, loaded),
-                connection(2, None, State::Refused, 0),
-                connection(3, None, State::Connecting, 0),
+                connection(1, Some("busy.example"), ConnectionState::Open, loaded),
+                connection(2, None, ConnectionState::Refused, 0),
+                connection(3, None, ConnectionState::Connecting, 0),
             ];
             let lookup = |name: &str, answer| Lookup {
                 name: name.into(),
-                kind: "AAAA".into(),
+                record_type: "AAAA".into(),
                 answer,
                 took: Duration::from_millis(31),
                 end: Instant::now(),
             };
             let address = "192.0.2.1".parse().unwrap();
             let lookups = vec![
-                lookup("busy.example", Answer::Addresses(vec![address])),
-                lookup("typo.example", Answer::NoSuchName),
+                lookup("busy.example", DnsAnswer::Addresses(vec![address])),
+                lookup("typo.example", DnsAnswer::NoSuchName),
             ];
             let snapshot = Snapshot {
                 connections,
@@ -232,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn everything_is_in_the_pane() {
+    fn the_pane_shows_connections_and_lookups() {
         let narrow = screen(80, 14);
         for part in [
             "busy.example:443",

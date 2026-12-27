@@ -1,66 +1,64 @@
-//! The ways to the server of one ssh connection, and which one is used.
-
 use std::time::Instant;
 
-use crate::choice::{Choice, Transport};
-use crate::fast::{Fast, FastEvent, FastPath};
+use crate::fast_path::{FastEvent, FastPath, FastPathPort};
 use crate::mux::Mux;
+use crate::transport::{Transport, TransportChoice};
 
 pub struct Paths {
     ssh: Mux,
-    fast: Option<FastPath>,
+    fast_path: Option<FastPath>,
     quic: Option<Mux>,
-    choice: Choice,
+    choice: TransportChoice,
     start: Instant,
 }
 
 impl Paths {
-    pub fn new(ssh: Mux, fast: Fast, server: std::net::Ipv4Addr, tun: &str) -> Self {
-        let port = match fast {
-            Fast::Off => None,
-            Fast::AnyPort => Some(0),
-            Fast::Port(port) => Some(port),
+    pub fn new(ssh: Mux, port: FastPathPort, server: std::net::Ipv4Addr, tun: &str) -> Self {
+        let port = match port {
+            FastPathPort::Off => None,
+            FastPathPort::AnyPort => Some(0),
+            FastPathPort::Port(port) => Some(port),
         };
         Self {
-            fast: port.map(|port| FastPath::start(ssh.clone(), server, tun.to_string(), port)),
+            fast_path: port.map(|port| FastPath::start(ssh.clone(), server, tun.to_string(), port)),
             ssh,
             quic: None,
-            choice: Choice::default(),
+            choice: TransportChoice::default(),
             start: Instant::now(),
         }
     }
 
     /// What happens on the fast path. Never returns without one.
-    pub async fn event(&mut self) -> FastEvent {
-        match &mut self.fast {
-            Some(fast) => fast.event().await,
+    pub async fn next_event(&mut self) -> FastEvent {
+        match &mut self.fast_path {
+            Some(fast) => fast.next_event().await,
             None => std::future::pending().await,
         }
     }
 
-    pub fn quic_is_up(&mut self, mux: Mux) {
+    pub fn on_quic_up(&mut self, mux: Mux) {
         self.quic = Some(mux);
     }
 
     /// Returns the way for new connections if it has changed.
-    pub fn quic_died(&mut self) -> Option<(Transport, Mux)> {
-        let change = self.choice.quic_died();
+    pub fn on_quic_down(&mut self) -> Option<(Transport, Mux)> {
+        let change = self.choice.on_quic_down();
         self.quic = None;
-        self.chosen(change)
+        self.chosen_mux(change)
     }
 
     /// Adds a measurement. Returns the way for new connections if it has
     /// changed.
-    pub fn latency(
+    pub fn on_latency(
         &mut self,
         via: Transport,
         latency: std::time::Duration,
     ) -> Option<(Transport, Mux)> {
-        let change = self.choice.add(self.start.elapsed(), via, latency);
-        self.chosen(change)
+        let change = self.choice.on_latency(self.start.elapsed(), via, latency);
+        self.chosen_mux(change)
     }
 
-    fn chosen(&self, change: Option<Transport>) -> Option<(Transport, Mux)> {
+    fn chosen_mux(&self, change: Option<Transport>) -> Option<(Transport, Mux)> {
         let mux = match change? {
             Transport::Ssh => self.ssh.clone(),
             Transport::Quic => self.quic.clone()?,

@@ -12,8 +12,8 @@ use smoltcp::wire::{
 
 const HOP_LIMIT: u8 = 64;
 
-/// How much of the packet an ICMP error quotes: enough for the ports.
-const QUOTED: usize = 64;
+// Enough for the ports: docs/specs/ip.md
+const MAX_QUOTED: usize = 64;
 
 /// The RST that refuses `packet`, a TCP segment over IPv4 or IPv6. `None`
 /// for a RST, which must not be answered, and for anything broken.
@@ -33,8 +33,7 @@ pub fn tcp_reset(packet: &[u8]) -> Option<Vec<u8>> {
     if tcp.rst() {
         return None;
     }
-    // RFC 9293, 3.10.7.1: a segment with an ACK gets its number back; any
-    // other one is acknowledged.
+    // RFC 9293, 3.10.7.1: docs/specs/ip.md
     let (seq_number, ack_number) = if tcp.ack() {
         (tcp.ack_number(), None)
     } else {
@@ -86,7 +85,7 @@ fn icmpv4_error(packet: &[u8], reason: Icmpv4DstUnreachable) -> Option<Vec<u8>> 
             payload_len: body.len(),
             hop_limit: ip.hop_limit(),
         },
-        data: &body[..body.len().min(QUOTED)],
+        data: &body[..body.len().min(MAX_QUOTED)],
     };
     let mut message = vec![0; repr.buffer_len()];
     repr.emit(
@@ -114,7 +113,7 @@ pub fn v6_unreachable(packet: &[u8]) -> Option<Vec<u8>> {
             payload_len: body.len(),
             hop_limit: ip.hop_limit(),
         },
-        data: &body[..body.len().min(QUOTED)],
+        data: &body[..body.len().min(MAX_QUOTED)],
     };
     let mut message = vec![0; repr.buffer_len()];
     repr.emit(
@@ -132,7 +131,7 @@ pub fn v6_unreachable(packet: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// A UDP packet over IPv4, for DNS answers.
-pub fn udp(from: SocketAddrV4, to: SocketAddrV4, payload: &[u8]) -> Vec<u8> {
+pub fn udp_packet(from: SocketAddrV4, to: SocketAddrV4, payload: &[u8]) -> Vec<u8> {
     let repr = UdpRepr {
         src_port: from.port(),
         dst_port: to.port(),
@@ -190,17 +189,17 @@ fn ip_packet(source: IpAddress, target: IpAddress, protocol: IpProtocol, body: &
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::net::packet::samples::{PROGRAM, addr, ipv6, tcp, udp as udp_sample};
+    use crate::net::packet::samples::{PROGRAM, address, ipv6, tcp, udp as udp_sample};
 
     #[test]
     fn a_syn_is_refused_with_its_number_acknowledged() {
-        let target = addr("192.0.2.7:443");
-        let syn = tcp(addr(PROGRAM), target, TcpControl::Syn, 100, None, b"");
+        let target = address("192.0.2.7:443");
+        let syn = tcp(address(PROGRAM), target, TcpControl::Syn, 100, None, b"");
         let reset = tcp_reset(&syn).unwrap();
         let ip = Ipv4Packet::new_checked(&reset[..]).unwrap();
         assert!(ip.verify_checksum());
         assert_eq!(ip.src_addr(), *target.ip());
-        assert_eq!(ip.dst_addr(), *addr(PROGRAM).ip());
+        assert_eq!(ip.dst_addr(), *address(PROGRAM).ip());
         let segment = TcpPacket::new_checked(ip.payload()).unwrap();
         assert!(segment.verify_checksum(&ip.src_addr().into(), &ip.dst_addr().into()));
         assert!(segment.rst() && segment.ack());
@@ -210,8 +209,15 @@ mod tests {
 
     #[test]
     fn an_unknown_connection_is_reset_with_its_own_number() {
-        let target = addr("192.0.2.7:443");
-        let data = tcp(addr(PROGRAM), target, TcpControl::None, 5, Some(77), b"abc");
+        let target = address("192.0.2.7:443");
+        let data = tcp(
+            address(PROGRAM),
+            target,
+            TcpControl::None,
+            5,
+            Some(77),
+            b"abc",
+        );
         let reset = tcp_reset(&data).unwrap();
         let ip = Ipv4Packet::new_checked(&reset[..]).unwrap();
         let segment = TcpPacket::new_checked(ip.payload()).unwrap();
@@ -222,15 +228,14 @@ mod tests {
 
     #[test]
     fn rejected_udp_names_the_port() {
-        let packet = udp_sample(addr(PROGRAM), addr("192.0.2.7:443"), &[7; 1200]);
+        let packet = udp_sample(address(PROGRAM), address("192.0.2.7:443"), &[7; 1200]);
         let answer = port_unreachable(&packet).unwrap();
         let ip = Ipv4Packet::new_checked(&answer[..]).unwrap();
         assert_eq!(ip.next_header(), IpProtocol::Icmp);
-        assert_eq!(ip.dst_addr(), *addr(PROGRAM).ip());
+        assert_eq!(ip.dst_addr(), *address(PROGRAM).ip());
         let icmp = Icmpv4Packet::new_checked(ip.payload()).unwrap();
         assert!(icmp.verify_checksum());
         assert_eq!((u8::from(icmp.msg_type()), icmp.msg_code()), (3, 3));
-        // Behind the 8 bytes of ICMP: the quoted IP header, then the ports.
         assert_eq!(&ip.payload()[8 + 20..8 + 24], &[0x9c, 0x40, 1, 187]);
     }
 

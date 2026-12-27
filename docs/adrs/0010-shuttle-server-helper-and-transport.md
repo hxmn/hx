@@ -82,7 +82,8 @@ while doing so.
   reset, new ones use ssh, and hx tries again every minute. Other packets do
   not count as life: when only the way to the server is blocked, the server
   goes on repeating what it sent.
-- ssh stays in charge. When it dies, so does the fast path.
+- ssh stays in charge. When it dies, so does the fast path. A control stream
+  or a request for a fast path is refused over QUIC.
 
 Measured between two network namespaces of one Linux VM, up and down, in
 Mbit/s:

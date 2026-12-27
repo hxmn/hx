@@ -9,21 +9,21 @@ use ipnet::Ipv4Net;
 use tokio::process::Child;
 use tokio::sync::{mpsc, watch};
 
-use crate::choice::Transport;
-use crate::fast::Fast;
-use crate::link::{self, Server};
+use crate::fast_path::FastPathPort;
+use crate::link::{self, LinkSettings};
 use crate::net::{stack, tun::Tun};
-use crate::root;
+use crate::root_helper;
 use crate::ssh::Destination;
-use crate::state::Health;
-use crate::stats::{Counters, Latency};
-use keep::{End, Session, Surroundings};
+use crate::statistics::{Counters, LatencyTotals};
+use crate::transport::Transport;
+use crate::watchdog::Health;
+use keep::{Session, StopReason, Surroundings};
 
 mod keep;
 mod paths;
 
-pub struct Options {
-    pub server: Server,
+pub struct SessionOptions {
+    pub server: LinkSettings,
     /// Decides what may leave, and whether a dead connection restores the
     /// network.
     pub policy: Policy,
@@ -32,7 +32,7 @@ pub struct Options {
     /// Whether that command may write to the terminal.
     pub exec_output: bool,
     /// The fast path next to ssh.
-    pub fast: Fast,
+    pub fast_path: FastPathPort,
     /// ssh and sudo may ask.
     pub interactive: bool,
     /// Shared with whoever shows them.
@@ -41,7 +41,7 @@ pub struct Options {
 
 /// What the user can ask for while the session runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Command {
+pub enum SessionCommand {
     Quit,
     /// Connect again at once, with an ssh that may ask for a password.
     Login,
@@ -49,7 +49,7 @@ pub enum Command {
 
 /// What happens, as it happens.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Event {
+pub enum SessionEvent {
     Connecting,
     Connected,
     Locked {
@@ -100,42 +100,42 @@ pub enum Ending {
 }
 
 #[derive(Debug)]
-pub struct Report {
+pub struct SessionReport {
     pub ending: Ending,
     pub duration: Duration,
     pub counters: Arc<Counters>,
-    pub latency: Latency,
+    pub ssh_latency: LatencyTotals,
     /// Over the fast path.
-    pub fast_latency: Latency,
+    pub quic_latency: LatencyTotals,
     pub outages: u32,
 }
 
 /// Runs until told to quit, or until the connection is given up. An error
 /// means that nothing was locked.
-pub async fn run(
-    mut options: Options,
-    events: mpsc::UnboundedSender<Event>,
-    mut commands: mpsc::UnboundedReceiver<Command>,
-) -> Result<Report, String> {
+pub async fn run_session(
+    mut options: SessionOptions,
+    events: mpsc::UnboundedSender<SessionEvent>,
+    mut commands: mpsc::UnboundedReceiver<SessionCommand>,
+) -> Result<SessionReport, String> {
     let start = Instant::now();
     let (ping_sender, pings) = mpsc::unbounded_channel();
-    let mut report = Report {
+    let mut report = SessionReport {
         ending: Ending::Quit,
         duration: Duration::ZERO,
         counters: Arc::clone(&options.counters),
-        latency: Latency::default(),
-        fast_latency: Latency::default(),
+        ssh_latency: LatencyTotals::default(),
+        quic_latency: LatencyTotals::default(),
         outages: 0,
     };
-    let _ = events.send(Event::Connecting);
+    let _ = events.send(SessionEvent::Connecting);
     let link = tokio::select! {
         link = link::connect(&mut options.server, None, !options.interactive, ping_sender.clone()) => link?,
-        () = asked_to_quit(&mut commands) => return Ok(report),
+        () = wait_for_quit(&mut commands) => return Ok(report),
     };
-    let _ = events.send(Event::Connected);
+    let _ = events.send(SessionEvent::Connected);
 
     let host = options.server.destination.to_string();
-    let (root, locked) = root::lock(
+    let (root, locked) = root_helper::lock(
         &options.server.hx,
         host,
         options.policy.clone(),
@@ -150,23 +150,23 @@ pub async fn run(
             return Err(format!("cannot use the TUN device: {err}"));
         }
     };
-    let stack = tokio::spawn(stack::run(
+    let stack = tokio::spawn(stack::run_stack(
         tun,
         options.server.address,
         link_receiver,
         Arc::clone(&report.counters),
     ));
-    let _ = events.send(Event::Locked {
+    let _ = events.send(SessionEvent::Locked {
         local: locked.local,
         notes: locked.notes,
     });
 
     let mut session = Session {
         options,
-        around: Surroundings {
+        surroundings: Surroundings {
             root,
             root_gone: false,
-            opening: None,
+            requested_port: None,
             commands,
             stack,
             events,
@@ -175,17 +175,17 @@ pub async fn run(
         link: link_sender,
         ping_sender,
         pings,
-        latency: Latency::default(),
-        fast_latency: Latency::default(),
+        ssh_latency: LatencyTotals::default(),
+        quic_latency: LatencyTotals::default(),
         outages: 0,
-        fast_path_missed: false,
+        no_path_reported: false,
     };
-    let end = session.keep_up(link).await;
+    let end = session.keep_connected(link).await;
     let Session {
         options,
-        around,
-        latency,
-        fast_latency,
+        surroundings: around,
+        ssh_latency: latency,
+        quic_latency: fast_latency,
         outages,
         link,
         ..
@@ -197,12 +197,12 @@ pub async fn run(
         ..
     } = around;
     drop(link);
-    report.latency = latency;
-    report.fast_latency = fast_latency;
+    report.ssh_latency = latency;
+    report.quic_latency = fast_latency;
     report.outages = outages;
     report.ending = match end {
-        // Without a goodbye the helper does what it does after a crash.
-        End::DeviceFailed(why) => {
+        // Without a goodbye the helper keeps the lock or restores: docs/adrs/0009-shuttle-tunnel-and-lock.md
+        StopReason::DeviceFailed(why) => {
             let state = if options.policy.restore {
                 "the network is restored"
             } else {
@@ -210,17 +210,17 @@ pub async fn run(
             };
             Ending::Broken(format!("the TUN device failed: {why}; {state}"))
         }
-        End::Quit => {
-            let _ = events.send(Event::Quitting);
+        StopReason::Quit => {
+            let _ = events.send(SessionEvent::Quitting);
             match root.stop().await {
                 Ok(()) => Ending::Quit,
                 Err(why) => Ending::Broken(why),
             }
         }
-        End::GiveUp(reason) => match root.stop().await {
+        StopReason::GiveUp(reason) => match root.stop().await {
             Ok(()) => {
                 stack.abort();
-                let _ = events.send(Event::Restored);
+                let _ = events.send(SessionEvent::Restored);
                 Ending::Dead(reason)
             }
             Err(why) => Ending::Broken(why),
@@ -230,10 +230,9 @@ pub async fn run(
     Ok(report)
 }
 
-/// Waits for [`Command::Quit`]; there is nothing to reconnect yet.
-async fn asked_to_quit(commands: &mut mpsc::UnboundedReceiver<Command>) {
+async fn wait_for_quit(commands: &mut mpsc::UnboundedReceiver<SessionCommand>) {
     while let Some(command) = commands.recv().await {
-        if command == Command::Quit {
+        if command == SessionCommand::Quit {
             return;
         }
     }

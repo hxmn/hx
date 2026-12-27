@@ -1,7 +1,4 @@
-//! QUIC between hx and its server helper, for the fast path.
-//!
-//! Both sides make a certificate for the session and tell each other its
-//! fingerprint over ssh. Nobody else is accepted, by either side.
+//! QUIC between hx and its server helper, for the fast path (ADR-0010).
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
@@ -25,13 +22,10 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::mux::MAX_STREAMS;
 
-/// Nobody checks the name; the fingerprint decides.
-const NAME: &str = "hx-shuttle";
+const CERTIFICATE_NAME: &str = "hx-shuttle";
 
-/// Both sides forget a connection after this much silence.
-const IDLE: Duration = Duration::from_secs(20);
+const IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Room for bursts. The system may allow less.
 const SOCKET_BUFFER: usize = 4 * 1024 * 1024;
 
 pub type Fingerprint = [u8; 32];
@@ -46,7 +40,8 @@ impl Identity {
     pub fn new() -> Result<Self, String> {
         let make = || -> Result<Self, rcgen::Error> {
             let key = KeyPair::generate()?;
-            let certificate = CertificateParams::new([NAME.to_string()])?.self_signed(&key)?;
+            let certificate =
+                CertificateParams::new([CERTIFICATE_NAME.to_string()])?.self_signed(&key)?;
             Ok(Self {
                 certificate: certificate.der().clone(),
                 key: key.serialize_der().into(),
@@ -64,15 +59,14 @@ fn fingerprint(certificate: &CertificateDer<'_>) -> Fingerprint {
     *blake3::hash(certificate).as_bytes()
 }
 
-/// Accepts exactly one certificate.
 #[derive(Debug)]
-struct Pinned {
+struct PinnedVerifier {
     expected: Fingerprint,
     provider: Arc<CryptoProvider>,
 }
 
-impl Pinned {
-    fn check(&self, certificate: &CertificateDer<'_>) -> Result<(), Error> {
+impl PinnedVerifier {
+    fn check_certificate(&self, certificate: &CertificateDer<'_>) -> Result<(), Error> {
         if fingerprint(certificate) == self.expected {
             Ok(())
         } else {
@@ -80,8 +74,7 @@ impl Pinned {
         }
     }
 
-    /// That the other side has the key to its certificate.
-    fn signature(
+    fn check_signature(
         &self,
         message: &[u8],
         certificate: &CertificateDer<'_>,
@@ -91,18 +84,17 @@ impl Pinned {
         verify_tls13_signature(message, certificate, signature, algorithms)
     }
 
-    fn schemes(&self) -> Vec<SignatureScheme> {
+    fn supported_schemes(&self) -> Vec<SignatureScheme> {
         let algorithms = &self.provider.signature_verification_algorithms;
         algorithms.supported_schemes()
     }
 }
 
-/// QUIC has no older version of TLS.
-fn no_tls12() -> Result<HandshakeSignatureValid, Error> {
+fn refuse_tls12() -> Result<HandshakeSignatureValid, Error> {
     Err(Error::General("TLS 1.2 is not used".into()))
 }
 
-impl ServerCertVerifier for Pinned {
+impl ServerCertVerifier for PinnedVerifier {
     fn verify_server_cert(
         &self,
         certificate: &CertificateDer<'_>,
@@ -111,7 +103,7 @@ impl ServerCertVerifier for Pinned {
         _: &[u8],
         _: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
-        self.check(certificate)
+        self.check_certificate(certificate)
             .map(|()| ServerCertVerified::assertion())
     }
 
@@ -121,7 +113,7 @@ impl ServerCertVerifier for Pinned {
         _: &CertificateDer<'_>,
         _: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, Error> {
-        no_tls12()
+        refuse_tls12()
     }
 
     fn verify_tls13_signature(
@@ -130,15 +122,15 @@ impl ServerCertVerifier for Pinned {
         certificate: &CertificateDer<'_>,
         signature: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, Error> {
-        self.signature(message, certificate, signature)
+        self.check_signature(message, certificate, signature)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.schemes()
+        self.supported_schemes()
     }
 }
 
-impl ClientCertVerifier for Pinned {
+impl ClientCertVerifier for PinnedVerifier {
     fn root_hint_subjects(&self) -> &[DistinguishedName] {
         &[]
     }
@@ -149,7 +141,7 @@ impl ClientCertVerifier for Pinned {
         _: &[CertificateDer<'_>],
         _: UnixTime,
     ) -> Result<ClientCertVerified, Error> {
-        self.check(certificate)
+        self.check_certificate(certificate)
             .map(|()| ClientCertVerified::assertion())
     }
 
@@ -159,7 +151,7 @@ impl ClientCertVerifier for Pinned {
         _: &CertificateDer<'_>,
         _: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, Error> {
-        no_tls12()
+        refuse_tls12()
     }
 
     fn verify_tls13_signature(
@@ -168,18 +160,16 @@ impl ClientCertVerifier for Pinned {
         certificate: &CertificateDer<'_>,
         signature: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, Error> {
-        self.signature(message, certificate, signature)
+        self.check_signature(message, certificate, signature)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.schemes()
+        self.supported_schemes()
     }
 }
 
-/// Only the key exchange that also holds against quantum computers, as in
-/// recent versions of ssh: moving traffic from ssh to QUIC must not make it
-/// weaker. Both sides are the same version of hx, so nothing older is needed.
-fn provider() -> Arc<CryptoProvider> {
+// As strong as the key exchange of ssh: docs/adrs/0010-shuttle-server-helper-and-transport.md
+fn crypto_provider() -> Arc<CryptoProvider> {
     Arc::new(CryptoProvider {
         kx_groups: vec![X25519MLKEM768],
         ..aws_lc_rs::default_provider()
@@ -193,8 +183,8 @@ pub fn listen(
     identity: &Identity,
     client: Fingerprint,
 ) -> Result<Endpoint, String> {
-    let provider = provider();
-    let verifier = Pinned {
+    let provider = crypto_provider();
+    let verifier = PinnedVerifier {
         expected: client,
         provider: Arc::clone(&provider),
     };
@@ -209,8 +199,8 @@ pub fn listen(
         .map_err(|err| err.to_string())?;
     let crypto = QuicServerConfig::try_from(tls).map_err(|err| err.to_string())?;
     let mut config = ServerConfig::with_crypto(Arc::new(crypto));
-    config.transport_config(transport(MAX_STREAMS as u32));
-    endpoint(socket, Some(config))
+    config.transport_config(transport_config(MAX_STREAMS as u32));
+    open_endpoint(socket, Some(config))
 }
 
 /// Connects through `socket` to the server with this fingerprint.
@@ -220,8 +210,8 @@ pub async fn connect(
     identity: &Identity,
     expected: Fingerprint,
 ) -> Result<Connection, String> {
-    let provider = provider();
-    let verifier = Pinned {
+    let provider = crypto_provider();
+    let verifier = PinnedVerifier {
         expected,
         provider: Arc::clone(&provider),
     };
@@ -237,23 +227,22 @@ pub async fn connect(
         .map_err(|err| err.to_string())?;
     let crypto = QuicClientConfig::try_from(tls).map_err(|err| err.to_string())?;
     let mut config = ClientConfig::new(Arc::new(crypto));
-    // The server never opens streams.
-    config.transport_config(transport(0));
-    let connecting = endpoint(socket, None)?
-        .connect_with(config, server.into(), NAME)
+    config.transport_config(transport_config(0));
+    let connecting = open_endpoint(socket, None)?
+        .connect_with(config, server.into(), CERTIFICATE_NAME)
         .map_err(|err| err.to_string())?;
     connecting.await.map_err(|err| err.to_string())
 }
 
-fn transport(streams: u32) -> Arc<TransportConfig> {
+fn transport_config(streams: u32) -> Arc<TransportConfig> {
     let mut config = TransportConfig::default();
     config.max_concurrent_bidi_streams(streams.into());
     config.max_concurrent_uni_streams(VarInt::from_u32(0));
-    config.max_idle_timeout(IDLE.try_into().ok());
+    config.max_idle_timeout(IDLE_TIMEOUT.try_into().ok());
     Arc::new(config)
 }
 
-fn endpoint(socket: UdpSocket, server: Option<ServerConfig>) -> Result<Endpoint, String> {
+fn open_endpoint(socket: UdpSocket, server: Option<ServerConfig>) -> Result<Endpoint, String> {
     let options = socket2::SockRef::from(&socket);
     let _ = options.set_recv_buffer_size(SOCKET_BUFFER);
     let _ = options.set_send_buffer_size(SOCKET_BUFFER);
@@ -263,7 +252,7 @@ fn endpoint(socket: UdpSocket, server: Option<ServerConfig>) -> Result<Endpoint,
 
 /// A socket on every address of the server, on the first of `ports` that is
 /// free.
-pub fn bind(ports: impl IntoIterator<Item = u16>) -> io::Result<UdpSocket> {
+pub fn bind_first_free(ports: impl IntoIterator<Item = u16>) -> io::Result<UdpSocket> {
     let mut last = io::Error::from(io::ErrorKind::AddrInUse);
     for port in ports {
         match UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)) {
@@ -344,10 +333,8 @@ mod tests {
 
         let known = server.fingerprint();
         connect(loopback(), to, &client, known).await.unwrap();
-        // A server that is not the one named over ssh.
         let wrong = stranger.fingerprint();
         assert!(connect(loopback(), to, &client, wrong).await.is_err());
-        // The client learns only after the handshake that it is refused.
         let refused = match connect(loopback(), to, &stranger, known).await {
             Ok(connection) => {
                 let closed = tokio::time::timeout(Duration::from_secs(5), connection.closed());
@@ -360,9 +347,9 @@ mod tests {
 
     #[test]
     fn the_next_free_port_is_taken() {
-        let taken = bind([0]).unwrap();
+        let taken = bind_first_free([0]).unwrap();
         let port = taken.local_addr().unwrap().port();
-        assert!(bind([port]).is_err());
-        assert!(bind([port, 0]).is_ok());
+        assert!(bind_first_free([port]).is_err());
+        assert!(bind_first_free([port, 0]).is_ok());
     }
 }
