@@ -12,8 +12,7 @@ use cli::{Cli, Command};
 use meta::agents_help::Topic;
 
 fn main() -> ExitCode {
-    // What hx shuttle runs of itself, as root and on the server. It reads no
-    // config and no environment, and clap would show it in completions.
+    // Hidden subcommands never reach clap: docs/adrs/0009-shuttle-tunnel-and-lock.md
     let result = match commands::shuttle::hidden::dispatch(std::env::args_os().skip(1)) {
         Some(result) => result.map(|()| ExitCode::SUCCESS),
         None => run(Cli::parse()),
@@ -37,12 +36,12 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Some(Command::Shuttle(_)) => Topic::Shuttle,
             Some(Command::Completion(_)) | None => Topic::Overview,
         };
-        print!("{}", meta::agents_help::render(topic));
+        print!("{}", meta::agents_help::reference_text(topic));
         return Ok(ExitCode::SUCCESS);
     }
     if cli.changelog {
         let version = env!("CARGO_PKG_VERSION");
-        let entry = meta::changelog::current(meta::changelog::CHANGELOG, version)
+        let entry = meta::changelog::current_section(meta::changelog::CHANGELOG, version)
             .ok_or_else(|| anyhow::anyhow!("the changelog has no entry for this version"))?;
         println!("{entry}");
         return Ok(ExitCode::SUCCESS);
@@ -52,12 +51,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let Some(command) = cli.command else {
-        // Flags were given but no command: show help on stderr and exit 2,
-        // the same as clap does for no arguments at all.
         eprint!("{}", Cli::command().render_help());
         return Ok(ExitCode::from(2));
     };
-    // Needs no config: a broken config file must not break shell startup.
+    // A broken config must not break the start of a shell: docs/adrs/0003-agent-help.md
     if let Command::Completion(args) = &command {
         clap_complete::generate(
             args.shell,

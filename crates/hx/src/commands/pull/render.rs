@@ -5,7 +5,7 @@ use crate::ui::text::{RenderContext, plural};
 
 /// The header and one line per repository, without those that were already
 /// up to date. Empty when there is nothing to list.
-pub fn table(repositories: &[Repository], ctx: &RenderContext) -> Vec<String> {
+pub fn table(repositories: &[Repository], cx: &RenderContext) -> Vec<String> {
     let mut rows = vec![["STATUS", "BRANCH", "DETAILS", "REPOSITORY"].map(String::from)];
     for repo in repositories {
         let Some(details) = details(&repo.outcome) else {
@@ -15,7 +15,7 @@ pub fn table(repositories: &[Repository], ctx: &RenderContext) -> Vec<String> {
             status_name(&repo.outcome).to_string(),
             repo.branch.clone().unwrap_or_else(|| "-".to_string()),
             details,
-            ctx.path(&repo.path),
+            cx.path(&repo.path),
         ]);
     }
     if rows.len() == 1 {
@@ -91,14 +91,14 @@ pub fn summary_line(summary: &Summary) -> String {
 }
 
 /// What git said about each repository that failed.
-pub fn error_lines(repositories: &[Repository], ctx: &RenderContext) -> Vec<String> {
+pub fn error_lines(repositories: &[Repository], cx: &RenderContext) -> Vec<String> {
     repositories
         .iter()
         .filter_map(|repo| match &repo.outcome {
             Outcome::Failed { step, message } => Some(format!(
                 "error: cannot {} {}:\n  {}",
                 step_verb(*step),
-                ctx.path(&repo.path),
+                cx.path(&repo.path),
                 message.replace('\n', "\n  ")
             )),
             _ => None,
@@ -123,9 +123,9 @@ mod tests {
 
     #[test]
     fn a_run_is_shown_as_a_table_and_a_summary() {
-        let ctx = RenderContext {
+        let cx = RenderContext {
             now: SystemTime::now(),
-            cwd: Some(Path::new("/s")),
+            current_dir: Some(Path::new("/s")),
             home: None,
         };
         let failed = Outcome::Failed {
@@ -146,7 +146,7 @@ mod tests {
             repo("/s/d", None, failed),
         ];
         assert_eq!(
-            table(&repos, &ctx),
+            table(&repos, &cx),
             [
                 "STATUS    BRANCH  DETAILS            REPOSITORY",
                 "updated   main    1 commit           a",
@@ -159,20 +159,20 @@ mod tests {
             "4 repositories: 1 updated, 1 up to date, 1 diverged, 1 failed."
         );
         assert_eq!(
-            error_lines(&repos, &ctx),
+            error_lines(&repos, &cx),
             ["error: cannot fetch d:\n  fatal: one\n  two"]
         );
     }
 
     #[test]
     fn repositories_that_are_up_to_date_are_not_listed() {
-        let ctx = RenderContext {
+        let cx = RenderContext {
             now: SystemTime::now(),
-            cwd: None,
+            current_dir: None,
             home: None,
         };
         let repos = [repo("/a", Some("main"), Outcome::UpToDate { ahead: 0 })];
-        assert!(table(&repos, &ctx).is_empty());
+        assert!(table(&repos, &cx).is_empty());
         assert_eq!(
             summary_line(&Summary::new(&repos)),
             "1 repository: 1 up to date."

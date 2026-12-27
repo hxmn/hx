@@ -29,9 +29,7 @@ pub fn default_path(xdg_config_home: Option<&OsStr>, home: Option<&OsStr>) -> Op
 
 /// Loads the config. An explicitly named file must exist; a missing default
 /// file yields `T::default()`.
-pub fn load<Section: DeserializeOwned + Default>(
-    explicit: Option<&Path>,
-) -> Result<Section, ConfigError> {
+pub fn load<T: DeserializeOwned + Default>(explicit: Option<&Path>) -> Result<T, ConfigError> {
     let (path, required) = match explicit {
         Some(path) => (path.to_path_buf(), true),
         None => {
@@ -39,14 +37,14 @@ pub fn load<Section: DeserializeOwned + Default>(
             let home = env::var_os("HOME");
             match default_path(xdg.as_deref(), home.as_deref()) {
                 Some(path) => (path, false),
-                None => return Ok(Section::default()),
+                None => return Ok(T::default()),
             }
         }
     };
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(err) if !required && err.kind() == io::ErrorKind::NotFound => {
-            return Ok(Section::default());
+            return Ok(T::default());
         }
         Err(source) => return Err(ConfigError::Read { path, source }),
     };
@@ -63,7 +61,7 @@ mod tests {
 
     #[derive(Debug, Default, Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct T {
+    struct Section {
         #[serde(default)]
         name: String,
     }
@@ -107,14 +105,14 @@ mod tests {
     fn load_reads_explicit_file() {
         let tmp = tempfile::tempdir().unwrap();
         let path = write(tmp.path(), "c.toml", "name = \"a\"\n");
-        let config: T = load(Some(&path)).unwrap();
+        let config: Section = load(Some(&path)).unwrap();
         assert_eq!(config.name, "a");
     }
 
     #[test]
     fn load_explicit_missing_file_is_error() {
         let tmp = tempfile::tempdir().unwrap();
-        let err = load::<T>(Some(&tmp.path().join("none.toml"))).unwrap_err();
+        let err = load::<Section>(Some(&tmp.path().join("none.toml"))).unwrap_err();
         assert!(matches!(err, ConfigError::Read { .. }), "{err:?}");
     }
 
@@ -122,7 +120,7 @@ mod tests {
     fn load_rejects_invalid_toml() {
         let tmp = tempfile::tempdir().unwrap();
         let path = write(tmp.path(), "c.toml", "name = \n");
-        let err = load::<T>(Some(&path)).unwrap_err();
+        let err = load::<Section>(Some(&path)).unwrap_err();
         assert!(matches!(err, ConfigError::Parse { .. }), "{err:?}");
     }
 
@@ -130,7 +128,7 @@ mod tests {
     fn load_rejects_unknown_key() {
         let tmp = tempfile::tempdir().unwrap();
         let path = write(tmp.path(), "c.toml", "nope = 1\n");
-        let err = load::<T>(Some(&path)).unwrap_err();
+        let err = load::<Section>(Some(&path)).unwrap_err();
         assert!(matches!(err, ConfigError::Parse { .. }), "{err:?}");
     }
 }

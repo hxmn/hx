@@ -30,7 +30,7 @@ use tokio::runtime::Runtime;
 
 use crate::cli::{ShuttleArgs, TransportArg, usage_error};
 use crate::config::Config;
-use crate::ui::mode::all_terminals;
+use crate::ui::mode::is_interactive;
 
 pub fn run(args: &ShuttleArgs, config: &Config) -> anyhow::Result<ExitCode> {
     if preflight::is_under_sudo() {
@@ -38,7 +38,7 @@ pub fn run(args: &ShuttleArgs, config: &Config) -> anyhow::Result<ExitCode> {
     }
     let hx = env::current_exe()?;
     let runtime = Runtime::new()?;
-    let interactive = all_terminals();
+    let interactive = is_interactive();
     if args.unlock {
         return unlock(&runtime, &hx, interactive);
     }

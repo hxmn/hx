@@ -9,15 +9,15 @@ pub struct Table {
     pub rows: Vec<String>,
 }
 
-pub fn table(items: &[Item], ctx: &RenderContext) -> Table {
+pub fn table(items: &[Item], cx: &RenderContext) -> Table {
     let cells: Vec<[String; 4]> = items
         .iter()
         .map(|item| {
             [
                 format_size(item.size_bytes),
                 item.kind.name().to_string(),
-                ctx.age(item.last_modified),
-                ctx.path(&item.path),
+                cx.age(item.last_modified),
+                cx.path(&item.path),
             ]
         })
         .collect();
@@ -83,9 +83,9 @@ mod tests {
     #[test]
     fn table_aligns_columns() {
         let now = SystemTime::now();
-        let ctx = RenderContext {
+        let cx = RenderContext {
             now,
-            cwd: None,
+            current_dir: None,
             home: Some(Path::new("/Users/u")),
         };
         let items = [
@@ -103,7 +103,7 @@ mod tests {
             ),
             item("/Volumes/x/Downloads/a.dmg", ItemKind::Installer, 512, None),
         ];
-        let table = table(&items, &ctx);
+        let table = table(&items, &cx);
         assert_eq!(table.header, "      SIZE  KIND       MODIFIED     PATH");
         assert_eq!(
             table.rows,
@@ -117,12 +117,12 @@ mod tests {
 
     #[test]
     fn an_empty_table_has_only_a_header() {
-        let ctx = RenderContext {
+        let cx = RenderContext {
             now: SystemTime::now(),
-            cwd: None,
+            current_dir: None,
             home: None,
         };
-        let table = table(&[], &ctx);
+        let table = table(&[], &cx);
         assert_eq!(table.header, "      SIZE  KIND  MODIFIED  PATH");
         assert!(table.rows.is_empty());
     }

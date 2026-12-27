@@ -12,15 +12,15 @@ pub struct Table {
     pub rows: Vec<String>,
 }
 
-pub fn table(artifacts: &[Artifact], ctx: &RenderContext) -> Table {
+pub fn table(artifacts: &[Artifact], cx: &RenderContext) -> Table {
     let cells: Vec<[String; 4]> = artifacts
         .iter()
         .map(|a| {
             [
                 format_size(a.size_bytes),
                 a.dir_name.clone(),
-                ctx.age(a.last_modified),
-                ctx.path(&a.project),
+                cx.age(a.last_modified),
+                cx.path(&a.project),
             ]
         })
         .collect();
@@ -93,9 +93,9 @@ mod tests {
     fn table_aligns_columns() {
         let now = SystemTime::now();
         let cwd = PathBuf::from("/work");
-        let ctx = RenderContext {
+        let cx = RenderContext {
             now,
-            cwd: Some(&cwd),
+            current_dir: Some(&cwd),
             home: None,
         };
         let artifacts = [
@@ -107,7 +107,7 @@ mod tests {
             ),
             artifact(&cwd.join("api"), "target", 512, Some(now)),
         ];
-        let table = table(&artifacts, &ctx);
+        let table = table(&artifacts, &cx);
         assert_eq!(
             table.header,
             "      SIZE  ARTIFACT      MODIFIED    PROJECT"
@@ -124,16 +124,16 @@ mod tests {
     #[test]
     fn unknown_time_is_shown_as_unknown() {
         let now = SystemTime::now();
-        let ctx = RenderContext {
+        let cx = RenderContext {
             now,
-            cwd: None,
+            current_dir: None,
             home: None,
         };
         let artifacts = [
             artifact(Path::new("/p"), ".venv", 0, None),
             artifact(Path::new("/q"), "target", 0, Some(now + DAY)),
         ];
-        let table = table(&artifacts, &ctx);
+        let table = table(&artifacts, &cx);
         assert!(
             table.rows[0].ends_with("  unknown   /p"),
             "{:?}",

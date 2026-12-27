@@ -23,10 +23,11 @@ impl Hx {
     }
 
     fn command(&self) -> assert_cmd::Command {
-        let mut cmd = assert_cmd::Command::cargo_bin("hx").unwrap();
-        cmd.env("XDG_CONFIG_HOME", self.config_home.path())
+        let mut command = assert_cmd::Command::cargo_bin("hx").unwrap();
+        command
+            .env("XDG_CONFIG_HOME", self.config_home.path())
             .env_remove("HX_CONFIG");
-        cmd
+        command
     }
 
     fn mac_clean(&self, fixture: &Fixture, args: &[&str]) -> assert_cmd::Command {
@@ -319,7 +320,7 @@ fn home_requires_apps() {
 #[test]
 fn other_systems_need_the_home_flag() {
     let hx = Hx::new();
-    hx.cmd()
+    hx.command()
         .args(["mac-clean", "--dry-run"])
         .assert()
         .code(2)
@@ -591,14 +592,15 @@ fn json_report_carries_what_the_notes_say() {
 
     let empty = fixture.temp_dir.path().join("no-apps");
     fs::create_dir(&empty).unwrap();
-    let mut cmd = hx.command();
-    cmd.arg("mac-clean")
+    let mut command = hx.command();
+    command
+        .arg("mac-clean")
         .arg("--home")
         .arg(fixture.home())
         .arg("--apps")
         .arg(&empty)
         .args(["--dry-run", "--json"]);
-    let report = json_of(&mut cmd);
+    let report = json_of(&mut command);
     assert_eq!(report["apps_found"], 0);
     assert_eq!(report["leftovers_searched"], false);
 }

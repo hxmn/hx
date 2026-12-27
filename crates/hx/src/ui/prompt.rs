@@ -51,7 +51,7 @@ pub fn parse_yes(line: &str) -> bool {
 }
 
 /// Asks about the listed rows. `sizes[i]` is the size of `rows[i]`.
-pub fn select(
+pub fn select_rows(
     prompter: &mut dyn Prompter,
     sizes: &[u64],
     rows: &[String],
@@ -117,7 +117,7 @@ pub struct TerminalPrompter {
 }
 
 impl TerminalPrompter {
-    fn ask(question: &str) -> io::Result<String> {
+    fn ask_line(question: &str) -> io::Result<String> {
         let mut err = io::stderr().lock();
         write!(err, "{question}")?;
         err.flush()?;
@@ -130,7 +130,7 @@ impl TerminalPrompter {
 impl Prompter for TerminalPrompter {
     fn confirm_all(&mut self, count: usize, bytes: u64) -> anyhow::Result<AllChoice> {
         let question = self.wording.all_question(count, bytes);
-        Ok(parse_all_choice(&Self::ask(&question)?))
+        Ok(parse_all_choice(&Self::ask_line(&question)?))
     }
 
     fn pick(&mut self, rows: &[String]) -> anyhow::Result<Picked> {
@@ -150,7 +150,7 @@ impl Prompter for TerminalPrompter {
 
     fn confirm_selected(&mut self, count: usize, bytes: u64) -> anyhow::Result<bool> {
         let question = self.wording.selected_question(count, bytes);
-        Ok(parse_yes(&Self::ask(&question)?))
+        Ok(parse_yes(&Self::ask_line(&question)?))
     }
 }
 
@@ -158,7 +158,6 @@ impl Prompter for TerminalPrompter {
 mod tests {
     use super::*;
 
-    /// Returns pre-set answers and records what it was asked.
     #[derive(Default)]
     struct Scripted {
         all: Option<AllChoice>,
@@ -189,11 +188,11 @@ mod tests {
     fn run(prompter: &mut Scripted) -> Selection {
         let sizes = [100, 20, 4];
         let rows: Vec<String> = (0..sizes.len()).map(|i| format!("row {i}")).collect();
-        select(prompter, &sizes, &rows).unwrap()
+        select_rows(prompter, &sizes, &rows).unwrap()
     }
 
     #[test]
-    fn parse_all_choice_answers() {
+    fn only_yes_and_edit_do_something() {
         for (line, expected) in [
             ("y\n", AllChoice::Yes),
             ("Y", AllChoice::Yes),
@@ -210,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_yes_answers() {
+    fn only_y_and_yes_confirm() {
         for (line, expected) in [
             ("y\n", true),
             ("Y", true),

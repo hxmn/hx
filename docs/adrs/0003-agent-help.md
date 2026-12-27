@@ -33,6 +33,9 @@ stderr, exit codes, the JSON schema, and what is safe to run unattended.
    - Exit codes: 0 success, 1 runtime failure, 2 invalid invocation,
      130 interrupted.
 
+6. Flags that describe hx, and `hx completion`, do not read the config: a
+   broken config file must not break the start of a shell.
+
 ## Consequences
 
 - Adding a flag without documenting it for agents fails the tests.

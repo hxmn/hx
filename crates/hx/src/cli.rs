@@ -1,5 +1,3 @@
-//! Command-line definitions.
-
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::time::Duration;

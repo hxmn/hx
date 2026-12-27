@@ -14,7 +14,7 @@ use hx_pull::{PullOptions, ScanOptions, Warning, pull_all, scan};
 
 use super::{canonicalize, default_excludes};
 use crate::cli::PullArgs;
-use crate::ui::progress::spinner;
+use crate::ui::progress::start_spinner;
 use crate::ui::text::{RenderContext, plural};
 use report::{Report, Summary};
 
@@ -28,16 +28,16 @@ pub fn run(args: &PullArgs) -> anyhow::Result<ExitCode> {
     } else {
         args.paths.clone()
     };
-    let opts = ScanOptions {
+    let options = ScanOptions {
         hidden: args.hidden,
         exclude: default_excludes(),
     };
-    let progress = spinner(show_progress, "Searching for repositories…".to_string());
-    let discovery = scan(&roots, &opts);
+    let progress = start_spinner(show_progress, "Searching for repositories…".to_string());
+    let found = scan(&roots, &options);
     progress.finish_and_clear();
-    let discovery = discovery?;
+    let found = found?;
 
-    let total = discovery.repositories.len();
+    let total = found.repositories.len();
     let repos = if total == 0 {
         Vec::new()
     } else {
@@ -50,12 +50,12 @@ pub fn run(args: &PullArgs) -> anyhow::Result<ExitCode> {
             let all = plural(total, "repository", "repositories");
             format!("{verb} {all}, {done} done…")
         };
-        let progress = spinner(show_progress, message(0));
+        let progress = start_spinner(show_progress, message(0));
         let done = AtomicUsize::new(0);
-        let opts = PullOptions {
+        let options = PullOptions {
             fetch_only: args.fetch_only,
         };
-        let repos = pull_all(&discovery.repositories, opts, &|| {
+        let repos = pull_all(&found.repositories, options, &|| {
             progress.set_message(message(done.fetch_add(1, Ordering::Relaxed) + 1));
         });
         progress.finish_and_clear();
@@ -65,19 +65,19 @@ pub fn run(args: &PullArgs) -> anyhow::Result<ExitCode> {
     let summary = Summary::new(&repos);
     let failed = summary.failed > 0 || (summary.diverged > 0 && !args.fetch_only);
     if args.json {
-        let report = Report::new(args.fetch_only, &discovery, &repos, summary);
+        let report = Report::new(args.fetch_only, &found, &repos, summary);
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
-        let cwd = std::env::current_dir().ok().and_then(canonicalize);
+        let current_dir = std::env::current_dir().ok().and_then(canonicalize);
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .and_then(canonicalize);
-        let ctx = RenderContext {
+        let cx = RenderContext {
             now: SystemTime::now(),
-            cwd: cwd.as_deref(),
+            current_dir: current_dir.as_deref(),
             home: home.as_deref(),
         };
-        let table = render::table(&repos, &ctx);
+        let table = render::table(&repos, &cx);
         for line in &table {
             println!("{line}");
         }
@@ -85,10 +85,10 @@ pub fn run(args: &PullArgs) -> anyhow::Result<ExitCode> {
             println!();
         }
         println!("{}", render::summary_line(&summary));
-        for error in render::error_lines(&repos, &ctx) {
+        for error in render::error_lines(&repos, &cx) {
             eprintln!("{error}");
         }
-        print_warnings(&discovery.warnings);
+        print_warnings(&found.warnings);
     }
     Ok(if failed {
         ExitCode::from(1)

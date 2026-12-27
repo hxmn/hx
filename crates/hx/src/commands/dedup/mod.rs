@@ -17,16 +17,16 @@ use hx_dedup::{
 };
 
 use crate::cli::{DedupArgs, usage_error};
-use crate::ui::mode::{self, all_terminals, resolve_mode};
-use crate::ui::progress::spinner;
+use crate::ui::mode::{self, is_interactive, resolve_run_mode};
+use crate::ui::progress::start_spinner;
 use crate::ui::prompt::{self, Selection, TerminalPrompter};
 use crate::ui::text::{RenderContext, plural};
 use ask::{AskDir, DedupDirs, TerminalAsker};
 use report::{Outcome, Report, ReportInput, Summary};
 
 pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
-    let terminals = all_terminals();
-    let run_mode = resolve_mode(args.dry_run, args.yes, args.json, terminals)
+    let terminals = is_interactive();
+    let run_mode = resolve_run_mode(args.dry_run, args.yes, args.json, terminals)
         .unwrap_or_else(|message| usage_error(message));
     let action = args.mode;
     let home = env::var_os("HOME")
@@ -71,7 +71,7 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
         None => HashCache::new(),
     };
 
-    let progress = spinner(show_progress, "Scanning…".to_string());
+    let progress = start_spinner(show_progress, "Scanning…".to_string());
     let options = FindOptions {
         duplicates: &duplicates,
         originals: &originals,
@@ -90,14 +90,14 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
     }
     notes.splice(0..0, scan_notes(&found));
 
-    let cwd = env::current_dir().ok();
-    let ctx = RenderContext {
+    let current_dir = env::current_dir().ok();
+    let cx = RenderContext {
         now: SystemTime::now(),
-        cwd: cwd.as_deref(),
+        current_dir: current_dir.as_deref(),
         home: home.as_deref(),
     };
     let matches = &found.matches;
-    let table = render::table(matches, &ctx);
+    let table = render::table(matches, &cx);
     if human {
         if matches.is_empty() {
             println!("No duplicates found.");
@@ -115,15 +115,15 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
     }
 
     let selected: Vec<usize> = match run_mode {
-        mode::Mode::DryRun => Vec::new(),
-        mode::Mode::DeleteAll => (0..matches.len()).collect(),
-        mode::Mode::Interactive => {
+        mode::RunMode::DryRun => Vec::new(),
+        mode::RunMode::DeleteAll => (0..matches.len()).collect(),
+        mode::RunMode::Interactive => {
             io::stdout().flush()?;
             let sizes: Vec<u64> = matches.iter().map(|m| m.size_bytes).collect();
             let mut prompter = TerminalPrompter {
                 wording: render::wording(action),
             };
-            match prompt::select(&mut prompter, &sizes, &table.rows)? {
+            match prompt::select_rows(&mut prompter, &sizes, &table.rows)? {
                 Selection::Delete(indices) => indices,
                 Selection::Cancelled => {
                     println!("Nothing changed.");
@@ -140,10 +140,10 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
         Mode::Delete => ("Deleting", "delete"),
         Mode::Symlink | Mode::Hardlink => ("Linking", "replace"),
     };
-    let progress = spinner(show_progress, String::new());
+    let progress = start_spinner(show_progress, String::new());
     for (n, &index) in selected.iter().enumerate() {
         let m = &matches[index];
-        let shown = ctx.path(&m.duplicate);
+        let shown = cx.path(&m.duplicate);
         progress.set_message(format!("{doing} {}/{}: {shown}", n + 1, selected.len()));
         outcomes[index] = match apply(action, &duplicates, m) {
             Ok(()) => {
@@ -166,7 +166,7 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
     let summary = Summary::new(matches, &outcomes);
     if !human {
         let report = Report::new(&ReportInput {
-            dry_run: run_mode == mode::Mode::DryRun,
+            dry_run: run_mode == mode::RunMode::DryRun,
             mode: action,
             duplicates: &duplicates,
             originals: &originals,
@@ -176,7 +176,7 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
             removed_dirs,
         });
         println!("{}", serde_json::to_string_pretty(&report)?);
-    } else if run_mode == mode::Mode::DryRun {
+    } else if run_mode == mode::RunMode::DryRun {
         println!("Dry run: nothing changed.");
     } else {
         println!(

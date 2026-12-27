@@ -18,7 +18,7 @@ pub enum Topic {
     Shuttle,
 }
 
-pub fn render(topic: Topic) -> String {
+pub fn reference_text(topic: Topic) -> String {
     match topic {
         Topic::Overview => format!("{OVERVIEW}\n{CLEAN}\n{MAC_CLEAN}\n{DEDUP}\n{PULL}\n{SHUTTLE}"),
         Topic::Clean => CLEAN.to_string(),
@@ -35,8 +35,7 @@ mod tests {
     use crate::cli::Cli;
     use clap::CommandFactory;
 
-    // The commands are not built: building would add help flags and copy
-    // global flags into every subcommand.
+    // Built commands would repeat every global flag: docs/adrs/0003-agent-help.md
 
     fn long_flags(command: &clap::Command) -> Vec<String> {
         command
@@ -168,7 +167,7 @@ mod tests {
 
     #[test]
     fn overview_topic_includes_every_section() {
-        let text = render(Topic::Overview);
+        let text = reference_text(Topic::Overview);
         assert!(text.starts_with("# hx agent reference"));
         assert!(text.contains("\n## hx clean\n"));
         assert!(text.contains("\n## hx mac-clean\n"));

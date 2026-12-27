@@ -8,13 +8,13 @@ use hx_core::human::{display_path, format_age};
 /// What row text depends on besides the row's own values.
 pub struct RenderContext<'a> {
     pub now: SystemTime,
-    pub cwd: Option<&'a Path>,
+    pub current_dir: Option<&'a Path>,
     pub home: Option<&'a Path>,
 }
 
 impl RenderContext<'_> {
     pub fn path(&self, path: &Path) -> String {
-        display_path(path, self.cwd, self.home)
+        display_path(path, self.current_dir, self.home)
     }
 
     /// `3 days ago`, or `unknown` without a time. A time in the future
@@ -44,16 +44,16 @@ mod tests {
     }
 
     #[test]
-    fn age_text() {
+    fn an_age_is_shown_in_words() {
         let now = SystemTime::now();
-        let ctx = RenderContext {
+        let cx = RenderContext {
             now,
-            cwd: None,
+            current_dir: None,
             home: None,
         };
         let day = Duration::from_secs(86_400);
-        assert_eq!(ctx.age(None), "unknown");
-        assert_eq!(ctx.age(Some(now - 3 * day)), "3 days ago");
-        assert_eq!(ctx.age(Some(now + day)), "today");
+        assert_eq!(cx.age(None), "unknown");
+        assert_eq!(cx.age(Some(now - 3 * day)), "3 days ago");
+        assert_eq!(cx.age(Some(now + day)), "today");
     }
 }

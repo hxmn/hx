@@ -25,14 +25,14 @@ pub struct Table {
     pub rows: Vec<String>,
 }
 
-pub fn table(matches: &[Match], ctx: &RenderContext) -> Table {
+pub fn table(matches: &[Match], cx: &RenderContext) -> Table {
     let cells: Vec<[String; 3]> = matches
         .iter()
         .map(|m| {
             [
                 format_size(m.size_bytes),
-                ctx.path(&m.duplicate),
-                ctx.path(&m.original),
+                cx.path(&m.duplicate),
+                cx.path(&m.original),
             ]
         })
         .collect();
@@ -106,9 +106,9 @@ mod tests {
 
     #[test]
     fn table_aligns_columns() {
-        let ctx = RenderContext {
+        let cx = RenderContext {
             now: SystemTime::now(),
-            cwd: Some(Path::new("/work")),
+            current_dir: Some(Path::new("/work")),
             home: Some(Path::new("/home/u")),
         };
         let matches = [
@@ -119,7 +119,7 @@ mod tests {
             ),
             found("/work/import/longer name.mov", "/data/b.mov", 512),
         ];
-        let table = table(&matches, &ctx);
+        let table = table(&matches, &cx);
         assert_eq!(table.header, "      SIZE  DUPLICATE               ORIGINAL");
         assert_eq!(
             table.rows,

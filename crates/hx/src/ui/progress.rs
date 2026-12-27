@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 /// A spinner on stderr, or a hidden one when `enabled` is false.
-pub fn spinner(enabled: bool, message: String) -> indicatif::ProgressBar {
+pub fn start_spinner(enabled: bool, message: String) -> indicatif::ProgressBar {
     if !enabled {
         return indicatif::ProgressBar::hidden();
     }

@@ -1,5 +1,3 @@
-//! The root config: one section per command, each owned by its crate.
-
 use std::path::Path;
 
 /// The whole config file.

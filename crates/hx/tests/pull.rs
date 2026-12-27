@@ -17,14 +17,15 @@ const GIT_ENV: &[(&str, &str)] = &[
 ];
 
 fn pull(dir: &Path, args: &[&str]) -> assert_cmd::Command {
-    let mut cmd = assert_cmd::Command::cargo_bin("hx").unwrap();
-    cmd.arg("pull")
+    let mut command = assert_cmd::Command::cargo_bin("hx").unwrap();
+    command
+        .arg("pull")
         .args(args)
         .current_dir(dir)
         .env("XDG_CONFIG_HOME", dir.join("no-config"))
         .env_remove("HX_CONFIG")
         .envs(GIT_ENV.iter().copied());
-    cmd
+    command
 }
 
 fn git(dir: &Path, args: &[&str]) {

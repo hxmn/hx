@@ -22,11 +22,12 @@ impl Hx {
     }
 
     fn command(&self) -> assert_cmd::Command {
-        let mut cmd = assert_cmd::Command::cargo_bin("hx").unwrap();
-        cmd.env("XDG_CONFIG_HOME", self.config_home.path())
+        let mut command = assert_cmd::Command::cargo_bin("hx").unwrap();
+        command
+            .env("XDG_CONFIG_HOME", self.config_home.path())
             .env("XDG_CACHE_HOME", self.cache_home.path())
             .env_remove("HX_CONFIG");
-        cmd
+        command
     }
 
     fn dedup(&self, trees: &Trees, args: &[&str]) -> assert_cmd::Command {

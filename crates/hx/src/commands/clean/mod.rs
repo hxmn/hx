@@ -16,8 +16,8 @@ use hx_clean::{
 use super::{canonicalize, default_excludes};
 use crate::cli::{CleanArgs, usage_error};
 use crate::config::Config;
-use crate::ui::mode::{Mode, all_terminals, resolve_mode};
-use crate::ui::progress::spinner;
+use crate::ui::mode::{RunMode, is_interactive, resolve_run_mode};
+use crate::ui::progress::start_spinner;
 use crate::ui::prompt::{self, Selection, TerminalPrompter, Wording};
 use crate::ui::text::{RenderContext, plural};
 use report::{Outcome, Report, ReportInput};
@@ -30,7 +30,7 @@ const WORDING: Wording = Wording {
 };
 
 pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
-    let mode = resolve_mode(args.dry_run, args.yes, args.json, all_terminals())
+    let mode = resolve_run_mode(args.dry_run, args.yes, args.json, is_interactive())
         .unwrap_or_else(|message| usage_error(message));
     let human = !args.json;
     let show_progress = human && io::stderr().is_terminal();
@@ -41,21 +41,21 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     } else {
         args.paths.clone()
     };
-    let opts = ScanOptions {
+    let options = ScanOptions {
         hidden: args.hidden,
         exclude: default_excludes(),
     };
-    let progress = spinner(show_progress, "Scanning for projects…".to_string());
-    let discovery = scan(&roots, &rules, &opts);
+    let progress = start_spinner(show_progress, "Scanning for projects…".to_string());
+    let found = scan(&roots, &rules, &options);
     progress.finish_and_clear();
-    let discovery = discovery?;
+    let found = found?;
 
     let now = SystemTime::now();
-    let mut artifacts = discovery.artifacts;
+    let mut artifacts = found.artifacts;
     if let Some(min_age) = args.older_than {
         retain_older_than(&mut artifacts, now, min_age);
     }
-    let progress = spinner(
+    let progress = start_spinner(
         show_progress,
         format!(
             "Measuring {}…",
@@ -71,21 +71,21 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     progress.finish_and_clear();
     sort(&mut artifacts);
 
-    let cwd = std::env::current_dir().ok().and_then(canonicalize);
+    let current_dir = std::env::current_dir().ok().and_then(canonicalize);
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .and_then(canonicalize);
-    let ctx = RenderContext {
+    let cx = RenderContext {
         now,
-        cwd: cwd.as_deref(),
+        current_dir: current_dir.as_deref(),
         home: home.as_deref(),
     };
 
-    let table = render::table(&artifacts, &ctx);
+    let table = render::table(&artifacts, &cx);
     if human {
         if artifacts.is_empty() {
             println!("Nothing to clean.");
-            print_notes(&skipped, git_missing, &discovery.warnings, &ctx);
+            print_notes(&skipped, git_missing, &found.warnings, &cx);
             return Ok(ExitCode::SUCCESS);
         }
         println!("{}", table.header);
@@ -94,17 +94,17 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
         }
         println!();
         println!("{}", render::found_line(&artifacts));
-        print_notes(&skipped, git_missing, &discovery.warnings, &ctx);
+        print_notes(&skipped, git_missing, &found.warnings, &cx);
     }
 
     let selected: Vec<usize> = match mode {
-        Mode::DryRun => Vec::new(),
-        Mode::DeleteAll => (0..artifacts.len()).collect(),
-        Mode::Interactive => {
+        RunMode::DryRun => Vec::new(),
+        RunMode::DeleteAll => (0..artifacts.len()).collect(),
+        RunMode::Interactive => {
             io::stdout().flush()?;
             let sizes: Vec<u64> = artifacts.iter().map(|a| a.size_bytes).collect();
             let mut prompter = TerminalPrompter { wording: WORDING };
-            match prompt::select(&mut prompter, &sizes, &table.rows)? {
+            match prompt::select_rows(&mut prompter, &sizes, &table.rows)? {
                 Selection::Delete(indices) => indices,
                 Selection::Cancelled => {
                     println!("Nothing deleted.");
@@ -116,21 +116,21 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     };
 
     let mut outcomes = vec![Outcome::WouldDelete; artifacts.len()];
-    let progress = spinner(show_progress, String::new());
+    let progress = start_spinner(show_progress, String::new());
     for (done, &index) in selected.iter().enumerate() {
         let artifact = &artifacts[index];
         progress.set_message(format!(
             "Deleting {}/{}: {}",
             done + 1,
             selected.len(),
-            ctx.path(&artifact.path)
+            cx.path(&artifact.path)
         ));
         outcomes[index] = match hx_clean::delete(artifact) {
             Ok(()) => Outcome::Deleted,
             Err(err) => {
                 if human {
                     progress.suspend(|| {
-                        eprintln!("error: cannot delete {}: {err}", ctx.path(&artifact.path));
+                        eprintln!("error: cannot delete {}: {err}", cx.path(&artifact.path));
                     });
                 }
                 Outcome::Failed(err.to_string())
@@ -140,17 +140,17 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     progress.finish_and_clear();
 
     let report = Report::new(&ReportInput {
-        dry_run: mode == Mode::DryRun,
-        roots: &discovery.roots,
+        dry_run: mode == RunMode::DryRun,
+        roots: &found.roots,
         git_missing,
         artifacts: &artifacts,
         outcomes: &outcomes,
         skipped: &skipped,
-        warnings: &discovery.warnings,
+        warnings: &found.warnings,
         now,
     });
     if human {
-        if mode == Mode::DryRun {
+        if mode == RunMode::DryRun {
             println!("Dry run: nothing deleted.");
         } else {
             let summary = &report.summary;
@@ -177,9 +177,9 @@ fn sort(artifacts: &mut [Artifact]) {
     });
 }
 
-fn print_notes(skipped: &[Skipped], git_missing: bool, warnings: &[Warning], ctx: &RenderContext) {
+fn print_notes(skipped: &[Skipped], git_missing: bool, warnings: &[Warning], cx: &RenderContext) {
     for skip in skipped {
-        let path = ctx.path(&skip.artifact.path);
+        let path = cx.path(&skip.artifact.path);
         match &skip.reason {
             SkipReason::GitTracked => {
                 eprintln!("note: skipped {path}: contains files tracked by git");

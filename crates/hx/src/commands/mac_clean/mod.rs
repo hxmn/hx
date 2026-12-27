@@ -16,8 +16,8 @@ use hx_mac_clean::{ItemKind, Scan, ScanOptions, find_apps, scan};
 
 use crate::cli::{MacCleanArgs, usage_error};
 use crate::config::Config;
-use crate::ui::mode::{Mode, all_terminals, resolve_mode};
-use crate::ui::progress::spinner;
+use crate::ui::mode::{RunMode, is_interactive, resolve_run_mode};
+use crate::ui::progress::start_spinner;
 use crate::ui::prompt::{self, Selection, TerminalPrompter, Wording};
 use crate::ui::text::{RenderContext, plural};
 use dirs::{DirInputs, MacCleanDirs};
@@ -31,7 +31,7 @@ const WORDING: Wording = Wording {
 };
 
 pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
-    let mode = resolve_mode(args.dry_run, args.yes, args.json, all_terminals())
+    let mode = resolve_run_mode(args.dry_run, args.yes, args.json, is_interactive())
         .unwrap_or_else(|message| usage_error(message));
     let MacCleanDirs { home, app_dirs } = dirs::resolve_dirs(DirInputs {
         is_macos: cfg!(target_os = "macos"),
@@ -59,7 +59,7 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
             .with_context(|| format!("cannot read app directory {}", dir.display()))?;
     }
 
-    let progress = spinner(show_progress, "Looking for installed apps…".to_string());
+    let progress = start_spinner(show_progress, "Looking for installed apps…".to_string());
     let apps = find_apps(&app_dirs);
     progress.set_message("Scanning the home directory…");
     let now = SystemTime::now();
@@ -76,16 +76,16 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     );
     progress.finish_and_clear();
 
-    let ctx = RenderContext {
+    let cx = RenderContext {
         now,
-        cwd: None,
+        current_dir: None,
         home: Some(&home),
     };
     let wanted_leftovers = kinds.contains(&ItemKind::Leftover);
-    let notes = scan_notes(&found, wanted_leftovers, &app_dirs, args.older_than, &ctx);
+    let notes = scan_notes(&found, wanted_leftovers, &app_dirs, args.older_than, &cx);
 
     let items = &found.items;
-    let table = render::table(items, &ctx);
+    let table = render::table(items, &cx);
     if human {
         if items.is_empty() {
             println!("Nothing to clean.");
@@ -103,13 +103,13 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     }
 
     let selected: Vec<usize> = match mode {
-        Mode::DryRun => Vec::new(),
-        Mode::DeleteAll => (0..items.len()).collect(),
-        Mode::Interactive => {
+        RunMode::DryRun => Vec::new(),
+        RunMode::DeleteAll => (0..items.len()).collect(),
+        RunMode::Interactive => {
             io::stdout().flush()?;
             let sizes: Vec<u64> = items.iter().map(|item| item.size_bytes).collect();
             let mut prompter = TerminalPrompter { wording: WORDING };
-            match prompt::select(&mut prompter, &sizes, &table.rows)? {
+            match prompt::select_rows(&mut prompter, &sizes, &table.rows)? {
                 Selection::Delete(indices) => indices,
                 Selection::Cancelled => {
                     println!("Nothing deleted.");
@@ -121,21 +121,21 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     };
 
     let mut outcomes = vec![Outcome::WouldDelete; items.len()];
-    let progress = spinner(show_progress, String::new());
+    let progress = start_spinner(show_progress, String::new());
     for (done, &index) in selected.iter().enumerate() {
         let item = &items[index];
         progress.set_message(format!(
             "Deleting {}/{}: {}",
             done + 1,
             selected.len(),
-            ctx.path(&item.path)
+            cx.path(&item.path)
         ));
         outcomes[index] = match hx_mac_clean::delete(&home, &item.path) {
             Ok(()) => Outcome::Deleted,
             Err(err) => {
                 if human {
                     progress.suspend(|| {
-                        eprintln!("error: cannot delete {}: {err}", ctx.path(&item.path));
+                        eprintln!("error: cannot delete {}: {err}", cx.path(&item.path));
                     });
                 }
                 Outcome::Failed(err.to_string())
@@ -145,7 +145,7 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     progress.finish_and_clear();
 
     let report = Report::new(&ReportInput {
-        dry_run: mode == Mode::DryRun,
+        dry_run: mode == RunMode::DryRun,
         home: &home,
         app_dirs: &app_dirs,
         apps_found: apps.bundle_count(),
@@ -160,7 +160,7 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     let summary = &report.summary;
     if !human {
         println!("{}", serde_json::to_string_pretty(&report)?);
-    } else if mode == Mode::DryRun {
+    } else if mode == RunMode::DryRun {
         println!("Dry run: nothing deleted.");
     } else {
         println!(
@@ -191,11 +191,11 @@ fn scan_notes(
     wanted_leftovers: bool,
     app_dirs: &[PathBuf],
     min_age: Duration,
-    ctx: &RenderContext,
+    cx: &RenderContext,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     if wanted_leftovers && !found.leftovers_searched {
-        let dirs: Vec<String> = app_dirs.iter().map(|dir| ctx.path(dir)).collect();
+        let dirs: Vec<String> = app_dirs.iter().map(|dir| cx.path(dir)).collect();
         lines.push(format!(
             "warning: no apps found in {}; leftovers of uninstalled apps were not searched",
             dirs.join(", ")
@@ -248,7 +248,7 @@ mod tests {
     fn context(home: &Path) -> RenderContext<'_> {
         RenderContext {
             now: SystemTime::now(),
-            cwd: None,
+            current_dir: None,
             home: Some(home),
         }
     }
@@ -259,11 +259,11 @@ mod tests {
             leftovers_searched: true,
             ..Default::default()
         };
-        let ctx = context(Path::new("/Users/u"));
+        let cx = context(Path::new("/Users/u"));
         let day = Duration::from_secs(86_400);
-        assert!(scan_notes(&found, true, &[], 30 * day, &ctx).is_empty());
+        assert!(scan_notes(&found, true, &[], 30 * day, &cx).is_empty());
         let found = Scan::default();
-        assert!(scan_notes(&found, false, &[], 30 * day, &ctx).is_empty());
+        assert!(scan_notes(&found, false, &[], 30 * day, &cx).is_empty());
     }
 
     #[test]
@@ -281,13 +281,13 @@ mod tests {
             PathBuf::from("/Applications"),
             PathBuf::from("/Users/u/Applications"),
         ];
-        let ctx = context(Path::new("/Users/u"));
+        let cx = context(Path::new("/Users/u"));
         let lines = scan_notes(
             &found,
             true,
             &app_dirs,
             Duration::from_secs(14 * 86_400),
-            &ctx,
+            &cx,
         );
         assert_eq!(
             lines,

@@ -21,16 +21,17 @@ impl Hx {
     }
 
     fn command(&self) -> assert_cmd::Command {
-        let mut cmd = assert_cmd::Command::cargo_bin("hx").unwrap();
-        cmd.env("XDG_CONFIG_HOME", self.config_home.path())
+        let mut command = assert_cmd::Command::cargo_bin("hx").unwrap();
+        command
+            .env("XDG_CONFIG_HOME", self.config_home.path())
             .env_remove("HX_CONFIG");
-        cmd
+        command
     }
 
     fn clean(&self, root: &Path, args: &[&str]) -> assert_cmd::Command {
-        let mut cmd = self.command();
-        cmd.arg("clean").arg(root).args(args);
-        cmd
+        let mut command = self.command();
+        command.arg("clean").arg(root).args(args);
+        command
     }
 }
 
@@ -221,13 +222,14 @@ fn config_disables_and_adds_rules() {
         "[clean]\ndisable = [\"rust\"]\n\n[[clean.rules]]\nname = \"custom\"\ndirs = [\"target\"]\nmarkers = [\"file-marker\"]\n",
     )
     .unwrap();
-    let mut cmd = hx.command();
-    cmd.arg("--config")
+    let mut command = hx.command();
+    command
+        .arg("--config")
         .arg(&config)
         .arg("clean")
         .arg(root.path())
         .arg("--dry-run");
-    let out = stdout_of(&mut cmd);
+    let out = stdout_of(&mut command);
     assert!(out.contains("nomarker"), "{out}");
     assert!(!out.contains("fresh"), "{out}");
 }
@@ -252,13 +254,15 @@ fn invalid_config_fails() {
     let root = fixture();
     let config = root.path().join("config.toml");
     fs::write(&config, "[clean]\ncolour = true\n").unwrap();
-    let mut cmd = hx.command();
-    cmd.arg("--config")
+    let mut command = hx.command();
+    command
+        .arg("--config")
         .arg(&config)
         .arg("clean")
         .arg(root.path())
         .arg("--dry-run");
-    cmd.assert()
+    command
+        .assert()
         .code(1)
         .stderr(predicate::str::contains("invalid config file"));
 }
