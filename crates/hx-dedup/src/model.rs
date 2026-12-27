@@ -39,44 +39,44 @@ impl Mode {
 
 /// A regular file seen by the walk.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileInfo {
+pub struct ScannedFile {
     pub path: PathBuf,
     pub size: u64,
     /// Nanoseconds since the Unix epoch; `None` when unknown or earlier.
-    pub modified_ns: Option<u64>,
+    pub modified_nanos: Option<u64>,
     /// Device and inode; both 0 where the platform has none.
-    pub dev: u64,
-    pub ino: u64,
+    pub device: u64,
+    pub inode: u64,
 }
 
-impl FileInfo {
-    pub fn new(path: PathBuf, meta: &Metadata) -> Self {
-        let (dev, ino) = dev_ino(meta);
+impl ScannedFile {
+    pub fn new(path: PathBuf, metadata: &Metadata) -> Self {
+        let (device, inode) = device_and_inode(metadata);
         Self {
             path,
-            size: meta.len(),
-            modified_ns: meta.modified().ok().and_then(unix_nanos),
-            dev,
-            ino,
+            size: metadata.len(),
+            modified_nanos: metadata.modified().ok().and_then(unix_nanos),
+            device,
+            inode,
         }
     }
 
     /// Whether both are the same file on disk.
-    pub fn same_inode(&self, other: &FileInfo) -> bool {
-        self.ino != 0 && self.dev == other.dev && self.ino == other.ino
+    pub fn is_same_file(&self, other: &ScannedFile) -> bool {
+        self.inode != 0 && self.device == other.device && self.inode == other.inode
     }
 }
 
 /// Device and inode of a file; `(0, 0)` where the platform has none.
-pub fn dev_ino(meta: &Metadata) -> (u64, u64) {
+pub fn device_and_inode(metadata: &Metadata) -> (u64, u64) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        (meta.dev(), meta.ino())
+        (metadata.dev(), metadata.ino())
     }
     #[cfg(not(unix))]
     {
-        let _ = meta;
+        let _ = metadata;
         (0, 0)
     }
 }
@@ -116,17 +116,17 @@ mod tests {
     }
 
     #[test]
-    fn file_info_from_metadata() {
+    fn a_scanned_file_takes_its_values_from_the_metadata() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a");
         std::fs::write(&path, b"abc").unwrap();
-        let info = FileInfo::new(path.clone(), &std::fs::metadata(&path).unwrap());
-        assert_eq!(info.size, 3);
-        assert!(info.modified_ns.is_some());
-        assert!(info.same_inode(&info));
+        let file = ScannedFile::new(path.clone(), &std::fs::metadata(&path).unwrap());
+        assert_eq!(file.size, 3);
+        assert!(file.modified_nanos.is_some());
+        assert!(file.is_same_file(&file));
         let other = dir.path().join("b");
         std::fs::write(&other, b"abc").unwrap();
-        let other = FileInfo::new(other.clone(), &std::fs::metadata(&other).unwrap());
-        assert!(!info.same_inode(&other));
+        let other = ScannedFile::new(other.clone(), &std::fs::metadata(&other).unwrap());
+        assert!(!file.is_same_file(&other));
     }
 }

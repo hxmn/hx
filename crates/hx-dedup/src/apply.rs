@@ -1,14 +1,13 @@
 //! Deleting a duplicate, or replacing it with a link to its original
-//! (ADR-0008). Every action is preceded by checks that do not trust the
-//! scan or the cache.
+//! (ADR-0008).
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::hash::same_content;
-use crate::model::{Match, Mode, dev_ino};
+use crate::hash::has_same_content;
+use crate::model::{Match, Mode, device_and_inode};
 
 /// Why a duplicate was left as it was. A message holds the cause.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -31,37 +30,39 @@ pub enum ApplyError {
 /// is changed when a check fails. `root` is the canonical duplicates
 /// directory.
 pub fn apply(mode: Mode, root: &Path, found: &Match) -> Result<(), ApplyError> {
-    let (dup, original) = (&found.duplicate, &found.original);
-    if dup == root || !dup.starts_with(root) {
+    let (duplicate, original) = (&found.duplicate, &found.original);
+    if duplicate == root || !duplicate.starts_with(root) {
         return Err(ApplyError::OutsideRoot);
     }
-    let dup_meta = fs::symlink_metadata(dup).map_err(io_error)?;
-    if !dup_meta.is_file() {
+    let duplicate_meta = fs::symlink_metadata(duplicate).map_err(io_error)?;
+    if !duplicate_meta.is_file() {
         return Err(ApplyError::NotAFile);
     }
-    let orig_meta = fs::symlink_metadata(original)
+    let original_meta = fs::symlink_metadata(original)
         .map_err(|err| ApplyError::Io(format!("original {}: {err}", original.display())))?;
-    if !orig_meta.is_file() {
+    if !original_meta.is_file() {
         return Err(ApplyError::OriginalNotAFile(original.clone()));
     }
-    let (dup_id, orig_id) = (dev_ino(&dup_meta), dev_ino(&orig_meta));
-    if dup_id.1 != 0 && dup_id == orig_id {
+    let (duplicate_id, original_id) = (
+        device_and_inode(&duplicate_meta),
+        device_and_inode(&original_meta),
+    );
+    if duplicate_id.1 != 0 && duplicate_id == original_id {
         return Err(ApplyError::SameFile);
     }
-    if !same_content(dup, original).map_err(io_error)? {
+    if !has_same_content(duplicate, original).map_err(io_error)? {
         return Err(ApplyError::Changed(original.clone()));
     }
     match mode {
-        Mode::Delete => fs::remove_file(dup).map_err(io_error),
-        Mode::Symlink => replace(dup, |tmp| symlink(original, tmp)),
-        Mode::Hardlink => replace(dup, |tmp| fs::hard_link(original, tmp)),
+        Mode::Delete => fs::remove_file(duplicate).map_err(io_error),
+        Mode::Symlink => replace(duplicate, |tmp| symlink(original, tmp)),
+        Mode::Hardlink => replace(duplicate, |tmp| fs::hard_link(original, tmp)),
     }
 }
 
-/// Creates the replacement under a temporary name next to `path`, then
-/// renames it over `path`, so `path` never goes missing.
+// The path of the duplicate never goes missing: docs/adrs/0008-dedup-matching-cache-and-replacement.md
 fn replace(path: &Path, create: impl FnOnce(&Path) -> io::Result<()>) -> Result<(), ApplyError> {
-    let tmp = temporary_name(path).ok_or(ApplyError::NotAFile)?;
+    let tmp = temporary_path(path).ok_or(ApplyError::NotAFile)?;
     create(&tmp).map_err(|err| ApplyError::Io(format!("cannot create the link: {err}")))?;
     fs::rename(&tmp, path).map_err(|err| {
         let _ = fs::remove_file(&tmp);
@@ -70,7 +71,7 @@ fn replace(path: &Path, create: impl FnOnce(&Path) -> io::Result<()>) -> Result<
 }
 
 /// `dir/.name.hx-dedup-tmp` for `dir/name`.
-pub fn temporary_name(path: &Path) -> Option<PathBuf> {
+pub fn temporary_path(path: &Path) -> Option<PathBuf> {
     let name = path.file_name()?;
     let mut tmp = std::ffi::OsString::from(".");
     tmp.push(name);
@@ -91,18 +92,15 @@ fn symlink(_target: &Path, _link: &Path) -> io::Result<()> {
     ))
 }
 
-fn io_error(err: io::Error) -> ApplyError {
-    ApplyError::Io(err.to_string())
+fn io_error(error: io::Error) -> ApplyError {
+    ApplyError::Io(error.to_string())
 }
 
-/// Removes the directories below `root` that deleting `deleted` left
-/// empty: each file's directory and then its parents, up to but not
-/// including `root`, stopping at the first that is not empty. Returns how
-/// many were removed.
+/// Removes the directories below `root` that deleting `deleted` left empty,
+/// but not `root` itself. Returns how many were removed.
 pub fn remove_emptied_dirs(root: &Path, deleted: &[PathBuf]) -> usize {
     let mut dirs: BTreeSet<&Path> = deleted.iter().filter_map(|path| path.parent()).collect();
     let mut removed = 0;
-    // Deepest first, so a parent is tried after its children.
     while let Some(dir) = dirs.pop_last() {
         if dir == root || !dir.starts_with(root) {
             continue;
@@ -122,30 +120,29 @@ mod tests {
     use super::*;
 
     struct Trees {
-        _tmp: tempfile::TempDir,
-        dups: PathBuf,
-        origs: PathBuf,
+        _temp_dir: tempfile::TempDir,
+        duplicates: PathBuf,
+        originals: PathBuf,
     }
 
     fn trees() -> Trees {
         let tmp = tempfile::tempdir().unwrap();
         let root = fs::canonicalize(tmp.path()).unwrap();
-        let (dups, origs) = (root.join("dups"), root.join("origs"));
-        fs::create_dir(&dups).unwrap();
-        fs::create_dir(&origs).unwrap();
+        let (duplicates, originals) = (root.join("duplicates"), root.join("originals"));
+        fs::create_dir(&duplicates).unwrap();
+        fs::create_dir(&originals).unwrap();
         Trees {
-            _tmp: tmp,
-            dups,
-            origs,
+            _temp_dir: tmp,
+            duplicates,
+            originals,
         }
     }
 
-    /// A duplicate and an original with the same text.
-    fn pair(t: &Trees, dup: &str, text: &str) -> Match {
-        let duplicate = t.dups.join(dup);
+    fn pair(trees: &Trees, duplicate: &str, text: &str) -> Match {
+        let duplicate = trees.duplicates.join(duplicate);
         fs::create_dir_all(duplicate.parent().unwrap()).unwrap();
         fs::write(&duplicate, text).unwrap();
-        let original = t.origs.join("original");
+        let original = trees.originals.join("original");
         fs::write(&original, text).unwrap();
         Match {
             duplicate,
@@ -158,7 +155,7 @@ mod tests {
     fn delete_removes_the_duplicate_only() {
         let t = trees();
         let m = pair(&t, "a", "same");
-        apply(Mode::Delete, &t.dups, &m).unwrap();
+        apply(Mode::Delete, &t.duplicates, &m).unwrap();
         assert!(!m.duplicate.exists());
         assert_eq!(fs::read_to_string(&m.original).unwrap(), "same");
     }
@@ -168,25 +165,26 @@ mod tests {
     fn symlink_points_at_the_original() {
         let t = trees();
         let m = pair(&t, "sub/a", "same");
-        apply(Mode::Symlink, &t.dups, &m).unwrap();
+        apply(Mode::Symlink, &t.duplicates, &m).unwrap();
         let meta = fs::symlink_metadata(&m.duplicate).unwrap();
         assert!(meta.file_type().is_symlink());
         assert_eq!(fs::read_link(&m.duplicate).unwrap(), m.original);
         assert_eq!(fs::read_to_string(&m.duplicate).unwrap(), "same");
-        // Nothing else is left in the directory.
-        assert_eq!(fs::read_dir(t.dups.join("sub")).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(t.duplicates.join("sub")).unwrap().count(), 1);
     }
 
     #[test]
     fn hardlink_shares_the_inode() {
         let t = trees();
         let m = pair(&t, "a", "same");
-        apply(Mode::Hardlink, &t.dups, &m).unwrap();
-        let dup = dev_ino(&fs::metadata(&m.duplicate).unwrap());
-        let orig = dev_ino(&fs::metadata(&m.original).unwrap());
-        assert_eq!(dup, orig);
-        // Applying again is refused: it is the same file now.
-        assert_eq!(apply(Mode::Delete, &t.dups, &m), Err(ApplyError::SameFile));
+        apply(Mode::Hardlink, &t.duplicates, &m).unwrap();
+        let duplicate = device_and_inode(&fs::metadata(&m.duplicate).unwrap());
+        let original = device_and_inode(&fs::metadata(&m.original).unwrap());
+        assert_eq!(duplicate, original);
+        assert_eq!(
+            apply(Mode::Delete, &t.duplicates, &m),
+            Err(ApplyError::SameFile)
+        );
         assert!(m.duplicate.exists());
     }
 
@@ -197,7 +195,7 @@ mod tests {
             let m = pair(&t, "a", "same");
             fs::write(&m.duplicate, "diff").unwrap();
             assert_eq!(
-                apply(mode, &t.dups, &m),
+                apply(mode, &t.duplicates, &m),
                 Err(ApplyError::Changed(m.original.clone()))
             );
             assert_eq!(fs::read_to_string(&m.duplicate).unwrap(), "diff");
@@ -209,12 +207,12 @@ mod tests {
         let t = trees();
         let mut m = pair(&t, "a", "same");
         assert_eq!(
-            apply(Mode::Delete, &t.origs, &m),
+            apply(Mode::Delete, &t.originals, &m),
             Err(ApplyError::OutsideRoot)
         );
-        m.duplicate = t.dups.clone();
+        m.duplicate = t.duplicates.clone();
         assert_eq!(
-            apply(Mode::Delete, &t.dups, &m),
+            apply(Mode::Delete, &t.duplicates, &m),
             Err(ApplyError::OutsideRoot)
         );
     }
@@ -225,13 +223,13 @@ mod tests {
         let m = pair(&t, "a", "same");
         fs::remove_file(&m.original).unwrap();
         assert!(matches!(
-            apply(Mode::Delete, &t.dups, &m),
+            apply(Mode::Delete, &t.duplicates, &m),
             Err(ApplyError::Io(message)) if message.starts_with("original ")
         ));
         assert!(m.duplicate.exists());
         fs::remove_file(&m.duplicate).unwrap();
         assert!(matches!(
-            apply(Mode::Delete, &t.dups, &m),
+            apply(Mode::Delete, &t.duplicates, &m),
             Err(ApplyError::Io(_))
         ));
     }
@@ -241,17 +239,20 @@ mod tests {
     fn symlinks_are_never_acted_on() {
         let t = trees();
         let m = pair(&t, "a", "same");
-        let target = t.dups.join("target");
+        let target = t.duplicates.join("target");
         fs::write(&target, "same").unwrap();
         fs::remove_file(&m.duplicate).unwrap();
         std::os::unix::fs::symlink(&target, &m.duplicate).unwrap();
-        assert_eq!(apply(Mode::Delete, &t.dups, &m), Err(ApplyError::NotAFile));
+        assert_eq!(
+            apply(Mode::Delete, &t.duplicates, &m),
+            Err(ApplyError::NotAFile)
+        );
         fs::remove_file(&m.original).unwrap();
         std::os::unix::fs::symlink(&target, &m.original).unwrap();
         fs::remove_file(&m.duplicate).unwrap();
         fs::write(&m.duplicate, "same").unwrap();
         assert_eq!(
-            apply(Mode::Delete, &t.dups, &m),
+            apply(Mode::Delete, &t.duplicates, &m),
             Err(ApplyError::OriginalNotAFile(m.original.clone()))
         );
         assert!(target.exists());
@@ -261,14 +262,14 @@ mod tests {
     fn a_leftover_temporary_name_blocks_the_replacement() {
         let t = trees();
         let m = pair(&t, "a", "same");
-        fs::write(t.dups.join(".a.hx-dedup-tmp"), "someone's").unwrap();
-        let err = apply(Mode::Hardlink, &t.dups, &m).unwrap_err();
+        fs::write(t.duplicates.join(".a.hx-dedup-tmp"), "someone's").unwrap();
+        let err = apply(Mode::Hardlink, &t.duplicates, &m).unwrap_err();
         assert!(
             matches!(err, ApplyError::Io(ref message) if message.starts_with("cannot create the link"))
         );
         assert_eq!(fs::read_to_string(&m.duplicate).unwrap(), "same");
         assert_eq!(
-            fs::read_to_string(t.dups.join(".a.hx-dedup-tmp")).unwrap(),
+            fs::read_to_string(t.duplicates.join(".a.hx-dedup-tmp")).unwrap(),
             "someone's"
         );
     }
@@ -276,7 +277,7 @@ mod tests {
     #[test]
     fn temporary_name_is_hidden_and_next_to_the_file() {
         assert_eq!(
-            temporary_name(Path::new("/d/sub/IMG 1.jpg")),
+            temporary_path(Path::new("/d/sub/IMG 1.jpg")),
             Some(PathBuf::from("/d/sub/.IMG 1.jpg.hx-dedup-tmp"))
         );
     }
@@ -284,13 +285,12 @@ mod tests {
     #[test]
     fn emptied_directories_are_removed_up_to_the_root() {
         let t = trees();
-        let root = &t.dups;
+        let root = &t.duplicates;
         for dir in ["a/b/c", "keep/full", "was-empty", "a/also-empty"] {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
         fs::write(root.join("keep/full/x"), "x").unwrap();
         fs::write(root.join("keep/y"), "y").unwrap();
-        // The files were in a/b/c and keep; they are gone now.
         let deleted = [
             root.join("a/b/c/f1"),
             root.join("keep/f2"),
@@ -298,7 +298,6 @@ mod tests {
         ];
         assert_eq!(remove_emptied_dirs(root, &deleted), 2);
         assert!(!root.join("a/b").exists());
-        // `a` still holds a directory that was empty before.
         assert!(root.join("a/also-empty").is_dir());
         assert!(root.join("was-empty").is_dir());
         assert!(root.join("keep/full/x").exists());

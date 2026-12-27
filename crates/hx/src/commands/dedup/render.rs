@@ -1,5 +1,3 @@
-//! Text shown by `hx dedup`: the table and the summary lines.
-
 use hx_core::human::format_size;
 use hx_dedup::{Match, Mode};
 
@@ -44,12 +42,14 @@ pub fn table(matches: &[Match], ctx: &RenderContext) -> Table {
         .chain(["DUPLICATE".len()])
         .max()
         .unwrap_or(0);
-    let line = |size: &str, dup: &str, orig: &str| format!("{size:>10}  {dup:<dw$}  {orig}");
+    let line = |size: &str, duplicate: &str, original: &str| {
+        format!("{size:>10}  {duplicate:<dw$}  {original}")
+    };
     Table {
         header: line("SIZE", "DUPLICATE", "ORIGINAL"),
         rows: cells
             .iter()
-            .map(|[size, dup, orig]| line(size, dup, orig))
+            .map(|[size, duplicate, original]| line(size, duplicate, original))
             .collect(),
     }
 }
@@ -96,10 +96,10 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::SystemTime;
 
-    fn found(dup: &str, orig: &str, size: u64) -> Match {
+    fn found(duplicate: &str, original: &str, size: u64) -> Match {
         Match {
-            duplicate: PathBuf::from(dup),
-            original: PathBuf::from(orig),
+            duplicate: PathBuf::from(duplicate),
+            original: PathBuf::from(original),
             size_bytes: size,
         }
     }
@@ -147,7 +147,7 @@ mod tests {
     }
 
     #[test]
-    fn summary_lines() {
+    fn summary_lines_name_the_action() {
         assert_eq!(found_line(1, 1024), "Found 1 duplicate (1.0 KiB).");
         assert_eq!(found_line(3, 0), "Found 3 duplicates (0 B).");
         assert_eq!(

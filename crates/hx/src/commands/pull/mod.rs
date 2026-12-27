@@ -12,7 +12,7 @@ use std::time::SystemTime;
 
 use hx_pull::{PullOptions, ScanOptions, Warning, discover, pull_all};
 
-use super::{canonical, default_excludes};
+use super::{canonicalize, default_excludes};
 use crate::cli::PullArgs;
 use crate::ui::progress::spinner;
 use crate::ui::text::{RenderContext, plural};
@@ -72,10 +72,10 @@ pub fn run(args: &PullArgs) -> anyhow::Result<ExitCode> {
         let report = Report::new(args.fetch_only, &discovery, &repos, summary);
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
-        let cwd = std::env::current_dir().ok().and_then(canonical);
+        let cwd = std::env::current_dir().ok().and_then(canonicalize);
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
-            .and_then(canonical);
+            .and_then(canonicalize);
         let ctx = RenderContext {
             now: SystemTime::now(),
             cwd: cwd.as_deref(),

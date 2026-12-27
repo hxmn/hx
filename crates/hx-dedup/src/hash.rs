@@ -15,32 +15,31 @@ pub fn hash_file(path: &Path) -> io::Result<Hash> {
 }
 
 /// Whether the two files have exactly the same bytes.
-pub fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
-    let mut a = File::open(a)?;
-    let mut b = File::open(b)?;
+pub fn has_same_content(first: &Path, second: &Path) -> io::Result<bool> {
+    let mut a = File::open(first)?;
+    let mut b = File::open(second)?;
     if a.metadata()?.len() != b.metadata()?.len() {
         return Ok(false);
     }
-    const CHUNK: usize = 64 * 1024;
-    let mut buf_a = vec![0u8; CHUNK];
-    let mut buf_b = vec![0u8; CHUNK];
+    const BUFFER_SIZE: usize = 64 * 1024;
+    let mut buf_a = vec![0u8; BUFFER_SIZE];
+    let mut buf_b = vec![0u8; BUFFER_SIZE];
     loop {
         let n = read_full(&mut a, &mut buf_a)?;
         let m = read_full(&mut b, &mut buf_b)?;
         if n != m || buf_a[..n] != buf_b[..m] {
             return Ok(false);
         }
-        if n < CHUNK {
+        if n < BUFFER_SIZE {
             return Ok(true);
         }
     }
 }
 
-/// Reads until `buf` is full or the file ends; returns the bytes read.
-fn read_full(file: &mut File, buf: &mut [u8]) -> io::Result<usize> {
+fn read_full(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
     let mut filled = 0;
-    while filled < buf.len() {
-        match file.read(&mut buf[filled..]) {
+    while filled < buffer.len() {
+        match file.read(&mut buffer[filled..]) {
             Ok(0) => break,
             Ok(n) => filled += n,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
@@ -56,7 +55,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn equal_content_equal_hash() {
+    fn equal_content_has_an_equal_hash() {
         let tmp = tempfile::tempdir().unwrap();
         let (a, b, c) = (
             tmp.path().join("a"),
@@ -93,15 +92,14 @@ mod tests {
         changed[150_000] ^= 1;
         fs::write(&c, &changed).unwrap();
         fs::write(&d, &big[..100]).unwrap();
-        assert!(same_content(&a, &b).unwrap());
-        assert!(!same_content(&a, &c).unwrap());
-        assert!(!same_content(&a, &d).unwrap());
-        // Exactly one chunk, and empty files.
+        assert!(has_same_content(&a, &b).unwrap());
+        assert!(!has_same_content(&a, &c).unwrap());
+        assert!(!has_same_content(&a, &d).unwrap());
         fs::write(&c, vec![1u8; 64 * 1024]).unwrap();
         fs::write(&d, vec![1u8; 64 * 1024]).unwrap();
-        assert!(same_content(&c, &d).unwrap());
+        assert!(has_same_content(&c, &d).unwrap());
         fs::write(&c, b"").unwrap();
         fs::write(&d, b"").unwrap();
-        assert!(same_content(&c, &d).unwrap());
+        assert!(has_same_content(&c, &d).unwrap());
     }
 }

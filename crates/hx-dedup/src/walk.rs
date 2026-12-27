@@ -3,13 +3,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::model::{FileInfo, Warning};
+use crate::model::{ScannedFile, Warning};
 
 /// What a walk found.
 #[derive(Debug, Default)]
 pub struct Walk {
     /// Regular files, sorted by path.
-    pub files: Vec<FileInfo>,
+    pub files: Vec<ScannedFile>,
     /// Directories and entries that could not be read.
     pub warnings: Vec<Warning>,
 }
@@ -40,7 +40,7 @@ pub fn walk(root: &Path, hidden: bool) -> Walk {
             if !hidden && is_hidden(&path) {
                 continue;
             }
-            // `DirEntry::metadata` does not follow symlinks.
+            // Does not follow symlinks: docs/adrs/0008-dedup-matching-cache-and-replacement.md
             let meta = match entry.metadata() {
                 Ok(meta) => meta,
                 Err(err) => {
@@ -51,7 +51,7 @@ pub fn walk(root: &Path, hidden: bool) -> Walk {
             if meta.is_dir() {
                 stack.push(path);
             } else if meta.is_file() {
-                found.files.push(FileInfo::new(path, &meta));
+                found.files.push(ScannedFile::new(path, &meta));
             }
         }
     }
@@ -65,10 +65,10 @@ fn is_hidden(path: &Path) -> bool {
         .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
 }
 
-fn warning(path: &Path, err: &std::io::Error) -> Warning {
+fn warning(path: &Path, error: &std::io::Error) -> Warning {
     Warning {
         path: path.to_path_buf(),
-        message: err.to_string(),
+        message: error.to_string(),
     }
 }
 

@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use predicates::prelude::*;
 use tempfile::TempDir;
 
-/// Runs hx with an empty config home and a private cache home.
 struct Hx {
     config_home: TempDir,
     cache_home: TempDir,
@@ -22,7 +21,7 @@ impl Hx {
         }
     }
 
-    fn cmd(&self) -> assert_cmd::Command {
+    fn command(&self) -> assert_cmd::Command {
         let mut cmd = assert_cmd::Command::cargo_bin("hx").unwrap();
         cmd.env("XDG_CONFIG_HOME", self.config_home.path())
             .env("XDG_CACHE_HOME", self.cache_home.path())
@@ -30,16 +29,16 @@ impl Hx {
         cmd
     }
 
-    /// `hx dedup --duplicates <dups> --originals <origs> <args>`
     fn dedup(&self, trees: &Trees, args: &[&str]) -> assert_cmd::Command {
-        let mut cmd = self.cmd();
-        cmd.arg("dedup")
+        let mut command = self.command();
+        command
+            .arg("dedup")
             .arg("--duplicates")
-            .arg(&trees.dups)
+            .arg(&trees.duplicates)
             .arg("--originals")
-            .arg(&trees.origs)
+            .arg(&trees.originals)
             .args(args);
-        cmd
+        command
     }
 
     fn cache_file(&self) -> PathBuf {
@@ -47,28 +46,25 @@ impl Hx {
     }
 }
 
-/// `dups` and `origs` inside one temporary directory, canonical.
 struct Trees {
-    _tmp: TempDir,
-    dups: PathBuf,
-    origs: PathBuf,
+    _temp_dir: TempDir,
+    duplicates: PathBuf,
+    originals: PathBuf,
 }
 
-/// Originals: photo.jpg, notes.txt. Duplicates: two copies of them under
-/// other names (one in a subdirectory of its own), and one unique file.
 fn trees() -> Trees {
     let tmp = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(tmp.path()).unwrap();
-    let (dups, origs) = (root.join("dups"), root.join("origs"));
-    write(&origs.join("2026/photo.jpg"), "photo bytes");
-    write(&origs.join("notes.txt"), "some notes");
-    write(&dups.join("import/IMG_0001.jpg"), "photo bytes");
-    write(&dups.join("notes copy.txt"), "some notes");
-    write(&dups.join("unique.txt"), "only here");
+    let (duplicates, originals) = (root.join("duplicates"), root.join("originals"));
+    write(&originals.join("2026/photo.jpg"), "photo bytes");
+    write(&originals.join("notes.txt"), "some notes");
+    write(&duplicates.join("import/IMG_0001.jpg"), "photo bytes");
+    write(&duplicates.join("notes copy.txt"), "some notes");
+    write(&duplicates.join("unique.txt"), "only here");
     Trees {
-        _tmp: tmp,
-        dups,
-        origs,
+        _temp_dir: tmp,
+        duplicates,
+        originals,
     }
 }
 
@@ -91,8 +87,8 @@ fn dry_run_lists_and_changes_nothing() {
         .stdout(predicate::str::contains("unique.txt").not())
         .stdout(predicate::str::contains("Found 2 duplicates"))
         .stdout(predicate::str::ends_with("Dry run: nothing changed.\n"));
-    assert!(t.dups.join("import/IMG_0001.jpg").exists());
-    assert!(t.dups.join("notes copy.txt").exists());
+    assert!(t.duplicates.join("import/IMG_0001.jpg").exists());
+    assert!(t.duplicates.join("notes copy.txt").exists());
 }
 
 #[test]
@@ -105,15 +101,15 @@ fn yes_deletes_duplicates_and_emptied_directories() {
         .stdout(predicate::str::contains(
             "Deleted 2 files (21 B); removed 1 empty directory.",
         ));
-    assert!(!t.dups.join("import").exists());
-    assert!(!t.dups.join("notes copy.txt").exists());
+    assert!(!t.duplicates.join("import").exists());
+    assert!(!t.duplicates.join("notes copy.txt").exists());
     assert_eq!(
-        fs::read_to_string(t.dups.join("unique.txt")).unwrap(),
+        fs::read_to_string(t.duplicates.join("unique.txt")).unwrap(),
         "only here"
     );
-    assert!(t.dups.is_dir());
-    assert!(t.origs.join("2026/photo.jpg").exists());
-    assert!(t.origs.join("notes.txt").exists());
+    assert!(t.duplicates.is_dir());
+    assert!(t.originals.join("2026/photo.jpg").exists());
+    assert!(t.originals.join("notes.txt").exists());
 }
 
 #[cfg(unix)]
@@ -127,10 +123,18 @@ fn symlink_mode_links_to_the_originals() {
         .stdout(predicate::str::contains(
             "Replaced 2 files with symlinks (21 B).",
         ));
-    let dup = t.dups.join("import/IMG_0001.jpg");
-    assert!(fs::symlink_metadata(&dup).unwrap().file_type().is_symlink());
-    assert_eq!(fs::read_link(&dup).unwrap(), t.origs.join("2026/photo.jpg"));
-    assert_eq!(fs::read_to_string(&dup).unwrap(), "photo bytes");
+    let duplicate = t.duplicates.join("import/IMG_0001.jpg");
+    assert!(
+        fs::symlink_metadata(&duplicate)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        fs::read_link(&duplicate).unwrap(),
+        t.originals.join("2026/photo.jpg")
+    );
+    assert_eq!(fs::read_to_string(&duplicate).unwrap(), "photo bytes");
 }
 
 #[cfg(unix)]
@@ -145,9 +149,9 @@ fn hardlink_mode_shares_the_file_and_is_idempotent() {
         .stdout(predicate::str::contains(
             "Replaced 2 files with hardlinks (21 B).",
         ));
-    let dup = fs::metadata(t.dups.join("notes copy.txt")).unwrap();
-    let orig = fs::metadata(t.origs.join("notes.txt")).unwrap();
-    assert_eq!(dup.ino(), orig.ino());
+    let duplicate = fs::metadata(t.duplicates.join("notes copy.txt")).unwrap();
+    let original = fs::metadata(t.originals.join("notes.txt")).unwrap();
+    assert_eq!(duplicate.ino(), original.ino());
     hx.dedup(&t, &["--mode", "hardlink", "--yes"])
         .assert()
         .success()
@@ -165,7 +169,6 @@ fn hashes_are_cached_in_the_cache_home() {
     let text = fs::read_to_string(hx.cache_file()).unwrap();
     assert!(text.starts_with(r#"{"version":1,"#), "{text}");
     assert!(text.contains("notes copy.txt"), "{text}");
-    // unique.txt has a size no original has: it was never hashed.
     assert!(!text.contains("unique.txt"), "{text}");
 }
 
@@ -179,7 +182,6 @@ fn a_broken_cache_is_a_warning() {
         .success()
         .stderr(predicate::str::contains("warning: ignored the hash cache"))
         .stdout(predicate::str::contains("Found 2 duplicates"));
-    // It was replaced by a valid one.
     hx.dedup(&t, &["--dry-run"])
         .assert()
         .success()
@@ -187,11 +189,11 @@ fn a_broken_cache_is_a_warning() {
 }
 
 #[test]
-fn nothing_to_do() {
+fn unique_files_leave_nothing_to_do() {
     let hx = Hx::new();
     let t = trees();
-    fs::remove_file(t.origs.join("notes.txt")).unwrap();
-    fs::remove_file(t.origs.join("2026/photo.jpg")).unwrap();
+    fs::remove_file(t.originals.join("notes.txt")).unwrap();
+    fs::remove_file(t.originals.join("2026/photo.jpg")).unwrap();
     hx.dedup(&t, &["--yes"])
         .assert()
         .success()
@@ -206,61 +208,61 @@ fn outside_a_terminal_a_mode_flag_is_required() {
         .assert()
         .code(2)
         .stderr(predicate::str::contains("not running in a terminal"));
-    assert!(t.dups.join("notes copy.txt").exists());
+    assert!(t.duplicates.join("notes copy.txt").exists());
 }
 
 #[test]
 fn outside_a_terminal_both_directories_are_required() {
     let hx = Hx::new();
     let t = trees();
-    hx.cmd()
+    hx.command()
         .args(["dedup", "--dry-run", "--originals"])
-        .arg(&t.origs)
+        .arg(&t.originals)
         .assert()
         .code(2)
         .stderr(predicate::str::contains(
             "pass --duplicates <DIR> and --originals <DIR>",
         ));
-    hx.cmd()
+    hx.command()
         .args(["dedup", "--yes", "--duplicates"])
-        .arg(&t.dups)
+        .arg(&t.duplicates)
         .assert()
         .code(2);
-    assert!(t.dups.join("notes copy.txt").exists());
+    assert!(t.duplicates.join("notes copy.txt").exists());
 }
 
 #[test]
 fn overlapping_directories_are_refused() {
     let hx = Hx::new();
     let t = trees();
-    hx.cmd()
+    hx.command()
         .args(["dedup", "--yes", "--duplicates"])
-        .arg(t.origs.join("2026"))
+        .arg(t.originals.join("2026"))
         .arg("--originals")
-        .arg(&t.origs)
+        .arg(&t.originals)
         .assert()
         .code(2)
         .stderr(predicate::str::contains("overlap"));
-    hx.cmd()
+    hx.command()
         .args(["dedup", "--yes", "--duplicates"])
-        .arg(&t.dups)
+        .arg(&t.duplicates)
         .arg("--originals")
-        .arg(t.dups.join("import"))
+        .arg(t.duplicates.join("import"))
         .assert()
         .code(2);
-    assert!(t.origs.join("2026/photo.jpg").exists());
-    assert!(t.dups.join("import/IMG_0001.jpg").exists());
+    assert!(t.originals.join("2026/photo.jpg").exists());
+    assert!(t.duplicates.join("import/IMG_0001.jpg").exists());
 }
 
 #[test]
 fn a_missing_directory_is_a_runtime_error() {
     let hx = Hx::new();
     let t = trees();
-    hx.cmd()
+    hx.command()
         .args(["dedup", "--dry-run", "--duplicates"])
-        .arg(t.dups.join("missing"))
+        .arg(t.duplicates.join("missing"))
         .arg("--originals")
-        .arg(&t.origs)
+        .arg(&t.originals)
         .assert()
         .code(1)
         .stderr(predicate::str::contains("error: cannot scan"));
@@ -279,11 +281,11 @@ fn unknown_mode_is_a_usage_error() {
 }
 
 #[test]
-fn min_size_and_hidden() {
+fn min_size_and_hidden_change_what_is_compared() {
     let hx = Hx::new();
     let t = trees();
-    write(&t.origs.join(".config/x"), "hidden twin");
-    write(&t.dups.join(".config/x"), "hidden twin");
+    write(&t.originals.join(".config/x"), "hidden twin");
+    write(&t.duplicates.join(".config/x"), "hidden twin");
     hx.dedup(&t, &["--dry-run", "--min-size", "11"])
         .assert()
         .success()
@@ -299,7 +301,7 @@ fn json(output: &[u8]) -> serde_json::Value {
 }
 
 #[test]
-fn json_dry_run_report() {
+fn json_lists_what_a_dry_run_would_delete() {
     let hx = Hx::new();
     let t = trees();
     let output = hx.dedup(&t, &["--dry-run", "--json"]).output().unwrap();
@@ -309,18 +311,18 @@ fn json_dry_run_report() {
     assert_eq!(report["schema_version"], 1);
     assert_eq!(report["dry_run"], true);
     assert_eq!(report["mode"], "delete");
-    assert_eq!(report["duplicates"], t.dups.to_str().unwrap());
-    assert_eq!(report["originals"][0], t.origs.to_str().unwrap());
+    assert_eq!(report["duplicates"], t.duplicates.to_str().unwrap());
+    assert_eq!(report["originals"][0], t.originals.to_str().unwrap());
     assert_eq!(report["cache"], hx.cache_file().to_str().unwrap());
     let files = report["files"].as_array().unwrap();
     assert_eq!(files.len(), 2);
     assert_eq!(
         files[0]["path"],
-        t.dups.join("import/IMG_0001.jpg").to_str().unwrap()
+        t.duplicates.join("import/IMG_0001.jpg").to_str().unwrap()
     );
     assert_eq!(
         files[0]["original"],
-        t.origs.join("2026/photo.jpg").to_str().unwrap()
+        t.originals.join("2026/photo.jpg").to_str().unwrap()
     );
     assert_eq!(files[0]["status"], "would_delete");
     let summary = &report["summary"];
@@ -332,7 +334,7 @@ fn json_dry_run_report() {
 }
 
 #[test]
-fn json_report_after_acting() {
+fn json_reports_what_was_done() {
     let hx = Hx::new();
     let t = trees();
     hx.dedup(&t, &["--dry-run", "--json"]).assert().success();
@@ -344,7 +346,6 @@ fn json_report_after_acting() {
     let report = json(&output.stdout);
     assert_eq!(report["dry_run"], false);
     assert_eq!(report["files"][1]["status"], "hardlinked");
-    // The dry run hashed everything needed; this run read nothing.
     assert_eq!(report["summary"]["hashed"], 0);
     assert_eq!(report["summary"]["cache_hits"], 4);
     assert_eq!(report["summary"]["done"], 2);
@@ -360,7 +361,7 @@ fn json_needs_a_mode_flag_and_both_directories() {
         .stderr(predicate::str::contains(
             "--json requires --dry-run or --yes",
         ));
-    hx.cmd()
+    hx.command()
         .args(["dedup", "--json", "--dry-run"])
         .assert()
         .code(2)
@@ -368,9 +369,9 @@ fn json_needs_a_mode_flag_and_both_directories() {
 }
 
 #[test]
-fn agents_help_for_dedup() {
+fn agents_help_prints_only_the_dedup_section() {
     let hx = Hx::new();
-    hx.cmd()
+    hx.command()
         .args(["dedup", "--agents-help"])
         .assert()
         .success()

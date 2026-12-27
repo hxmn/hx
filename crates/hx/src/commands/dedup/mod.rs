@@ -1,4 +1,4 @@
-//! `hx dedup`: the pipeline of plan US-03, section 3.2.
+//! `hx dedup`: lists duplicates and deletes or links the confirmed ones.
 
 mod ask;
 mod dirs;
@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use std::time::SystemTime;
 
 use hx_dedup::{
-    CACHE_FILE_NAME, FindOptions, Found, HashCache, Mode, Progress, apply, find,
+    CACHE_FILE_NAME, FindOptions, Found, HashCache, Mode, Progress, apply, find_matches,
     remove_emptied_dirs,
 };
 
@@ -21,7 +21,7 @@ use crate::ui::mode::{self, all_terminals, resolve_mode};
 use crate::ui::progress::spinner;
 use crate::ui::prompt::{self, Selection, TerminalPrompter};
 use crate::ui::text::{RenderContext, plural};
-use ask::{AskDir, Dirs, TerminalAsker};
+use ask::{AskDir, DedupDirs, TerminalAsker};
 use report::{Outcome, Report, ReportInput, Summary};
 
 pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
@@ -32,29 +32,27 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
     let home = env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from);
-    // With --json, stdout carries only the report and stderr only fatal
-    // errors, and nothing is asked.
     let human = !args.json;
     let show_progress = human && io::stderr().is_terminal();
 
     let mut asker = TerminalAsker { home: home.clone() };
     let asker = (terminals && human).then_some(&mut asker as &mut dyn AskDir);
     let (duplicates, originals) =
-        match ask::complete(args.duplicates.clone(), args.originals.clone(), asker)? {
-            Dirs::Complete {
+        match ask::ask_missing_dirs(args.duplicates.clone(), args.originals.clone(), asker)? {
+            DedupDirs::Complete {
                 duplicates,
                 originals,
             } => (duplicates, originals),
-            Dirs::Missing => usage_error(
+            DedupDirs::Missing => usage_error(
                 "pass --duplicates <DIR> and --originals <DIR>, or run in a terminal to be asked",
             ),
-            Dirs::Cancelled => {
+            DedupDirs::Cancelled => {
                 println!("Nothing changed.");
                 return Ok(ExitCode::SUCCESS);
             }
-            Dirs::Interrupted => return Ok(ExitCode::from(130)),
+            DedupDirs::Interrupted => return Ok(ExitCode::from(130)),
         };
-    let (duplicates, originals) = dirs::check(&duplicates, &originals, action)?;
+    let (duplicates, originals) = dirs::check_dirs(&duplicates, &originals, action)?;
 
     let mut notes = Vec::new();
     let cache_path = hx_core::dirs::cache_dir(
@@ -70,7 +68,7 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
             }
             cache
         }
-        None => HashCache::disabled(),
+        None => HashCache::new(),
     };
 
     let progress = spinner(show_progress, "Scanning…".to_string());
@@ -80,7 +78,7 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
         hidden: args.hidden,
         min_size: args.min_size,
     };
-    let found = find(&options, &mut cache, &|step| match step {
+    let found = find_matches(&options, &mut cache, &|step| match step {
         Progress::Hashing { done, total } => {
             progress.set_message(format!("Hashing {done}/{total} files…"));
         }
@@ -90,7 +88,7 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
     if let Some(err) = found.cache_error.clone().or(saved.err()) {
         notes.push(format!("warning: could not save the hash cache: {err}"));
     }
-    notes.splice(0..0, found_notes(&found));
+    notes.splice(0..0, scan_notes(&found));
 
     let cwd = env::current_dir().ok();
     let ctx = RenderContext {
@@ -199,8 +197,7 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
     })
 }
 
-/// The notes about the scan that follow the listing, one per line.
-fn found_notes(found: &Found) -> Vec<String> {
+fn scan_notes(found: &Found) -> Vec<String> {
     let mut lines = Vec::new();
     if found.already_linked > 0 {
         lines.push(format!(
@@ -230,11 +227,11 @@ mod tests {
 
     #[test]
     fn a_clean_scan_has_no_notes() {
-        assert!(found_notes(&Found::default()).is_empty());
+        assert!(scan_notes(&Found::default()).is_empty());
     }
 
     #[test]
-    fn notes_text() {
+    fn notes_count_what_was_left_out() {
         let found = Found {
             already_linked: 2,
             warnings: vec![Warning {
@@ -244,7 +241,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            found_notes(&found),
+            scan_notes(&found),
             [
                 "note: left out 2 files already hard-linked to an original",
                 "warning: left out 1 path that could not be read",

@@ -103,8 +103,8 @@ impl Report {
                     }
                 };
                 ArtifactEntry {
-                    path: text(&artifact.path),
-                    project: text(&artifact.project),
+                    path: path_text(&artifact.path),
+                    project: path_text(&artifact.project),
                     dir: artifact.dir_name.clone(),
                     rule: artifact.rule.clone(),
                     size_bytes: artifact.size_bytes,
@@ -118,7 +118,7 @@ impl Report {
         Self {
             schema_version: 1,
             dry_run: input.dry_run,
-            roots: input.roots.iter().map(|root| text(root)).collect(),
+            roots: input.roots.iter().map(|root| path_text(root)).collect(),
             git_available: !input.git_missing,
             artifacts,
             skipped: input
@@ -132,7 +132,7 @@ impl Report {
                         }
                     };
                     SkippedEntry {
-                        path: text(&skip.artifact.path),
+                        path: path_text(&skip.artifact.path),
                         reason,
                         detail,
                     }
@@ -142,7 +142,7 @@ impl Report {
                 .warnings
                 .iter()
                 .map(|warning| WarningEntry {
-                    path: text(&warning.path),
+                    path: path_text(&warning.path),
                     message: warning.message.clone(),
                 })
                 .collect(),
@@ -151,7 +151,7 @@ impl Report {
     }
 }
 
-fn text(path: &Path) -> String {
+fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 

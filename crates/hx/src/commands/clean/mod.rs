@@ -13,7 +13,7 @@ use hx_clean::{
     retain_older_than, scan,
 };
 
-use super::{canonical, default_excludes};
+use super::{canonicalize, default_excludes};
 use crate::cli::{CleanArgs, usage_error};
 use crate::config::Config;
 use crate::ui::mode::{Mode, all_terminals, resolve_mode};
@@ -71,10 +71,10 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     progress.finish_and_clear();
     sort(&mut artifacts);
 
-    let cwd = std::env::current_dir().ok().and_then(canonical);
+    let cwd = std::env::current_dir().ok().and_then(canonicalize);
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
-        .and_then(canonical);
+        .and_then(canonicalize);
     let ctx = RenderContext {
         now,
         cwd: cwd.as_deref(),

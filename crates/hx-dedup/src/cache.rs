@@ -1,4 +1,4 @@
-//! The hash cache: one JSON file of hashes keyed by path (ADR-0008).
+//! The hash cache (ADR-0008).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::hash::Hash;
-use crate::model::FileInfo;
+use crate::model::ScannedFile;
 
 /// The cache file's name inside the hx cache directory.
 pub const CACHE_FILE_NAME: &str = "dedup-hashes.json";
@@ -25,35 +25,43 @@ pub struct CacheError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Entry {
+struct CachedHash {
     size: u64,
-    mtime_ns: u64,
+    #[serde(rename = "mtime_ns")]
+    modified_nanos: u64,
     inode: u64,
-    blake3: String,
+    #[serde(rename = "blake3")]
+    hash: String,
 }
 
 #[derive(Serialize, Deserialize)]
-struct Stored {
+struct CacheFile {
     version: u32,
-    files: BTreeMap<String, Entry>,
+    files: BTreeMap<String, CachedHash>,
 }
 
 /// Hashes of files, valid while size, modification time and inode stay.
 #[derive(Debug)]
 pub struct HashCache {
     path: Option<PathBuf>,
-    files: BTreeMap<String, Entry>,
+    files: BTreeMap<String, CachedHash>,
     dirty: bool,
     last_save: Instant,
 }
 
+impl Default for HashCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl HashCache {
     /// A cache that remembers within one run and is never saved.
-    pub fn disabled() -> Self {
-        Self::empty(None)
+    pub fn new() -> Self {
+        Self::with_path(None)
     }
 
-    fn empty(path: Option<PathBuf>) -> Self {
+    fn with_path(path: Option<PathBuf>) -> Self {
         Self {
             path,
             files: BTreeMap::new(),
@@ -71,9 +79,9 @@ impl HashCache {
             message,
         };
         let problem = match fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice::<Stored>(&bytes) {
+            Ok(bytes) => match serde_json::from_slice::<CacheFile>(&bytes) {
                 Ok(stored) if stored.version == VERSION => {
-                    let mut cache = Self::empty(Some(path));
+                    let mut cache = Self::with_path(Some(path));
                     cache.files = stored.files;
                     return (cache, None);
                 }
@@ -81,11 +89,11 @@ impl HashCache {
                 Err(err) => error(format!("not a valid cache file: {err}")),
             },
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                return (Self::empty(Some(path)), None);
+                return (Self::with_path(Some(path)), None);
             }
             Err(err) => error(err.to_string()),
         };
-        (Self::empty(Some(path)), Some(problem))
+        (Self::with_path(Some(path)), Some(problem))
     }
 
     /// Where the cache is saved; `None` when it is not.
@@ -102,28 +110,28 @@ impl HashCache {
     }
 
     /// The cached hash of `file`, if the file has not changed since.
-    pub fn lookup(&self, file: &FileInfo) -> Option<Hash> {
+    pub fn cached_hash(&self, file: &ScannedFile) -> Option<Hash> {
         let entry = self.files.get(file.path.to_str()?)?;
         let unchanged = entry.size == file.size
-            && Some(entry.mtime_ns) == file.modified_ns
-            && entry.inode == file.ino;
+            && Some(entry.modified_nanos) == file.modified_nanos
+            && entry.inode == file.inode;
         if !unchanged {
             return None;
         }
-        Hash::from_hex(&entry.blake3).ok()
+        Hash::from_hex(&entry.hash).ok()
     }
 
     /// Remembers the hash of `file`. Files whose path is not UTF-8 or whose
     /// modification time is unknown are not cached.
-    pub fn insert(&mut self, file: &FileInfo, hash: Hash) {
-        let (Some(key), Some(mtime_ns)) = (file.path.to_str(), file.modified_ns) else {
+    pub fn insert(&mut self, file: &ScannedFile, hash: Hash) {
+        let (Some(key), Some(modified_nanos)) = (file.path.to_str(), file.modified_nanos) else {
             return;
         };
-        let entry = Entry {
+        let entry = CachedHash {
             size: file.size,
-            mtime_ns,
-            inode: file.ino,
-            blake3: hash.to_hex().to_string(),
+            modified_nanos,
+            inode: file.inode,
+            hash: hash.to_hex().to_string(),
         };
         if self.files.get(key) != Some(&entry) {
             self.files.insert(key.to_string(), entry);
@@ -144,7 +152,7 @@ impl HashCache {
 
     /// Saves when something changed and the last save is at least
     /// `interval` ago.
-    pub fn checkpoint(&mut self, interval: Duration) -> Result<(), CacheError> {
+    pub fn save_if_due(&mut self, interval: Duration) -> Result<(), CacheError> {
         if self.last_save.elapsed() >= interval {
             self.save()
         } else {
@@ -152,8 +160,8 @@ impl HashCache {
         }
     }
 
-    /// Writes the cache, if it has a path and something changed. The file
-    /// is replaced by a rename, so readers never see half of it.
+    /// Writes the cache, if it has a path and something changed. Readers never
+    /// see half of it.
     pub fn save(&mut self) -> Result<(), CacheError> {
         let Some(path) = self.path.clone() else {
             return Ok(());
@@ -168,7 +176,7 @@ impl HashCache {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(error)?;
         }
-        let stored = Stored {
+        let stored = CacheFile {
             version: VERSION,
             files: std::mem::take(&mut self.files),
         };
@@ -194,61 +202,61 @@ impl HashCache {
 mod tests {
     use super::*;
 
-    fn info(path: &str, size: u64, mtime: u64, ino: u64) -> FileInfo {
-        FileInfo {
+    fn scanned_file(path: &str, size: u64, modified_nanos: u64, inode: u64) -> ScannedFile {
+        ScannedFile {
             path: PathBuf::from(path),
             size,
-            modified_ns: Some(mtime),
-            dev: 1,
-            ino,
+            modified_nanos: Some(modified_nanos),
+            device: 1,
+            inode,
         }
     }
 
     #[test]
     fn lookup_needs_an_unchanged_file() {
-        let mut cache = HashCache::disabled();
-        let file = info("/o/a", 10, 1000, 7);
+        let mut cache = HashCache::new();
+        let file = scanned_file("/o/a", 10, 1000, 7);
         let hash = blake3::hash(b"a");
-        assert_eq!(cache.lookup(&file), None);
+        assert_eq!(cache.cached_hash(&file), None);
         cache.insert(&file, hash);
-        assert_eq!(cache.lookup(&file), Some(hash));
-        assert_eq!(cache.lookup(&info("/o/a", 11, 1000, 7)), None);
-        assert_eq!(cache.lookup(&info("/o/a", 10, 1001, 7)), None);
-        assert_eq!(cache.lookup(&info("/o/a", 10, 1000, 8)), None);
-        assert_eq!(cache.lookup(&info("/o/b", 10, 1000, 7)), None);
+        assert_eq!(cache.cached_hash(&file), Some(hash));
+        assert_eq!(cache.cached_hash(&scanned_file("/o/a", 11, 1000, 7)), None);
+        assert_eq!(cache.cached_hash(&scanned_file("/o/a", 10, 1001, 7)), None);
+        assert_eq!(cache.cached_hash(&scanned_file("/o/a", 10, 1000, 8)), None);
+        assert_eq!(cache.cached_hash(&scanned_file("/o/b", 10, 1000, 7)), None);
     }
 
     #[test]
     fn files_without_time_are_not_cached() {
-        let mut cache = HashCache::disabled();
-        let mut file = info("/o/a", 10, 0, 7);
-        file.modified_ns = None;
+        let mut cache = HashCache::new();
+        let mut file = scanned_file("/o/a", 10, 0, 7);
+        file.modified_nanos = None;
         cache.insert(&file, blake3::hash(b"a"));
         assert!(cache.is_empty());
-        assert_eq!(cache.lookup(&file), None);
+        assert_eq!(cache.cached_hash(&file), None);
     }
 
     #[test]
-    fn save_and_load_round_trip() {
+    fn a_saved_cache_loads_unchanged() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("hx").join(CACHE_FILE_NAME);
         let (mut cache, problem) = HashCache::load(path.clone());
         assert!(problem.is_none());
         assert!(cache.is_empty());
-        let file = info("/o/a", 10, 1000, 7);
+        let file = scanned_file("/o/a", 10, 1000, 7);
         cache.insert(&file, blake3::hash(b"a"));
         cache.save().unwrap();
         let (loaded, problem) = HashCache::load(path.clone());
         assert!(problem.is_none());
         assert_eq!(loaded.path(), Some(path.as_path()));
-        assert_eq!(loaded.lookup(&file), Some(blake3::hash(b"a")));
-        // No temporary file is left behind.
+        assert_eq!(loaded.cached_hash(&file), Some(blake3::hash(b"a")));
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
         let text = fs::read_to_string(&path).unwrap();
-        assert!(
-            text.starts_with(r#"{"version":1,"files":{"/o/a":{"size":10,"#),
-            "{text}"
+        let expected = format!(
+            r#"{{"version":1,"files":{{"/o/a":{{"size":10,"mtime_ns":1000,"inode":7,"blake3":"{}"}}}}}}"#,
+            blake3::hash(b"a")
         );
+        assert_eq!(text, expected);
     }
 
     #[test]
@@ -258,25 +266,24 @@ mod tests {
         let (mut cache, _) = HashCache::load(path.clone());
         cache.save().unwrap();
         assert!(!path.exists());
-        let file = info("/o/a", 10, 1000, 7);
+        let file = scanned_file("/o/a", 10, 1000, 7);
         cache.insert(&file, blake3::hash(b"a"));
         cache.save().unwrap();
         fs::remove_file(&path).unwrap();
-        // The same hash again changes nothing.
         cache.insert(&file, blake3::hash(b"a"));
         cache.save().unwrap();
         assert!(!path.exists());
     }
 
     #[test]
-    fn checkpoint_waits_for_the_interval() {
+    fn a_due_save_waits_for_the_interval() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join(CACHE_FILE_NAME);
         let (mut cache, _) = HashCache::load(path.clone());
-        cache.insert(&info("/o/a", 10, 1000, 7), blake3::hash(b"a"));
-        cache.checkpoint(Duration::from_secs(3600)).unwrap();
+        cache.insert(&scanned_file("/o/a", 10, 1000, 7), blake3::hash(b"a"));
+        cache.save_if_due(Duration::from_secs(3600)).unwrap();
         assert!(!path.exists());
-        cache.checkpoint(Duration::ZERO).unwrap();
+        cache.save_if_due(Duration::ZERO).unwrap();
         assert!(path.exists());
     }
 
@@ -295,8 +302,7 @@ mod tests {
         fs::write(&path, r#"{"version":2,"files":{}}"#).unwrap();
         let (mut cache, problem) = HashCache::load(path.clone());
         assert_eq!(problem.unwrap().message, "unknown cache version 2");
-        // Saving replaces the foreign file.
-        cache.insert(&info("/o/a", 1, 1, 1), blake3::hash(b"a"));
+        cache.insert(&scanned_file("/o/a", 1, 1, 1), blake3::hash(b"a"));
         cache.save().unwrap();
         assert!(HashCache::load(path).1.is_none());
     }
@@ -307,18 +313,18 @@ mod tests {
         let blocker = tmp.path().join("file");
         fs::write(&blocker, "x").unwrap();
         let (mut cache, _) = HashCache::load(blocker.join(CACHE_FILE_NAME));
-        cache.insert(&info("/o/a", 1, 1, 1), blake3::hash(b"a"));
+        cache.insert(&scanned_file("/o/a", 1, 1, 1), blake3::hash(b"a"));
         assert!(cache.save().is_err());
     }
 
     #[test]
     fn prune_drops_unseen_files_below_the_roots_only() {
-        let mut cache = HashCache::disabled();
-        for path in ["/o/kept", "/o/gone", "/other/x", "/orig/y"] {
-            cache.insert(&info(path, 1, 1, 1), blake3::hash(path.as_bytes()));
+        let mut cache = HashCache::new();
+        for path in ["/o/kept", "/o/gone", "/other/x", "/original/y"] {
+            cache.insert(&scanned_file(path, 1, 1, 1), blake3::hash(path.as_bytes()));
         }
         cache.prune(&[PathBuf::from("/o")], |path| path == Path::new("/o/kept"));
         let keys: Vec<&str> = cache.files.keys().map(String::as_str).collect();
-        assert_eq!(keys, ["/o/kept", "/orig/y", "/other/x"]);
+        assert_eq!(keys, ["/o/kept", "/original/y", "/other/x"]);
     }
 }

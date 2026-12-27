@@ -1,6 +1,3 @@
-//! What happened to the listed duplicates, and the `--json` report of
-//! `hx dedup` (plan US-03, section 3.4, schema version 1).
-
 use std::path::{Path, PathBuf};
 
 use hx_dedup::{Found, Match, Mode, Warning};
@@ -99,10 +96,10 @@ impl Report {
             .iter()
             .zip(input.outcomes)
             .map(|(m, outcome)| FileEntry {
-                path: text(&m.duplicate),
-                original: text(&m.original),
+                path: path_text(&m.duplicate),
+                original: path_text(&m.original),
                 size_bytes: m.size_bytes,
-                status: status(input.mode, outcome),
+                status: status_name(input.mode, outcome),
                 error: match outcome {
                     Outcome::Failed(message) => Some(message.clone()),
                     _ => None,
@@ -113,11 +110,11 @@ impl Report {
             schema_version: 1,
             dry_run: input.dry_run,
             mode: input.mode.name(),
-            duplicates: text(input.duplicates),
-            originals: input.originals.iter().map(|dir| text(dir)).collect(),
-            cache: input.cache.map(text),
+            duplicates: path_text(input.duplicates),
+            originals: input.originals.iter().map(|dir| path_text(dir)).collect(),
+            cache: input.cache.map(path_text),
             files,
-            warnings: found.warnings.iter().map(warning).collect(),
+            warnings: found.warnings.iter().map(warning_entry).collect(),
             summary: Summary {
                 duplicate_files: found.duplicate_files,
                 original_files: found.original_files,
@@ -131,7 +128,7 @@ impl Report {
     }
 }
 
-fn status(mode: Mode, outcome: &Outcome) -> &'static str {
+fn status_name(mode: Mode, outcome: &Outcome) -> &'static str {
     match (outcome, mode) {
         (Outcome::Failed(_), _) => "failed",
         (Outcome::Planned, Mode::Delete) => "would_delete",
@@ -143,14 +140,14 @@ fn status(mode: Mode, outcome: &Outcome) -> &'static str {
     }
 }
 
-fn warning(warning: &Warning) -> WarningEntry {
+fn warning_entry(warning: &Warning) -> WarningEntry {
     WarningEntry {
-        path: text(&warning.path),
+        path: path_text(&warning.path),
         message: warning.message.clone(),
     }
 }
 
-fn text(path: &Path) -> String {
+fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
@@ -159,10 +156,10 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    fn found_match(dup: &str, orig: &str, size: u64) -> Match {
+    fn found_match(duplicate: &str, original: &str, size: u64) -> Match {
         Match {
-            duplicate: PathBuf::from(dup),
-            original: PathBuf::from(orig),
+            duplicate: PathBuf::from(duplicate),
+            original: PathBuf::from(original),
             size_bytes: size,
         }
     }
@@ -198,7 +195,7 @@ mod tests {
         let failed = Outcome::Failed(String::new());
         let names: Vec<&str> = Mode::ALL
             .into_iter()
-            .flat_map(|mode| [Outcome::Planned, Outcome::Done].map(|o| status(mode, &o)))
+            .flat_map(|mode| [Outcome::Planned, Outcome::Done].map(|o| status_name(mode, &o)))
             .collect();
         assert_eq!(
             names,
@@ -211,11 +208,11 @@ mod tests {
                 "hardlinked"
             ]
         );
-        assert_eq!(status(Mode::Symlink, &failed), "failed");
+        assert_eq!(status_name(Mode::Symlink, &failed), "failed");
     }
 
     #[test]
-    fn report_serializes_expected_shape() {
+    fn the_report_has_the_documented_keys() {
         let found = Found {
             matches: vec![
                 found_match("/d/a.jpg", "/o/2026/a.jpg", 300),
@@ -293,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn dry_run_report_without_cache() {
+    fn a_dry_run_without_a_cache_is_reported() {
         let found = Found {
             matches: vec![found_match("/d/a", "/o/a", 1)],
             ..Default::default()
