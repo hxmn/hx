@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 /// One repository and what happened to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Repo {
+pub struct Repository {
     pub path: PathBuf,
     /// The checked-out branch, when there is one and it could be read.
     pub branch: Option<String>,
@@ -26,7 +26,7 @@ pub enum Outcome {
     /// There is nothing to pull into, or nowhere to pull from.
     Skipped(SkipReason),
     /// Git refused. The message is git's own.
-    Failed { step: Step, message: String },
+    Failed { step: PullStep, message: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +46,7 @@ pub enum SkipReason {
 
 /// Where a repository failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Step {
+pub enum PullStep {
     /// Asking git about the repository.
     Read,
     Fetch,

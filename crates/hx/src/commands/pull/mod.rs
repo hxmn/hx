@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
-use hx_pull::{PullOptions, ScanOptions, Warning, discover, pull_all};
+use hx_pull::{PullOptions, ScanOptions, Warning, pull_all, scan};
 
 use super::{canonicalize, default_excludes};
 use crate::cli::PullArgs;
@@ -19,11 +19,9 @@ use crate::ui::text::{RenderContext, plural};
 use report::{Report, Summary};
 
 #[cfg(test)]
-pub use report::NAMES as REPORT_NAMES;
+pub use report::DOCUMENTED_NAMES as REPORT_NAMES;
 
 pub fn run(args: &PullArgs) -> anyhow::Result<ExitCode> {
-    // With --json, stdout carries only the report and stderr only fatal
-    // errors.
     let show_progress = !args.json && io::stderr().is_terminal();
     let roots = if args.paths.is_empty() {
         vec![std::env::current_dir()?]
@@ -35,11 +33,11 @@ pub fn run(args: &PullArgs) -> anyhow::Result<ExitCode> {
         exclude: default_excludes(),
     };
     let progress = spinner(show_progress, "Searching for repositories…".to_string());
-    let discovery = discover(&roots, &opts);
+    let discovery = scan(&roots, &opts);
     progress.finish_and_clear();
     let discovery = discovery?;
 
-    let total = discovery.repos.len();
+    let total = discovery.repositories.len();
     let repos = if total == 0 {
         Vec::new()
     } else {
@@ -57,7 +55,7 @@ pub fn run(args: &PullArgs) -> anyhow::Result<ExitCode> {
         let opts = PullOptions {
             fetch_only: args.fetch_only,
         };
-        let repos = pull_all(&discovery.repos, opts, &|| {
+        let repos = pull_all(&discovery.repositories, opts, &|| {
             progress.set_message(message(done.fetch_add(1, Ordering::Relaxed) + 1));
         });
         progress.finish_and_clear();
@@ -65,8 +63,6 @@ pub fn run(args: &PullArgs) -> anyhow::Result<ExitCode> {
     };
 
     let summary = Summary::new(&repos);
-    // Nothing was going to be pulled with --fetch-only, so a branch that
-    // cannot be is no failure there.
     let failed = summary.failed > 0 || (summary.diverged > 0 && !args.fetch_only);
     if args.json {
         let report = Report::new(args.fetch_only, &discovery, &repos, summary);
@@ -89,7 +85,7 @@ pub fn run(args: &PullArgs) -> anyhow::Result<ExitCode> {
             println!();
         }
         println!("{}", render::summary_line(&summary));
-        for error in render::errors(&repos, &ctx) {
+        for error in render::error_lines(&repos, &ctx) {
             eprintln!("{error}");
         }
         print_warnings(&discovery.warnings);

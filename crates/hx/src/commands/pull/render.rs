@@ -1,20 +1,18 @@
-//! Text shown by `hx pull`: the table, the summary line and the errors.
+use hx_pull::{Outcome, PullStep, Repository, SkipReason};
 
-use hx_pull::{Outcome, Repo, SkipReason, Step};
-
-use super::report::{Summary, status};
+use super::report::{Summary, status_name};
 use crate::ui::text::{RenderContext, plural};
 
 /// The header and one line per repository, without those that were already
 /// up to date. Empty when there is nothing to list.
-pub fn table(repos: &[Repo], ctx: &RenderContext) -> Vec<String> {
+pub fn table(repositories: &[Repository], ctx: &RenderContext) -> Vec<String> {
     let mut rows = vec![["STATUS", "BRANCH", "DETAILS", "REPOSITORY"].map(String::from)];
-    for repo in repos {
+    for repo in repositories {
         let Some(details) = details(&repo.outcome) else {
             continue;
         };
         rows.push([
-            status(&repo.outcome).to_string(),
+            status_name(&repo.outcome).to_string(),
             repo.branch.clone().unwrap_or_else(|| "-".to_string()),
             details,
             ctx.path(&repo.path),
@@ -37,7 +35,6 @@ pub fn table(repos: &[Repo], ctx: &RenderContext) -> Vec<String> {
         .collect()
 }
 
-/// `None` for a repository that is not worth a line.
 fn details(outcome: &Outcome) -> Option<String> {
     let commits = |count: u64| {
         let word = if count == 1 { "commit" } else { "commits" };
@@ -57,15 +54,15 @@ fn details(outcome: &Outcome) -> Option<String> {
             SkipReason::UpstreamGone => "upstream branch is gone",
         }
         .to_string(),
-        Outcome::Failed { step, .. } => format!("cannot {}", verb(*step)),
+        Outcome::Failed { step, .. } => format!("cannot {}", step_verb(*step)),
     })
 }
 
-fn verb(step: Step) -> &'static str {
+fn step_verb(step: PullStep) -> &'static str {
     match step {
-        Step::Read => "read",
-        Step::Fetch => "fetch",
-        Step::FastForward => "fast-forward",
+        PullStep::Read => "read",
+        PullStep::Fetch => "fetch",
+        PullStep::FastForward => "fast-forward",
     }
 }
 
@@ -94,13 +91,13 @@ pub fn summary_line(summary: &Summary) -> String {
 }
 
 /// What git said about each repository that failed.
-pub fn errors(repos: &[Repo], ctx: &RenderContext) -> Vec<String> {
-    repos
+pub fn error_lines(repositories: &[Repository], ctx: &RenderContext) -> Vec<String> {
+    repositories
         .iter()
         .filter_map(|repo| match &repo.outcome {
             Outcome::Failed { step, message } => Some(format!(
                 "error: cannot {} {}:\n  {}",
-                verb(*step),
+                step_verb(*step),
                 ctx.path(&repo.path),
                 message.replace('\n', "\n  ")
             )),
@@ -115,8 +112,8 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::SystemTime;
 
-    fn repo(path: &str, branch: Option<&str>, outcome: Outcome) -> Repo {
-        Repo {
+    fn repo(path: &str, branch: Option<&str>, outcome: Outcome) -> Repository {
+        Repository {
             path: PathBuf::from(path),
             branch: branch.map(String::from),
             upstream: None,
@@ -125,14 +122,14 @@ mod tests {
     }
 
     #[test]
-    fn text_of_a_run() {
+    fn a_run_is_shown_as_a_table_and_a_summary() {
         let ctx = RenderContext {
             now: SystemTime::now(),
             cwd: Some(Path::new("/s")),
             home: None,
         };
         let failed = Outcome::Failed {
-            step: Step::Fetch,
+            step: PullStep::Fetch,
             message: "fatal: one\ntwo".into(),
         };
         let repos = [
@@ -162,13 +159,13 @@ mod tests {
             "4 repositories: 1 updated, 1 up to date, 1 diverged, 1 failed."
         );
         assert_eq!(
-            errors(&repos, &ctx),
+            error_lines(&repos, &ctx),
             ["error: cannot fetch d:\n  fatal: one\n  two"]
         );
     }
 
     #[test]
-    fn nothing_to_list() {
+    fn repositories_that_are_up_to_date_are_not_listed() {
         let ctx = RenderContext {
             now: SystemTime::now(),
             cwd: None,

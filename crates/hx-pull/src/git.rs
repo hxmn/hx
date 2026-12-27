@@ -1,10 +1,7 @@
-//! Running git, and reading what it prints for programs.
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Variables that would point git at a different repository. They are set
-/// when hx is started from a git hook or alias.
+// Set when hx runs from a git hook or alias: docs/specs/git.md
 const REPOSITORY_VARS: &[&str] = &[
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -16,28 +13,22 @@ const REPOSITORY_VARS: &[&str] = &[
     "GIT_PREFIX",
 ];
 
-/// Runs git in `repo` and returns its stdout, or what it said when it
-/// failed.
-///
-/// Git and ssh never ask anything: several run at once, so a question could
-/// neither be told apart nor answered. Credential helpers and ssh agents
-/// still work.
-pub fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
+/// Runs git in `repository` and returns its stdout, or what it said when it
+/// failed. Git and ssh never ask anything.
+pub fn run_git(repository: &Path, args: &[&str]) -> Result<String, String> {
     let mut command = Command::new("git");
     command
-        // Keeps credential helpers from opening a window.
+        // No question can be answered here: docs/adrs/0011-pull-fast-forward-only.md
         .args(["-c", "credential.interactive=false", "-C"])
-        .arg(repo)
+        .arg(repository)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_ASKPASS", "")
-        // OpenSSH asks through a program that always says no, instead of on
-        // the terminal.
         .env("SSH_ASKPASS", "false")
         .env("SSH_ASKPASS_REQUIRE", "force")
         .stdin(Stdio::null());
-    // With a broken `.git`, git would go on to a repository further up.
-    if let Some(parent) = repo.parent() {
+    // Git skips a broken repository and uses the one around it: docs/specs/git.md
+    if let Some(parent) = repository.parent() {
         command.env("GIT_CEILING_DIRECTORIES", parent);
     }
     for name in REPOSITORY_VARS {
@@ -47,7 +38,7 @@ pub fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
-    let message = message(&String::from_utf8_lossy(&output.stderr));
+    let message = error_message(&String::from_utf8_lossy(&output.stderr));
     Err(if message.is_empty() {
         format!("git {} failed: {}", args[0], output.status)
     } else {
@@ -55,8 +46,7 @@ pub fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
     })
 }
 
-/// Git's words without the empty lines.
-fn message(stderr: &str) -> String {
+fn error_message(stderr: &str) -> String {
     let lines: Vec<&str> = stderr
         .lines()
         .map(str::trim_end)
@@ -67,28 +57,27 @@ fn message(stderr: &str) -> String {
 
 /// What kind of repository a directory holds.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Kind {
+pub struct RepositoryKind {
     pub bare: bool,
     pub submodule: bool,
     /// Where the refs are. Worktrees of one repository share it.
     pub common_dir: PathBuf,
 }
 
-pub fn kind(repo: &Path) -> Result<Kind, String> {
-    let out = git(
-        repo,
+pub fn read_kind(repository: &Path) -> Result<RepositoryKind, String> {
+    let out = run_git(
+        repository,
         &[
             "rev-parse",
             "--is-bare-repository",
             "--git-common-dir",
-            // Prints nothing, not even a line, outside a submodule.
             "--show-superproject-working-tree",
         ],
     )?;
     let mut lines = out.lines();
     let bare = lines.next() == Some("true");
-    let common_dir = repo.join(lines.next().unwrap_or(".git"));
-    Ok(Kind {
+    let common_dir = repository.join(lines.next().unwrap_or(".git"));
+    Ok(RepositoryKind {
         bare,
         submodule: lines.next().is_some(),
         common_dir: common_dir.canonicalize().unwrap_or(common_dir),
@@ -108,9 +97,9 @@ pub struct BranchStatus {
     pub ahead_behind: Option<(u64, u64)>,
 }
 
-pub fn branch_status(repo: &Path) -> Result<BranchStatus, String> {
-    git(
-        repo,
+pub fn read_branch_status(repository: &Path) -> Result<BranchStatus, String> {
+    run_git(
+        repository,
         &[
             "--no-optional-locks",
             "status",
@@ -124,9 +113,9 @@ pub fn branch_status(repo: &Path) -> Result<BranchStatus, String> {
     .map(|out| parse_branch_status(&out))
 }
 
-fn parse_branch_status(out: &str) -> BranchStatus {
+fn parse_branch_status(text: &str) -> BranchStatus {
     let mut status = BranchStatus::default();
-    for line in out.lines() {
+    for line in text.lines() {
         let Some((key, value)) = line
             .strip_prefix("# branch.")
             .and_then(|header| header.split_once(' '))
@@ -144,7 +133,6 @@ fn parse_branch_status(out: &str) -> BranchStatus {
     status
 }
 
-/// Parses `+1 -2`.
 fn parse_ahead_behind(value: &str) -> Option<(u64, u64)> {
     let (ahead, behind) = value.split_once(' ')?;
     Some((
@@ -184,7 +172,7 @@ mod tests {
 
     #[test]
     fn message_drops_empty_lines() {
-        assert_eq!(message("fatal: a\n\n  b \n"), "fatal: a\n  b");
-        assert_eq!(message("\n"), "");
+        assert_eq!(error_message("fatal: a\n\n  b \n"), "fatal: a\n  b");
+        assert_eq!(error_message("\n"), "");
     }
 }

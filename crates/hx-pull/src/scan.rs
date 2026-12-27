@@ -16,11 +16,11 @@ pub struct ScanOptions {
 }
 
 #[derive(Debug, Default)]
-pub struct Discovery {
+pub struct Scan {
     /// The canonical roots, in the order given.
     pub roots: Vec<PathBuf>,
     /// Directories with a `.git` entry, sorted, each once.
-    pub repos: Vec<PathBuf>,
+    pub repositories: Vec<PathBuf>,
     pub warnings: Vec<Warning>,
 }
 
@@ -35,7 +35,6 @@ pub enum ScanError {
     NotADirectory { path: PathBuf },
 }
 
-/// Never entered: version-control data and installed packages.
 const NEVER_ENTER: &[&str] = &[
     ".git",
     ".hg",
@@ -48,8 +47,8 @@ const NEVER_ENTER: &[&str] = &[
 /// Finds the repositories in `roots`. The search does not go on inside a
 /// repository it found, except when that is one of the roots. Symlinks are
 /// not followed.
-pub fn discover(roots: &[PathBuf], opts: &ScanOptions) -> Result<Discovery, ScanError> {
-    let mut found = Discovery::default();
+pub fn scan(roots: &[PathBuf], options: &ScanOptions) -> Result<Scan, ScanError> {
+    let mut found = Scan::default();
     for root in roots {
         let path = fs::canonicalize(root).map_err(|source| ScanError::InvalidRoot {
             path: root.clone(),
@@ -63,13 +62,13 @@ pub fn discover(roots: &[PathBuf], opts: &ScanOptions) -> Result<Discovery, Scan
 
     let mut repos = BTreeSet::new();
     for root in &found.roots {
-        if is_repo(root) {
+        if is_repository(root) {
             repos.insert(root.clone());
         }
         let mut stack = vec![root.clone()];
         while let Some(dir) = stack.pop() {
-            for subdir in subdirs(&dir, opts, &mut found.warnings) {
-                if is_repo(&subdir) {
+            for subdir in list_subdirs(&dir, options, &mut found.warnings) {
+                if is_repository(&subdir) {
                     repos.insert(subdir);
                 } else {
                     stack.push(subdir);
@@ -77,20 +76,17 @@ pub fn discover(roots: &[PathBuf], opts: &ScanOptions) -> Result<Discovery, Scan
             }
         }
     }
-    found.repos = repos.into_iter().collect();
+    found.repositories = repos.into_iter().collect();
     found.warnings.sort_by(|a, b| a.path.cmp(&b.path));
-    // Roots inside each other meet the same directory twice.
     found.warnings.dedup();
     Ok(found)
 }
 
-/// A `.git` directory, or the `.git` file of a worktree or submodule.
-fn is_repo(dir: &Path) -> bool {
+fn is_repository(dir: &Path) -> bool {
     dir.join(".git").symlink_metadata().is_ok()
 }
 
-/// The directories in `dir` that the search enters.
-fn subdirs(dir: &Path, opts: &ScanOptions, warnings: &mut Vec<Warning>) -> Vec<PathBuf> {
+fn list_subdirs(dir: &Path, options: &ScanOptions, warnings: &mut Vec<Warning>) -> Vec<PathBuf> {
     let mut warn = |err: std::io::Error| {
         warnings.push(Warning {
             path: dir.to_path_buf(),
@@ -113,17 +109,17 @@ fn subdirs(dir: &Path, opts: &ScanOptions, warnings: &mut Vec<Warning>) -> Vec<P
                 continue;
             }
         };
-        // `file_type` does not follow symlinks.
+        // Does not follow symlinks: docs/adrs/0011-pull-fast-forward-only.md
         if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }
         let name = entry.file_name();
         let hidden = name.as_encoded_bytes().starts_with(b".");
-        if (hidden && !opts.hidden) || NEVER_ENTER.iter().any(|never| name == *never) {
+        if (hidden && !options.hidden) || NEVER_ENTER.iter().any(|never| name == *never) {
             continue;
         }
         let path = entry.path();
-        if !opts.exclude.contains(&path) {
+        if !options.exclude.contains(&path) {
             subdirs.push(path);
         }
     }
@@ -134,19 +130,18 @@ fn subdirs(dir: &Path, opts: &ScanOptions, warnings: &mut Vec<Warning>) -> Vec<P
 mod tests {
     use super::*;
 
-    fn mkdirs(root: &Path, dirs: &[&str]) {
+    fn create_dirs(root: &Path, dirs: &[&str]) {
         for dir in dirs {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
     }
 
-    /// Paths of the repositories found, relative to `base`.
-    fn found(base: &Path, roots: &[&str], opts: &ScanOptions) -> Vec<String> {
+    fn found(base: &Path, roots: &[&str], options: &ScanOptions) -> Vec<String> {
         let roots: Vec<PathBuf> = roots.iter().map(|root| base.join(root)).collect();
         let base = fs::canonicalize(base).unwrap();
-        discover(&roots, opts)
+        scan(&roots, options)
             .unwrap()
-            .repos
+            .repositories
             .iter()
             .map(|path| path.strip_prefix(&base).unwrap().display().to_string())
             .collect()
@@ -155,7 +150,7 @@ mod tests {
     #[test]
     fn finds_repositories_and_stops_at_them() {
         let tmp = tempfile::tempdir().unwrap();
-        mkdirs(
+        create_dirs(
             tmp.path(),
             &[
                 "b/.git",
@@ -187,13 +182,12 @@ mod tests {
     #[test]
     fn searches_inside_a_root_that_is_a_repository() {
         let tmp = tempfile::tempdir().unwrap();
-        mkdirs(tmp.path(), &["meta/.git", "meta/clones/a/.git"]);
+        create_dirs(tmp.path(), &["meta/.git", "meta/clones/a/.git"]);
         let opts = ScanOptions::default();
         assert_eq!(
             found(tmp.path(), &["meta"], &opts),
             ["meta", "meta/clones/a"]
         );
-        // The same repository reached from two roots is listed once.
         assert_eq!(
             found(tmp.path(), &["", "meta", "meta/clones"], &opts),
             ["meta", "meta/clones/a"]
@@ -203,7 +197,7 @@ mod tests {
     #[test]
     fn leaves_out_excluded_directories_and_symlinks() {
         let tmp = tempfile::tempdir().unwrap();
-        mkdirs(tmp.path(), &["Library/x/.git", "real/a/.git"]);
+        create_dirs(tmp.path(), &["Library/x/.git", "real/a/.git"]);
         std::os::unix::fs::symlink(tmp.path().join("real/a"), tmp.path().join("link")).unwrap();
         let opts = ScanOptions {
             exclude: vec![fs::canonicalize(tmp.path().join("Library")).unwrap()],
@@ -215,11 +209,11 @@ mod tests {
     #[test]
     fn a_bad_root_is_an_error() {
         let tmp = tempfile::tempdir().unwrap();
-        let missing = discover(&[tmp.path().join("missing")], &ScanOptions::default());
+        let missing = scan(&[tmp.path().join("missing")], &ScanOptions::default());
         assert!(matches!(missing, Err(ScanError::InvalidRoot { .. })));
         let file = tmp.path().join("file");
         fs::write(&file, "x").unwrap();
-        let not_dir = discover(&[file], &ScanOptions::default());
+        let not_dir = scan(&[file], &ScanOptions::default());
         assert!(matches!(not_dir, Err(ScanError::NotADirectory { .. })));
     }
 }

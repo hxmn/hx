@@ -7,7 +7,6 @@ use std::process::Command as Process;
 use predicates::prelude::*;
 use tempfile::TempDir;
 
-/// Keeps the developer's own git configuration out of a test.
 const GIT_ENV: &[(&str, &str)] = &[
     ("GIT_CONFIG_GLOBAL", "/dev/null"),
     ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -17,7 +16,6 @@ const GIT_ENV: &[(&str, &str)] = &[
     ("GIT_COMMITTER_EMAIL", "t@example.com"),
 ];
 
-/// Runs `hx pull` in `dir` with an empty config home.
 fn pull(dir: &Path, args: &[&str]) -> assert_cmd::Command {
     let mut cmd = assert_cmd::Command::cargo_bin("hx").unwrap();
     cmd.arg("pull")
@@ -40,15 +38,12 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(output.status.success(), "git {args:?}: {output:?}");
 }
 
-fn commit(repo: &Path, file: &str, text: &str) {
-    fs::write(repo.join(file), text).unwrap();
-    git(repo, &["add", file]);
-    git(repo, &["commit", "-q", "-m", "x"]);
+fn commit(repository: &Path, file: &str, text: &str) {
+    fs::write(repository.join(file), text).unwrap();
+    git(repository, &["add", file]);
+    git(repository, &["commit", "-q", "-m", "x"]);
 }
 
-/// `origin` has one commit more than its clones `work/new` and
-/// `work/diverged`; the latter also has one of its own. `None` when git is
-/// not installed.
 fn fixture() -> Option<TempDir> {
     if Process::new("git").arg("--version").output().is_err() {
         eprintln!("git not installed; skipping");
@@ -67,8 +62,8 @@ fn fixture() -> Option<TempDir> {
     Some(tmp)
 }
 
-fn file(tmp: &TempDir) -> String {
-    fs::read_to_string(tmp.path().join("work/new/file")).unwrap()
+fn file(temp_dir: &TempDir) -> String {
+    fs::read_to_string(temp_dir.path().join("work/new/file")).unwrap()
 }
 
 #[test]
@@ -118,7 +113,6 @@ fn json_lists_every_repository() {
         .iter()
         .map(|repo| repo["status"].as_str().unwrap())
         .collect();
-    // Sorted by path: origin, work/diverged, work/new.
     assert_eq!(statuses, ["skipped", "diverged", "updated"]);
     assert_eq!(repos[0]["reason"], "no_remote");
     assert_eq!(repos[2]["upstream"], "origin/main");

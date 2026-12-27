@@ -1,14 +1,11 @@
-//! The `--json` report of `hx pull` (schema version 1).
-
 use std::path::Path;
 
-use hx_pull::{Discovery, Outcome, Repo, SkipReason, Step};
+use hx_pull::{Outcome, PullStep, Repository, Scan, SkipReason};
 use serde::Serialize;
 
-/// Every value of `status` and `reason`, for the test that they are
-/// documented.
+/// Every value of `status` and `reason`.
 #[cfg(test)]
-pub const NAMES: &[&str] = &[
+pub const DOCUMENTED_NAMES: &[&str] = &[
     "updated",
     "behind",
     "up_to_date",
@@ -32,13 +29,13 @@ pub struct Report {
     pub schema_version: u32,
     pub fetch_only: bool,
     pub roots: Vec<String>,
-    pub repositories: Vec<RepoEntry>,
+    pub repositories: Vec<RepositoryEntry>,
     pub warnings: Vec<WarningEntry>,
     pub summary: Summary,
 }
 
 #[derive(Debug, Serialize)]
-pub struct RepoEntry {
+pub struct RepositoryEntry {
     pub path: String,
     pub branch: Option<String>,
     pub upstream: Option<String>,
@@ -67,12 +64,12 @@ pub struct Summary {
 }
 
 impl Summary {
-    pub fn new(repos: &[Repo]) -> Self {
+    pub fn new(repositories: &[Repository]) -> Self {
         let mut summary = Self {
-            found: repos.len(),
+            found: repositories.len(),
             ..Self::default()
         };
-        for repo in repos {
+        for repo in repositories {
             *match repo.outcome {
                 Outcome::Updated { .. } => &mut summary.updated,
                 Outcome::Behind { .. } => &mut summary.behind,
@@ -87,17 +84,22 @@ impl Summary {
 }
 
 impl Report {
-    pub fn new(fetch_only: bool, discovery: &Discovery, repos: &[Repo], summary: Summary) -> Self {
+    pub fn new(
+        fetch_only: bool,
+        scan: &Scan,
+        repositories: &[Repository],
+        summary: Summary,
+    ) -> Self {
         Self {
             schema_version: 1,
             fetch_only,
-            roots: discovery.roots.iter().map(|root| text(root)).collect(),
-            repositories: repos.iter().map(entry).collect(),
-            warnings: discovery
+            roots: scan.roots.iter().map(|root| path_text(root)).collect(),
+            repositories: repositories.iter().map(repository_entry).collect(),
+            warnings: scan
                 .warnings
                 .iter()
                 .map(|warning| WarningEntry {
-                    path: text(&warning.path),
+                    path: path_text(&warning.path),
                     message: warning.message.clone(),
                 })
                 .collect(),
@@ -107,7 +109,7 @@ impl Report {
 }
 
 /// The word for an outcome, in the table and in the report.
-pub fn status(outcome: &Outcome) -> &'static str {
+pub fn status_name(outcome: &Outcome) -> &'static str {
     match outcome {
         Outcome::Updated { .. } => "updated",
         Outcome::Behind { .. } => "behind",
@@ -118,23 +120,23 @@ pub fn status(outcome: &Outcome) -> &'static str {
     }
 }
 
-fn entry(repo: &Repo) -> RepoEntry {
-    let (ahead, behind) = match repo.outcome {
+fn repository_entry(repository: &Repository) -> RepositoryEntry {
+    let (ahead, behind) = match repository.outcome {
         Outcome::Updated { commits } | Outcome::Behind { commits } => (Some(0), Some(commits)),
         Outcome::UpToDate { ahead } => (Some(ahead), Some(0)),
         Outcome::Diverged { ahead, behind } => (Some(ahead), Some(behind)),
         Outcome::Skipped(_) | Outcome::Failed { .. } => (None, None),
     };
-    let (reason, error) = match &repo.outcome {
-        Outcome::Skipped(reason) => (Some(skip_reason(*reason)), None),
+    let (reason, error) = match &repository.outcome {
+        Outcome::Skipped(reason) => (Some(reason_name(*reason)), None),
         Outcome::Failed { step, message } => (Some(step_name(*step)), Some(message.clone())),
         _ => (None, None),
     };
-    RepoEntry {
-        path: text(&repo.path),
-        branch: repo.branch.clone(),
-        upstream: repo.upstream.clone(),
-        status: status(&repo.outcome),
+    RepositoryEntry {
+        path: path_text(&repository.path),
+        branch: repository.branch.clone(),
+        upstream: repository.upstream.clone(),
+        status: status_name(&repository.outcome),
         ahead,
         behind,
         reason,
@@ -142,7 +144,7 @@ fn entry(repo: &Repo) -> RepoEntry {
     }
 }
 
-fn skip_reason(reason: SkipReason) -> &'static str {
+fn reason_name(reason: SkipReason) -> &'static str {
     match reason {
         SkipReason::Submodule => "submodule",
         SkipReason::Bare => "bare",
@@ -154,14 +156,14 @@ fn skip_reason(reason: SkipReason) -> &'static str {
     }
 }
 
-fn step_name(step: Step) -> &'static str {
+fn step_name(step: PullStep) -> &'static str {
     match step {
-        Step::Read => "read",
-        Step::Fetch => "fetch",
-        Step::FastForward => "fast_forward",
+        PullStep::Read => "read",
+        PullStep::Fetch => "fetch",
+        PullStep::FastForward => "fast_forward",
     }
 }
 
-fn text(path: &Path) -> String {
+fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }

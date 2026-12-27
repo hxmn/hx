@@ -7,20 +7,18 @@ fn git_installed() -> bool {
     Command::new("git").arg("--version").output().is_ok()
 }
 
-/// A directory with a repository `origin` and clones of it.
 struct Fixture {
-    tmp: tempfile::TempDir,
+    temp_dir: tempfile::TempDir,
 }
 
 impl Fixture {
-    /// `None` when git is not installed.
     fn new() -> Option<Self> {
         if !git_installed() {
             eprintln!("git not installed; skipping");
             return None;
         }
         let fixture = Self {
-            tmp: tempfile::tempdir().unwrap(),
+            temp_dir: tempfile::tempdir().unwrap(),
         };
         fs::create_dir(fixture.path("origin")).unwrap();
         fixture.run("origin", &["init", "-q", "-b", "main"]);
@@ -29,7 +27,7 @@ impl Fixture {
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        self.tmp.path().canonicalize().unwrap().join(name)
+        self.temp_dir.path().canonicalize().unwrap().join(name)
     }
 
     fn run(&self, dir: &str, args: &[&str]) -> String {
@@ -38,7 +36,6 @@ impl Fixture {
             .arg("-C")
             .arg(self.path(dir))
             .args(args)
-            // Not the developer's own configuration.
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_AUTHOR_NAME", "t")
@@ -65,12 +62,12 @@ impl Fixture {
         self.run(dir, &["rev-parse", "HEAD"])
     }
 
-    fn pull_with(&self, names: &[&str], fetch_only: bool) -> Vec<Repo> {
+    fn pull_with(&self, names: &[&str], fetch_only: bool) -> Vec<Repository> {
         let paths: Vec<PathBuf> = names.iter().map(|name| self.path(name)).collect();
         pull_all(&paths, PullOptions { fetch_only }, &|| {}).unwrap()
     }
 
-    fn pull(&self, name: &str) -> Repo {
+    fn pull(&self, name: &str) -> Repository {
         self.pull_with(&[name], false).remove(0)
     }
 }
@@ -115,21 +112,18 @@ fn keeps_uncommitted_changes() {
     let Some(f) = Fixture::new() else { return };
     f.commit("origin", "other", "one\n");
     f.clone("a");
-    // Even when the repository asks for a stash.
     f.run("a", &["config", "merge.autoStash", "true"]);
     fs::write(f.path("a/other"), "mine\n").unwrap();
 
-    // Another file changed upstream: both survive.
     f.commit("origin", "file", "two\n");
     assert_eq!(f.pull("a").outcome, Outcome::Updated { commits: 1 });
     assert_eq!(fs::read_to_string(f.path("a/other")).unwrap(), "mine\n");
 
-    // The same file changed upstream: git refuses and nothing changes.
     f.commit("origin", "other", "two\n");
     let head = f.head("a");
     match f.pull("a").outcome {
         Outcome::Failed {
-            step: Step::FastForward,
+            step: PullStep::FastForward,
             message,
         } => assert!(message.contains("other"), "{message}"),
         other => panic!("{other:?}"),
@@ -192,20 +186,19 @@ fn a_failure_does_not_stop_the_others() {
         "lost",
         &["remote", "set-url", "origin", "/nonexistent/repo"],
     );
-    // Not a repository, but inside one: git must not go on to that one.
     fs::create_dir_all(f.path("a/broken/.git")).unwrap();
     f.commit("origin", "file", "two\n");
 
     let repos = f.pull_with(&["a/broken", "lost", "a"], false);
-    let failed_at = |repo: &Repo| match &repo.outcome {
+    let failed_at = |repo: &Repository| match &repo.outcome {
         Outcome::Failed { step, message } => {
             assert!(!message.is_empty());
             Some(*step)
         }
         _ => None,
     };
-    assert_eq!(failed_at(&repos[0]), Some(Step::Read));
-    assert_eq!(failed_at(&repos[1]), Some(Step::Fetch));
+    assert_eq!(failed_at(&repos[0]), Some(PullStep::Read));
+    assert_eq!(failed_at(&repos[1]), Some(PullStep::Fetch));
     assert_eq!(repos[2].outcome, Outcome::Updated { commits: 1 });
 }
 

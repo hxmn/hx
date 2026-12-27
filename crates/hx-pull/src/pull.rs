@@ -6,11 +6,11 @@ use std::process::{Command, Stdio};
 
 use rayon::prelude::*;
 
-use crate::git::{self, git};
-use crate::model::{Outcome, Repo, SkipReason, Step};
+use crate::git::{self, run_git};
+use crate::model::{Outcome, PullStep, Repository, SkipReason};
 
-/// How many repositories are worked on at once. Many repositories tend to
-/// be on one server, and sshd by default drops logins beyond ten at a time.
+/// How many repositories are worked on at once.
+// sshd drops logins beyond ten at a time by default: docs/specs/ssh.md
 pub const PARALLEL: usize = 8;
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -32,9 +32,9 @@ pub enum PullError {
 /// each one, from any thread.
 pub fn pull_all(
     paths: &[PathBuf],
-    opts: PullOptions,
+    options: PullOptions,
     on_done: &(dyn Fn() + Sync),
-) -> Result<Vec<Repo>, PullError> {
+) -> Result<Vec<Repository>, PullError> {
     Command::new("git")
         .arg("--version")
         .stdin(Stdio::null())
@@ -44,10 +44,9 @@ pub fn pull_all(
         .num_threads(PARALLEL)
         .build()?;
     Ok(pool.install(|| {
-        let kinds: Vec<_> = paths.par_iter().map(|path| git::kind(path)).collect();
+        let kinds: Vec<_> = paths.par_iter().map(|path| git::read_kind(path)).collect();
 
-        // Worktrees of one repository share its refs. Fetching them at the
-        // same time would fail on git's locks, so they take turns.
+        // Worktrees share refs, and git's locks fail at once: docs/adrs/0011-pull-fast-forward-only.md
         let mut groups: BTreeMap<PathBuf, Vec<usize>> = BTreeMap::new();
         for (index, kind) in kinds.iter().enumerate() {
             let key = match kind {
@@ -57,16 +56,15 @@ pub fn pull_all(
             groups.entry(key).or_default().push(index);
         }
 
-        let mut repos: Vec<(usize, Repo)> = groups
+        let mut repos: Vec<(usize, Repository)> = groups
             .into_values()
             .collect::<Vec<_>>()
             .into_par_iter()
-            // One group at a time per thread: few are slow, most are not.
             .with_max_len(1)
             .flat_map_iter(|indices| {
                 let kinds = &kinds;
                 indices.into_iter().map(move |index| {
-                    let repo = pull(&paths[index], &kinds[index], opts);
+                    let repo = pull(&paths[index], &kinds[index], options);
                     on_done();
                     (index, repo)
                 })
@@ -77,8 +75,12 @@ pub fn pull_all(
     }))
 }
 
-fn pull(path: &Path, kind: &Result<git::Kind, String>, opts: PullOptions) -> Repo {
-    let mut repo = Repo {
+fn pull(
+    path: &Path,
+    kind: &Result<git::RepositoryKind, String>,
+    options: PullOptions,
+) -> Repository {
+    let mut repo = Repository {
         path: path.to_path_buf(),
         branch: None,
         upstream: None,
@@ -86,52 +88,50 @@ fn pull(path: &Path, kind: &Result<git::Kind, String>, opts: PullOptions) -> Rep
     };
     repo.outcome = match kind {
         Err(message) => Outcome::Failed {
-            step: Step::Read,
+            step: PullStep::Read,
             message: message.clone(),
         },
         Ok(kind) if kind.submodule => Outcome::Skipped(SkipReason::Submodule),
         Ok(kind) if kind.bare => Outcome::Skipped(SkipReason::Bare),
-        Ok(_) => fetch_and_forward(&mut repo, opts)
+        Ok(_) => fetch_and_forward(&mut repo, options)
             .unwrap_or_else(|(step, message)| Outcome::Failed { step, message }),
     };
     repo
 }
 
-/// Fills in the branch and upstream of `repo` as soon as they are known.
-fn fetch_and_forward(repo: &mut Repo, opts: PullOptions) -> Result<Outcome, (Step, String)> {
-    let path = repo.path.clone();
-    let remotes = git(&path, &["remote"]).map_err(|message| (Step::Read, message))?;
+fn fetch_and_forward(
+    repository: &mut Repository,
+    options: PullOptions,
+) -> Result<Outcome, (PullStep, String)> {
+    let path = repository.path.clone();
+    let remotes = run_git(&path, &["remote"]).map_err(|message| (PullStep::Read, message))?;
     if !remotes.is_empty() {
-        // Without a name, git takes the remote of the current branch, else
-        // `origin`.
-        git(&path, &["fetch", "--quiet"]).map_err(|message| (Step::Fetch, message))?;
+        run_git(&path, &["fetch", "--quiet"]).map_err(|message| (PullStep::Fetch, message))?;
     }
 
-    let status = git::branch_status(&path).map_err(|message| (Step::Read, message))?;
-    repo.branch = status.branch;
-    repo.upstream = status.upstream;
+    let status = git::read_branch_status(&path).map_err(|message| (PullStep::Read, message))?;
+    repository.branch = status.branch;
+    repository.upstream = status.upstream;
     let skipped = |reason| Ok(Outcome::Skipped(reason));
     if remotes.is_empty() {
         return skipped(SkipReason::NoRemote);
     }
-    if repo.branch.is_none() {
+    if repository.branch.is_none() {
         return skipped(SkipReason::DetachedHead);
     }
     if !status.has_commits {
         return skipped(SkipReason::NoCommits);
     }
-    if repo.upstream.is_none() {
+    if repository.upstream.is_none() {
         return skipped(SkipReason::NoUpstream);
     }
     match status.ahead_behind {
         None => skipped(SkipReason::UpstreamGone),
         Some((ahead, 0)) => Ok(Outcome::UpToDate { ahead }),
-        Some((0, commits)) if opts.fetch_only => Ok(Outcome::Behind { commits }),
+        Some((0, commits)) if options.fetch_only => Ok(Outcome::Behind { commits }),
         Some((0, commits)) => {
-            // Git itself refuses, before touching anything, when a file that
-            // changed upstream has local changes. An autostash would instead
-            // leave conflicts behind.
-            git(
+            // An autostash can leave conflicts: docs/adrs/0011-pull-fast-forward-only.md
+            run_git(
                 &path,
                 &[
                     "merge",
@@ -141,7 +141,7 @@ fn fetch_and_forward(repo: &mut Repo, opts: PullOptions) -> Result<Outcome, (Ste
                     "@{upstream}",
                 ],
             )
-            .map_err(|message| (Step::FastForward, message))?;
+            .map_err(|message| (PullStep::FastForward, message))?;
             Ok(Outcome::Updated { commits })
         }
         Some((ahead, behind)) => Ok(Outcome::Diverged { ahead, behind }),
