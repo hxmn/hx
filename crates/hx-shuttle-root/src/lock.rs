@@ -2,7 +2,7 @@
 
 use std::net::Ipv4Addr;
 
-use crate::journal::{Change, Journal, State};
+use crate::journal::{Change, Journal, LockState};
 use crate::policy::{Openings, check_fast_path};
 use crate::system::System;
 use crate::{linux, macos, nft, pf};
@@ -30,7 +30,7 @@ impl Os {
 
 /// The TUN device and the resolver behind it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Tunnel {
+pub struct TunDevice {
     pub name: String,
     pub resolver: Ipv4Addr,
 }
@@ -48,12 +48,11 @@ pub enum Check {
 pub struct Lock<S> {
     os: Os,
     system: S,
-    tunnel: Tunnel,
+    device: TunDevice,
     openings: Openings,
     journal: Journal,
-    state: State,
-    /// The filter as the kernel showed it right after loading.
-    loaded: String,
+    state: LockState,
+    loaded_filter: String,
 }
 
 impl<S: System> Lock<S> {
@@ -62,19 +61,19 @@ impl<S: System> Lock<S> {
     pub fn new(
         os: Os,
         system: S,
-        tunnel: Tunnel,
+        device: TunDevice,
         openings: Openings,
         journal: Journal,
-        state: State,
+        state: LockState,
     ) -> Self {
         Self {
             os,
             system,
-            tunnel,
+            device,
             openings,
             journal,
             state,
-            loaded: String::new(),
+            loaded_filter: String::new(),
         }
     }
 
@@ -84,9 +83,9 @@ impl<S: System> Lock<S> {
     /// not work here.
     pub fn apply(&mut self) -> Result<Vec<String>, String> {
         let resumed = !self.state.changes.is_empty();
-        self.steps().map_err(|err| {
+        self.apply_steps().map_err(|err| {
             if resumed {
-                let _ = self.orphan();
+                let _ = self.mark_orphaned();
                 return err;
             }
             let problems = self.undo();
@@ -98,28 +97,28 @@ impl<S: System> Lock<S> {
         })
     }
 
-    fn steps(&mut self) -> Result<Vec<String>, String> {
+    fn apply_steps(&mut self) -> Result<Vec<String>, String> {
         let mut notes = Vec::new();
-        self.record(Change::Filter)?;
-        self.load(true)?;
+        self.record_change(Change::Filter)?;
+        self.load_filter(true)?;
         if self.os == Os::Linux {
             self.loosen_rp_filters()?;
         }
-        self.record(Change::Tunnel(self.tunnel.name.clone()))?;
-        for command in self.os.route_commands(&self.tunnel.name) {
+        self.record_change(Change::Tunnel(self.device.name.clone()))?;
+        for command in self.os.route_commands(&self.device.name) {
             let v6 = command.contains("::");
             match self.run(&command) {
-                // Without this route IPv6 still ends at the filter.
+                // The filter still drops IPv6 without this route: docs/adrs/0009-shuttle-tunnel-and-lock.md
                 Err(err) if v6 => notes.push(format!("IPv6 fails slowly: {err}")),
                 result => result?,
             }
         }
-        self.dns(&mut notes)?;
+        self.apply_dns(&mut notes)?;
         Ok(notes)
     }
 
-    fn dns(&mut self, notes: &mut Vec<String>) -> Result<(), String> {
-        let Tunnel { name, resolver } = self.tunnel.clone();
+    fn apply_dns(&mut self, notes: &mut Vec<String>) -> Result<(), String> {
+        let TunDevice { name, resolver } = self.device.clone();
         match self.os {
             Os::Linux if linux::uses_resolved(&mut self.system) => {
                 for command in linux::dns_commands(&name, resolver) {
@@ -130,7 +129,7 @@ impl<S: System> Lock<S> {
             }
             Os::Linux => {}
             Os::MacOs => {
-                self.record(Change::Dns)?;
+                self.record_change(Change::Dns)?;
                 let script = macos::dns_script(resolver);
                 self.system.run("scutil", &[], &script)?;
             }
@@ -143,7 +142,7 @@ impl<S: System> Lock<S> {
         self.system.run(words[0], &words[1..], "").map(|_| ())
     }
 
-    fn record(&mut self, change: Change) -> Result<(), String> {
+    fn record_change(&mut self, change: Change) -> Result<(), String> {
         self.state.add(change);
         self.save()
     }
@@ -154,37 +153,37 @@ impl<S: System> Lock<S> {
             .map_err(|err| format!("cannot write the state file: {err}"))
     }
 
-    fn load(&mut self, first: bool) -> Result<(), String> {
-        let Tunnel { name, resolver } = &self.tunnel;
+    fn load_filter(&mut self, first: bool) -> Result<(), String> {
+        let TunDevice { name, resolver } = &self.device;
         match self.os {
             Os::Linux => linux::load_filter(&mut self.system, &self.openings, name, *resolver)?,
             Os::MacOs => {
                 let token = macos::load_filter(&mut self.system, &self.openings, name, first)?;
                 if let Some(token) = token {
-                    self.record(Change::PfToken(token))?;
+                    self.record_change(Change::PfToken(token))?;
                 }
             }
         }
-        self.loaded = self.filter_text()?;
+        self.loaded_filter = self.read_filter()?;
         Ok(())
     }
 
-    fn filter_text(&mut self) -> Result<String, String> {
+    fn read_filter(&mut self) -> Result<String, String> {
         match self.os {
-            Os::Linux => linux::filter_text(&mut self.system),
-            Os::MacOs => macos::filter_text(&mut self.system),
+            Os::Linux => linux::read_filter(&mut self.system),
+            Os::MacOs => macos::read_filter(&mut self.system),
         }
     }
 
     /// Looks whether the filter is as it was loaded, and loads it again if
     /// it is not.
-    pub fn check(&mut self) -> Check {
-        let found = match self.filter_text() {
-            Ok(text) if text == self.loaded && !text.is_empty() => return Check::Intact,
+    pub fn check_filter(&mut self) -> Check {
+        let found = match self.read_filter() {
+            Ok(text) if text == self.loaded_filter && !text.is_empty() => return Check::Intact,
             Ok(_) => "the rules were changed".to_string(),
             Err(err) => err,
         };
-        match self.load(false) {
+        match self.load_filter(false) {
             Ok(()) => Check::Relocked(found),
             Err(err) => Check::Broken(format!("{found}; loading them again failed: {err}")),
         }
@@ -192,7 +191,7 @@ impl<S: System> Lock<S> {
 
     /// Follows a change of the network. Returns whether the local networks
     /// are different now.
-    pub fn update(&mut self, mut openings: Openings) -> Result<bool, String> {
+    pub fn update_openings(&mut self, mut openings: Openings) -> Result<bool, String> {
         openings.fast_path = self.openings.fast_path;
         if self.os == Os::Linux {
             self.loosen_rp_filters()?;
@@ -202,30 +201,29 @@ impl<S: System> Lock<S> {
         }
         let changed = openings.local != self.openings.local;
         self.openings = openings;
-        self.load(false)?;
+        self.load_filter(false)?;
         Ok(changed)
     }
 
     /// Opens this UDP port of the server for the fast path, and closes any
     /// other one.
-    pub fn fast_path(&mut self, port: Option<u16>) -> Result<(), String> {
+    pub fn open_fast_path(&mut self, port: Option<u16>) -> Result<(), String> {
         if let Some(port) = port {
             check_fast_path(port)?;
         }
         let before = std::mem::replace(&mut self.openings.fast_path, port);
         if before != port {
-            self.load(false).inspect_err(|_| {
-                // The next check loads what is meant to be there.
+            self.load_filter(false).inspect_err(|_| {
                 self.openings.fast_path = None;
-                self.loaded.clear();
+                self.loaded_filter.clear();
             })?;
         }
         Ok(())
     }
 
     fn loosen_rp_filters(&mut self) -> Result<(), String> {
-        for change in linux::strict_rp_filters(&self.system) {
-            self.record(change.clone())?;
+        for change in linux::read_strict_filters(&self.system) {
+            self.record_change(change.clone())?;
             if let Change::RpFilter { interface, .. } = &change {
                 linux::loosen_rp_filter(&mut self.system, interface)?;
             }
@@ -233,12 +231,12 @@ impl<S: System> Lock<S> {
         Ok(())
     }
 
-    pub fn local(&self) -> &Openings {
+    pub fn openings(&self) -> &Openings {
         &self.openings
     }
 
     /// Notes in the state file that hx is gone.
-    pub fn orphan(&mut self) -> Result<(), String> {
+    pub fn mark_orphaned(&mut self) -> Result<(), String> {
         self.state.orphaned = true;
         self.save()
     }
@@ -251,7 +249,7 @@ impl<S: System> Lock<S> {
 
 /// Undoes what `state` records, last change first, and removes the state
 /// file if everything worked.
-pub fn undo(os: Os, system: &mut dyn System, journal: &Journal, state: &State) -> Vec<String> {
+pub fn undo(os: Os, system: &mut dyn System, journal: &Journal, state: &LockState) -> Vec<String> {
     let mut problems = Vec::new();
     for change in state.changes.iter().rev() {
         let result = match os {
@@ -269,8 +267,8 @@ pub fn undo(os: Os, system: &mut dyn System, journal: &Journal, state: &State) -
 }
 
 /// What `apply` would do, for people.
-pub fn describe(os: Os, openings: &Openings, tunnel: &Tunnel) -> String {
-    let Tunnel { name, resolver } = tunnel;
+pub fn describe(os: Os, openings: &Openings, device: &TunDevice) -> String {
+    let TunDevice { name, resolver } = device;
     let (filter, rules, dns) = match os {
         Os::Linux => (
             "nft -f -".to_string(),
@@ -296,7 +294,7 @@ pub fn describe(os: Os, openings: &Openings, tunnel: &Tunnel) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::samples::{nets, policy};
+    use crate::policy::samples::{networks, policy};
     use crate::system::fake::FakeSystem;
 
     struct Setup {
@@ -305,7 +303,7 @@ mod tests {
     }
 
     fn openings(connected: &str) -> Openings {
-        Openings::new(&policy(true, &[]), &nets(&[connected]))
+        Openings::new(&policy(true, &[]), &networks(&[connected]))
     }
 
     fn setup(os: Os) -> Setup {
@@ -324,11 +322,11 @@ mod tests {
             .files
             .insert("/sys/class/net/hxtun0/type".into(), "65534".into());
         system.tools.push("resolvectl".into());
-        let tunnel = Tunnel {
+        let device = TunDevice {
             name: "hxtun0".into(),
             resolver: "198.18.0.2".parse().unwrap(),
         };
-        let state = State {
+        let state = LockState {
             host: "vps".into(),
             server: "203.0.113.1:22".parse().unwrap(),
             pid: 1,
@@ -339,7 +337,7 @@ mod tests {
         let lock = Lock::new(
             os,
             system,
-            tunnel,
+            device,
             openings("192.168.1.62/24"),
             journal,
             state,
@@ -347,7 +345,7 @@ mod tests {
         Setup { dir, lock }
     }
 
-    fn saved(setup: &Setup) -> Option<State> {
+    fn saved(setup: &Setup) -> Option<LockState> {
         Journal::new(setup.dir.path()).read().unwrap()
     }
 
@@ -462,10 +460,10 @@ mod tests {
         ] {
             let mut setup = setup(os);
             setup.lock.apply().unwrap();
-            assert_eq!(setup.lock.check(), Check::Intact);
+            assert_eq!(setup.lock.check_filter(), Check::Intact);
             setup.lock.system.answer(listing, "something else", "");
-            assert!(matches!(setup.lock.check(), Check::Relocked(_)));
-            assert_eq!(setup.lock.check(), Check::Intact);
+            assert!(matches!(setup.lock.check_filter(), Check::Relocked(_)));
+            assert_eq!(setup.lock.check_filter(), Check::Intact);
         }
     }
 
@@ -478,8 +476,7 @@ mod tests {
             .system
             .answer("pfctl -s info", "Status: Disabled\n", "");
         setup.lock.system.answer("pfctl -E", "", "Token : 43\n");
-        // The fake stays disabled, so the new look at it fails.
-        assert!(matches!(setup.lock.check(), Check::Broken(_)));
+        assert!(matches!(setup.lock.check_filter(), Check::Broken(_)));
         assert!(
             saved(&setup)
                 .unwrap()
@@ -505,8 +502,14 @@ mod tests {
     fn a_new_network_changes_the_openings() {
         let mut setup = setup(Os::Linux);
         setup.lock.apply().unwrap();
-        assert_eq!(setup.lock.update(openings("192.168.1.62/24")), Ok(false));
-        assert_eq!(setup.lock.update(openings("10.1.2.3/24")), Ok(true));
+        assert_eq!(
+            setup.lock.update_openings(openings("192.168.1.62/24")),
+            Ok(false)
+        );
+        assert_eq!(
+            setup.lock.update_openings(openings("10.1.2.3/24")),
+            Ok(true)
+        );
         let rules = setup
             .lock
             .system
@@ -521,16 +524,16 @@ mod tests {
     fn the_fast_path_survives_a_new_network_until_it_is_closed() {
         let mut setup = setup(Os::Linux);
         setup.lock.apply().unwrap();
-        assert!(setup.lock.fast_path(Some(53)).is_err());
-        setup.lock.fast_path(Some(60001)).unwrap();
-        setup.lock.update(openings("10.1.2.3/24")).unwrap();
+        assert!(setup.lock.open_fast_path(Some(53)).is_err());
+        setup.lock.open_fast_path(Some(60001)).unwrap();
+        setup.lock.update_openings(openings("10.1.2.3/24")).unwrap();
         let is_open = |setup: &Setup| {
             let mut inputs = setup.lock.system.inputs.iter();
             let rules = inputs.rfind(|input| input.contains("set fast")).unwrap();
             rules.contains("elements = { 203.0.113.1 . 60001 }")
         };
         assert!(is_open(&setup));
-        setup.lock.fast_path(None).unwrap();
+        setup.lock.open_fast_path(None).unwrap();
         assert!(!is_open(&setup));
     }
 
@@ -538,7 +541,7 @@ mod tests {
     fn describe_names_every_part() {
         for os in [Os::Linux, Os::MacOs] {
             let setup = setup(os);
-            let text = describe(os, setup.lock.local(), &setup.lock.tunnel);
+            let text = describe(os, setup.lock.openings(), &setup.lock.device);
             for part in [
                 "# Packet filter",
                 "203.0.113.1",

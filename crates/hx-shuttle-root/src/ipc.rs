@@ -1,5 +1,4 @@
-//! Messages between hx and its root helper: one JSON object per line over a
-//! Unix socket. The TUN device travels with the first answer.
+//! Messages between hx and its root helper (`docs/specs/shuttle-root.md`).
 
 use std::io::{self, IoSlice, IoSliceMut, Write};
 use std::mem::MaybeUninit;
@@ -18,7 +17,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::policy::Policy;
 
-/// Longer lines are refused.
 const MAX_LINE: usize = 64 * 1024;
 
 /// From hx to the helper. A socket that closes without `Stop` means that hx
@@ -139,7 +137,7 @@ impl Reader {
         for message in control.drain() {
             if let RecvAncillaryMessage::ScmRights(fds) = message {
                 for fd in fds {
-                    // Programs that hx starts must not inherit it.
+                    // Only hx may hold the device: docs/adrs/0009-shuttle-tunnel-and-lock.md
                     fcntl_setfd(&fd, FdFlags::CLOEXEC)?;
                     self.fd = Some(fd);
                 }
@@ -159,7 +157,7 @@ mod tests {
     use std::os::fd::AsFd;
 
     #[test]
-    fn messages_and_a_descriptor() {
+    fn messages_arrive_with_a_descriptor() {
         let (hx, helper) = UnixStream::pair().unwrap();
         let start = Request::Start {
             host: "me@vps".into(),
@@ -179,7 +177,6 @@ mod tests {
             tun: "hxtun0".into(),
             resolver: "198.18.0.2".parse().unwrap(),
             local: vec![],
-            // More than one read, less than the buffer of a socket.
             notes: vec!["n".repeat(5_000)],
         };
         send(&helper, &notice, Some(device.as_fd())).unwrap();

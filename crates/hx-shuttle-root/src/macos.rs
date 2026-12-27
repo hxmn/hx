@@ -7,11 +7,10 @@ use crate::pf;
 use crate::policy::Openings;
 use crate::system::System;
 
-const MAIN_RULES: &str = "/etc/pf.conf";
+const MAIN_RULES_FILE: &str = "/etc/pf.conf";
 const DNS_KEY: &str = "State:/Network/Service/hx-shuttle/DNS";
 
-/// Loads the anchor, makes sure that pf runs and reaches it, and forgets the
-/// states: an old state would let its connection skip the rules. Returns the
+/// Loads the filter and makes sure that pf runs and evaluates it. Returns a
 /// token when pf had to be enabled, or `enable` asks for one.
 pub fn load_filter(
     system: &mut dyn System,
@@ -20,13 +19,13 @@ pub fn load_filter(
     enable: bool,
 ) -> Result<Option<String>, String> {
     if !reaches_anchor(system)? {
-        let stock = system.read(MAIN_RULES).unwrap_or_default();
+        let stock = system.read(MAIN_RULES_FILE).unwrap_or_default();
         if !stock.contains(pf::PARENT_ANCHOR) {
             return Err(format!(
-                "the main rules of pf do not evaluate com.apple/*, and neither does {MAIN_RULES}"
+                "the main rules of pf do not evaluate com.apple/*, and neither does {MAIN_RULES_FILE}"
             ));
         }
-        system.run("pfctl", &["-f", MAIN_RULES], "")?;
+        system.run("pfctl", &["-f", MAIN_RULES_FILE], "")?;
         if !reaches_anchor(system)? {
             return Err("the main rules of pf do not evaluate com.apple/*".into());
         }
@@ -55,7 +54,6 @@ fn is_enabled(system: &mut dyn System) -> Result<bool, String> {
     Ok(output.stdout.contains("Status: Enabled"))
 }
 
-/// `Token : 1234567890`
 fn parse_token(text: &str) -> Option<String> {
     let token = text
         .lines()
@@ -66,7 +64,7 @@ fn parse_token(text: &str) -> Option<String> {
 }
 
 /// The filter as the kernel holds it, with everything the lock depends on.
-pub fn filter_text(system: &mut dyn System) -> Result<String, String> {
+pub fn read_filter(system: &mut dyn System) -> Result<String, String> {
     if !is_enabled(system)? {
         return Err("pf was disabled".into());
     }
@@ -83,8 +81,7 @@ pub fn filter_text(system: &mut dyn System) -> Result<String, String> {
     Ok(text)
 }
 
-/// The commands that lead all traffic into the tunnel. The routes are more
-/// specific than the default route, which stays as it is.
+/// The commands that lead all traffic into the tunnel.
 pub fn route_commands(tun: &str) -> Vec<String> {
     routes(tun, "add")
 }
@@ -100,8 +97,7 @@ fn routes(tun: &str, action: &str) -> Vec<String> {
     .to_vec()
 }
 
-/// What scutil is told, so that every lookup goes to the tunnel. The entry
-/// lives in memory and is gone after a reboot.
+/// The input for scutil that sends every lookup to the tunnel.
 pub fn dns_script(resolver: Ipv4Addr) -> String {
     format!(
         "\
@@ -122,7 +118,7 @@ pub fn undo(system: &mut dyn System, change: &Change) -> Result<(), String> {
             .map(|_| ()),
         Change::PfToken(token) => system.run("pfctl", &["-X", token], "").map(|_| ()),
         Change::Tunnel(tun) => {
-            // They go with the device; it is no problem when they are gone.
+            // The routes may have disappeared with the device: docs/specs/macos.md
             for command in routes(tun, "delete") {
                 let words: Vec<&str> = command.split(' ').collect();
                 let _ = system.run(words[0], &words[1..], "");

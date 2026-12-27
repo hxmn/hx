@@ -1,8 +1,4 @@
-//! `hx __shuttle-root`: the process that runs as root.
-//!
-//! `sudo` starts it. It starts itself again in a session of its own and
-//! returns once that copy has reached hx. The copy is out of reach of the
-//! terminal: Ctrl-C and a closed window go to hx alone, and `sudo` is gone.
+//! `hx __shuttle-root`: the process that runs as root (ADR-0009).
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
@@ -21,7 +17,7 @@ use tun_rs::SyncDevice;
 
 use crate::device;
 use crate::ipc::{self, Notice, Reader, Request};
-use crate::journal::{Journal, State};
+use crate::journal::{Journal, LockState};
 use crate::lock::{self, Lock, Os};
 use crate::network;
 use crate::policy::{Openings, Policy};
@@ -32,8 +28,7 @@ pub const SUBCOMMAND: &str = "__shuttle-root";
 pub const UNLOCK: &str = "--unlock";
 const DETACHED: &str = "--detached";
 
-/// How long the helper of a crashed run may take to let go.
-const HANDOVER: Duration = Duration::from_secs(5);
+const HANDOVER_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Runs `hx __shuttle-root <args>`.
 pub fn run(args: &[OsString]) -> Result<(), String> {
@@ -42,13 +37,13 @@ pub fn run(args: &[OsString]) -> Result<(), String> {
     }
     match args {
         [flag] if flag == UNLOCK => unlock(),
-        [flag, socket] if flag == DETACHED => detached(Path::new(socket)),
-        [socket] => detach(socket),
+        [flag, socket] if flag == DETACHED => run_detached(Path::new(socket)),
+        [socket] => start_detached(socket),
         _ => Err(format!("{SUBCOMMAND} is started by hx shuttle")),
     }
 }
 
-fn detach(socket: &OsStr) -> Result<(), String> {
+fn start_detached(socket: &OsStr) -> Result<(), String> {
     let uid = env::var_os("SUDO_UID").ok_or("SUDO_UID is not set: start hx shuttle instead")?;
     let hx = env::current_exe().map_err(|err| err.to_string())?;
     let mut child = Command::new(hx)
@@ -79,16 +74,14 @@ fn detach(socket: &OsStr) -> Result<(), String> {
         .to_string())
 }
 
-fn detached(socket: &Path) -> Result<(), String> {
+fn run_detached(socket: &Path) -> Result<(), String> {
     setsid().map_err(|err| format!("cannot detach: {err}"))?;
     let stream = connect(socket)?;
-    // The first copy waits for this line; nobody reads stdout after it.
     writeln!(io::stdout(), "ready").map_err(|err| err.to_string())?;
     serve(&stream);
     Ok(())
 }
 
-/// Connects to hx. Only the user who called `sudo` can have made the socket.
 fn connect(socket: &Path) -> Result<UnixStream, String> {
     let uid: u32 = env::var("SUDO_UID")
         .ok()
@@ -106,8 +99,6 @@ fn connect(socket: &Path) -> Result<UnixStream, String> {
     Ok(stream)
 }
 
-/// The socket and its directory must belong to the user, and nobody else may
-/// enter the directory.
 fn check_socket(socket: &Path, uid: u32) -> Result<(), String> {
     let refuse = |what: &str| Err(format!("{}: {what}", socket.display()));
     let dir = socket.parent().unwrap_or(Path::new("/"));
@@ -123,7 +114,6 @@ fn check_socket(socket: &Path, uid: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// Talks to hx until everything is undone.
 fn serve(stream: &UnixStream) {
     let Ok(clone) = stream.try_clone() else {
         return;
@@ -132,7 +122,7 @@ fn serve(stream: &UnixStream) {
     let Ok(Some(Request::Start { host, policy })) = reader.receive() else {
         return;
     };
-    let started = start(host, &policy);
+    let started = start_lock(host, &policy);
     let (mut lock, device, notes, _held) = match started {
         Ok(started) => started,
         Err(message) => {
@@ -143,12 +133,11 @@ fn serve(stream: &UnixStream) {
     let locked = Notice::Locked {
         tun: device.1.name.clone(),
         resolver: device.1.resolver,
-        local: lock.local().local.clone(),
+        local: lock.openings().local.clone(),
         notes,
     };
-    // If hx died meanwhile, the closed socket says so below.
     let _ = ipc::send(stream, &locked, Some(device.0.as_fd()));
-    // From here on only hx holds the device: it goes when hx goes.
+    // The device must disappear when hx dies: docs/adrs/0009-shuttle-tunnel-and-lock.md
     let tun = device.1.name;
     drop(device.0);
 
@@ -157,15 +146,15 @@ fn serve(stream: &UnixStream) {
 
 type Started = (
     Lock<RealSystem>,
-    (SyncDevice, lock::Tunnel),
+    (SyncDevice, lock::TunDevice),
     Vec<String>,
     File,
 );
 
-fn start(host: String, policy: &Policy) -> Result<Started, String> {
+fn start_lock(host: String, policy: &Policy) -> Result<Started, String> {
     policy.check()?;
     let journal = Journal::default();
-    let held = take_over(&journal)?;
+    let held = take_lock_file(&journal)?;
     let old = journal
         .read()
         .map_err(|err| format!("cannot read the state file: {err}"))?;
@@ -180,13 +169,13 @@ fn start(host: String, policy: &Policy) -> Result<Started, String> {
         changes = old.changes;
     }
     let mut system = RealSystem;
-    let (addresses, routes) = network::look(&mut system)?;
-    let net = network::free_tunnel_net(&addresses, &routes)
+    let (addresses, routes) = network::read_network(&mut system)?;
+    let net = network::free_tunnel_network(&addresses, &routes)
         .ok_or("every address for the tunnel is in use")?;
     let (device, tunnel) =
         device::open(net).map_err(|err| format!("cannot open a TUN device: {err}"))?;
-    let openings = Openings::new(policy, &network::connected(&addresses));
-    let state = State {
+    let openings = Openings::new(policy, &network::connected_networks(&addresses));
+    let state = LockState {
         host,
         server: policy.server,
         pid: process::id() as i32,
@@ -205,17 +194,15 @@ fn start(host: String, policy: &Policy) -> Result<Started, String> {
     Ok((lock, (device, tunnel), notes, held))
 }
 
-/// Takes the lock file. The helper of a crashed run is told to let go; its
-/// filter stays in place meanwhile.
-fn take_over(journal: &Journal) -> Result<File, String> {
-    let deadline = Instant::now() + HANDOVER;
+fn take_lock_file(journal: &Journal) -> Result<File, String> {
+    let deadline = Instant::now() + HANDOVER_TIMEOUT;
     let mut told = false;
     loop {
         let failed = |err: io::Error| format!("cannot use {}: {err}", crate::journal::STATE_DIR);
         if let Some(file) = journal.try_lock().map_err(failed)? {
             return Ok(file);
         }
-        // The one that holds the lock is alive, so the id is still its own.
+        // The lock holder is alive, so its pid is valid: docs/adrs/0009-shuttle-tunnel-and-lock.md
         match journal.read().map_err(failed)? {
             Some(state) if state.orphaned => {
                 if !told && let Some(pid) = Pid::from_raw(state.pid) {
@@ -233,10 +220,9 @@ fn take_over(journal: &Journal) -> Result<File, String> {
     }
 }
 
-/// Undoes what a crashed run left behind.
 fn unlock() -> Result<(), String> {
     let journal = Journal::default();
-    let _held = take_over(&journal)?;
+    let _held = take_lock_file(&journal)?;
     let state = journal
         .read()
         .map_err(|err| format!("cannot read the state file: {err}"))?;

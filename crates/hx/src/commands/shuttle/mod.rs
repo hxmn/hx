@@ -23,9 +23,9 @@ use hx_shuttle::ssh::Destination;
 use hx_shuttle::{ShuttleConfig, config, root};
 use hx_shuttle_root::device::SAMPLE_NAME;
 use hx_shuttle_root::journal::Journal;
-use hx_shuttle_root::lock::{Os, Tunnel, describe};
-use hx_shuttle_root::network::{connected, free_tunnel_net, look};
-use hx_shuttle_root::policy::{Openings, Policy, not_private};
+use hx_shuttle_root::lock::{Os, TunDevice, describe};
+use hx_shuttle_root::network::{connected_networks, free_tunnel_network, read_network};
+use hx_shuttle_root::policy::{Openings, Policy, networks_kept_closed};
 use hx_shuttle_root::system::RealSystem;
 use tokio::runtime::Runtime;
 
@@ -83,8 +83,8 @@ fn start(
         exclude: [&args.exclude[..], &config.exclude].concat(),
         restore: args.restore,
     };
-    let (addresses, routes) = look(&mut RealSystem)?;
-    let networks = connected(&addresses);
+    let (addresses, routes) = read_network(&mut RealSystem)?;
+    let networks = connected_networks(&addresses);
 
     let mut pinned = None;
     if !args.dry_run {
@@ -125,15 +125,15 @@ fn start(
         .unwrap_or_else(|message| usage_error(&message));
     let openings = Openings::new(&policy, &networks);
     if policy.lan {
-        for net in not_private(&networks) {
+        for net in networks_kept_closed(&networks) {
             plain::note(&format!("{net} is not a private network and stays blocked"));
         }
     }
     if args.dry_run {
         let net =
-            free_tunnel_net(&addresses, &routes).ok_or("no address for the tunnel is free")?;
+            free_tunnel_network(&addresses, &routes).ok_or("no address for the tunnel is free")?;
         let resolver = net.hosts().nth(1).unwrap_or(net.addr());
-        let tunnel = Tunnel {
+        let tunnel = TunDevice {
             name: SAMPLE_NAME.into(),
             resolver,
         };

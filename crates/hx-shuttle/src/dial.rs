@@ -8,7 +8,7 @@ use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::time::Duration;
 
-use hx_shuttle_root::network::{interface_for, look};
+use hx_shuttle_root::network::{interface_for, read_network};
 use hx_shuttle_root::system::RealSystem;
 use socket2::SockRef;
 use tokio::io::{AsyncWriteExt, copy};
@@ -44,7 +44,7 @@ pub async fn run(server: SocketAddrV4, tun: &str) -> Result<(), String> {
 
 /// The physical interface that leads to `server`.
 fn interface_to(server: Ipv4Addr, tun: &str) -> Result<String, String> {
-    let (_, routes) = look(&mut RealSystem)?;
+    let (_, routes) = read_network(&mut RealSystem)?;
     interface_for(&routes, server, Some(tun))
         .map(ToString::to_string)
         .ok_or_else(|| format!("no network leads to {server}"))

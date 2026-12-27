@@ -5,9 +5,8 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 use ipnet::Ipv4Net;
 use serde::{Deserialize, Serialize};
 
-/// Only networks inside these ranges can be allowed as local. What a
-/// network says about itself is not trusted: a DHCP lease with a wide mask
-/// would otherwise make public addresses "local".
+/// Only networks inside these ranges can be allowed as local.
+// What a network claims about its size is not trusted: docs/adrs/0009-shuttle-tunnel-and-lock.md
 pub const PRIVATE_RANGES: [Ipv4Net; 4] = [
     Ipv4Net::new_assert(Ipv4Addr::new(10, 0, 0, 0), 8),
     Ipv4Net::new_assert(Ipv4Addr::new(172, 16, 0, 0), 12),
@@ -18,8 +17,7 @@ pub const PRIVATE_RANGES: [Ipv4Net; 4] = [
 /// Addresses of the tunnel itself come from here (RFC 2544, benchmarks).
 pub const TUNNEL_RANGE: Ipv4Net = Ipv4Net::new_assert(Ipv4Addr::new(198, 18, 0, 0), 15);
 
-/// What the user asked for. The root helper checks it again: it does not
-/// trust the process that sends it.
+/// What the user allows to leave the machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
@@ -56,7 +54,7 @@ impl Policy {
 
 /// Refuses a UDP port for the fast path that would open something else.
 pub fn check_fast_path(port: u16) -> Result<(), String> {
-    // Servers let users have ports from 1024 on. This also keeps DNS out.
+    // Lower ports, DNS among them, stay closed: docs/adrs/0009-shuttle-tunnel-and-lock.md
     if port >= 1024 {
         Ok(())
     } else {
@@ -65,12 +63,12 @@ pub fn check_fast_path(port: u16) -> Result<(), String> {
 }
 
 /// Refuses a network that is not completely inside a private range.
-pub fn check_private(net: Ipv4Net) -> Result<(), String> {
-    if PRIVATE_RANGES.iter().any(|range| range.contains(&net)) {
+pub fn check_private(network: Ipv4Net) -> Result<(), String> {
+    if PRIVATE_RANGES.iter().any(|range| range.contains(&network)) {
         Ok(())
     } else {
         let ranges = PRIVATE_RANGES.map(|range| range.to_string()).join(", ");
-        Err(format!("{net} is not a private network: only {ranges}"))
+        Err(format!("{network} is not a private network: only {ranges}"))
     }
 }
 
@@ -105,8 +103,7 @@ impl Openings {
             allowed.collect()
         };
         let local = Ipv4Net::aggregate(&local);
-        // The first address of a network is an old form of its broadcast
-        // address. Networks of two addresses or one have neither.
+        // The network address is an old broadcast address: docs/adrs/0009-shuttle-tunnel-and-lock.md
         let mut broadcast: Vec<Ipv4Addr> = connected
             .iter()
             .filter(|net| net.prefix_len() <= 30)
@@ -133,7 +130,7 @@ impl Openings {
 }
 
 /// The connected networks, or parts of them, that `--lan` does not open.
-pub fn not_private(connected: &[Ipv4Net]) -> Vec<Ipv4Net> {
+pub fn networks_kept_closed(connected: &[Ipv4Net]) -> Vec<Ipv4Net> {
     let mut nets: Vec<Ipv4Net> = connected
         .iter()
         .filter(|net| check_private(**net).is_err())
@@ -143,12 +140,11 @@ pub fn not_private(connected: &[Ipv4Net]) -> Vec<Ipv4Net> {
     nets
 }
 
-/// Two networks are either disjoint or one contains the other.
-fn intersection(a: Ipv4Net, b: Ipv4Net) -> Option<Ipv4Net> {
-    if a.contains(&b) {
-        Some(b.trunc())
-    } else if b.contains(&a) {
-        Some(a.trunc())
+fn intersection(first: Ipv4Net, second: Ipv4Net) -> Option<Ipv4Net> {
+    if first.contains(&second) {
+        Some(second.trunc())
+    } else if second.contains(&first) {
+        Some(first.trunc())
     } else {
         None
     }
@@ -158,7 +154,7 @@ fn intersection(a: Ipv4Net, b: Ipv4Net) -> Option<Ipv4Net> {
 pub mod samples {
     use super::*;
 
-    pub fn nets(texts: &[&str]) -> Vec<Ipv4Net> {
+    pub fn networks(texts: &[&str]) -> Vec<Ipv4Net> {
         texts.iter().map(|text| text.parse().unwrap()).collect()
     }
 
@@ -166,7 +162,7 @@ pub mod samples {
         Policy {
             server: "203.0.113.1:22".parse().unwrap(),
             lan,
-            exclude: nets(exclude),
+            exclude: networks(exclude),
             restore: false,
         }
     }
@@ -174,21 +170,21 @@ pub mod samples {
 
 #[cfg(test)]
 mod tests {
-    use super::samples::{nets, policy};
+    use super::samples::{networks, policy};
     use super::*;
 
     fn local(policy: &Policy, connected: &[&str]) -> Vec<Ipv4Net> {
-        Openings::new(policy, &nets(connected)).local
+        Openings::new(policy, &networks(connected)).local
     }
 
     #[test]
     fn nothing_is_local_by_default() {
-        let openings = Openings::new(&policy(false, &[]), &nets(&["192.168.1.62/24"]));
+        let openings = Openings::new(&policy(false, &[]), &networks(&["192.168.1.62/24"]));
         assert!(openings.local.is_empty());
         assert!(openings.broadcast.is_empty());
         assert_eq!(
             openings.dhcp,
-            nets(&["255.255.255.255/32", "192.168.1.0/24"])
+            networks(&["255.255.255.255/32", "192.168.1.0/24"])
         );
     }
 
@@ -205,20 +201,23 @@ mod tests {
                     "8.8.8.1/24"
                 ]
             ),
-            nets(&["10.1.0.0/16", "192.168.1.0/24"])
+            networks(&["10.1.0.0/16", "192.168.1.0/24"])
         );
     }
 
     #[test]
     fn a_wide_mask_does_not_open_public_addresses() {
-        let openings = Openings::new(&policy(true, &[]), &nets(&["8.1.2.3/5"]));
-        assert_eq!(openings.local, nets(&["10.0.0.0/8"]));
-        assert_eq!(openings.dhcp, nets(&["255.255.255.255/32", "10.0.0.0/8"]));
+        let openings = Openings::new(&policy(true, &[]), &networks(&["8.1.2.3/5"]));
+        assert_eq!(openings.local, networks(&["10.0.0.0/8"]));
+        assert_eq!(
+            openings.dhcp,
+            networks(&["255.255.255.255/32", "10.0.0.0/8"])
+        );
         assert!(!openings.allows_local("8.8.8.8".parse().unwrap()));
         assert_eq!(local(&policy(true, &[]), &["8.8.8.8/0"]).len(), 4);
         assert_eq!(
-            not_private(&nets(&["8.1.2.3/5", "10.0.0.1/8"])),
-            nets(&["8.0.0.0/5"])
+            networks_kept_closed(&networks(&["8.1.2.3/5", "10.0.0.1/8"])),
+            networks(&["8.0.0.0/5"])
         );
     }
 
@@ -227,27 +226,27 @@ mod tests {
         let connected = ["192.168.1.62/24", "10.1.2.3/16"];
         assert_eq!(
             local(&policy(false, &["192.168.0.0/16"]), &connected),
-            nets(&["192.168.1.0/24"])
+            networks(&["192.168.1.0/24"])
         );
         assert_eq!(
             local(&policy(false, &["10.1.7.0/24"]), &connected),
-            nets(&["10.1.7.0/24"])
+            networks(&["10.1.7.0/24"])
         );
         assert!(local(&policy(false, &["172.16.0.0/12"]), &connected).is_empty());
     }
 
     #[test]
     fn broadcast_addresses_stay_closed() {
-        let openings = Openings::new(&policy(true, &[]), &nets(&["192.168.1.62/24"]));
+        let openings = Openings::new(&policy(true, &[]), &networks(&["192.168.1.62/24"]));
         let expected: Vec<Ipv4Addr> = vec![
             "192.168.1.0".parse().unwrap(),
             "192.168.1.255".parse().unwrap(),
         ];
         assert_eq!(openings.broadcast, expected);
-        let one = Openings::new(&policy(true, &[]), &nets(&["192.168.1.62/32"]));
+        let one = Openings::new(&policy(true, &[]), &networks(&["192.168.1.62/32"]));
         assert!(one.broadcast.is_empty(), "a single address is no broadcast");
         let part = policy(false, &["192.168.1.7/32"]);
-        let openings = Openings::new(&part, &nets(&["192.168.1.62/24"]));
+        let openings = Openings::new(&part, &networks(&["192.168.1.62/24"]));
         assert!(openings.broadcast.is_empty());
     }
 

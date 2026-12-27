@@ -1,5 +1,5 @@
-//! What the helper changed, written down before each change, so that it can
-//! be undone after a crash.
+//! What the helper changed, so that it can be undone after a crash
+//! (`docs/specs/shuttle-root.md`).
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write};
@@ -33,7 +33,7 @@ pub enum Change {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct State {
+pub struct LockState {
     /// The server as the user typed it.
     pub host: String,
     /// Its pinned address.
@@ -45,7 +45,7 @@ pub struct State {
     pub changes: Vec<Change>,
 }
 
-impl State {
+impl LockState {
     /// Adds a change unless it is known already. The first record of a
     /// setting holds its original value.
     pub fn add(&mut self, change: Change) {
@@ -71,7 +71,7 @@ impl Journal {
     }
 
     /// The state another run left behind. Any user may read it.
-    pub fn read(&self) -> io::Result<Option<State>> {
+    pub fn read(&self) -> io::Result<Option<LockState>> {
         match fs::read(self.dir.join(STATE_FILE)) {
             Ok(text) => serde_json::from_slice(&text).map(Some).map_err(Into::into),
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -79,7 +79,7 @@ impl Journal {
         }
     }
 
-    pub fn write(&self, state: &State) -> io::Result<()> {
+    pub fn write(&self, state: &LockState) -> io::Result<()> {
         self.create_dir()?;
         let new = self.dir.join("state.new");
         let mut file = OpenOptions::new()
@@ -135,8 +135,8 @@ impl Default for Journal {
 mod tests {
     use super::*;
 
-    fn state() -> State {
-        State {
+    fn state() -> LockState {
+        LockState {
             host: "me@vps".into(),
             server: "203.0.113.1:22".parse().unwrap(),
             pid: 7,

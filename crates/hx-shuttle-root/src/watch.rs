@@ -15,32 +15,27 @@ use crate::network;
 use crate::policy::{Openings, Policy};
 use crate::system::{RealSystem, tool_command};
 
-/// How often the filter is looked at.
-const CHECK_EVERY: Duration = Duration::from_secs(5);
+const CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
-/// A network change comes as a burst of messages; act when it is over.
-const SETTLE: Duration = Duration::from_millis(300);
+// A change of network comes as a burst of messages: docs/specs/macos.md
+const SETTLE_TIME: Duration = Duration::from_millis(300);
 
-enum Event {
-    /// The network may have changed.
+enum WatchEvent {
     Network,
     Request(Request),
-    /// hx is gone.
     Closed,
 }
 
-fn read_requests(mut reader: Reader, events: &Sender<Event>) {
+fn read_requests(mut reader: Reader, events: &Sender<WatchEvent>) {
     while let Ok(Some(request)) = reader.receive() {
-        if events.send(Event::Request(request)).is_err() {
+        if events.send(WatchEvent::Request(request)).is_err() {
             return;
         }
     }
-    let _ = events.send(Event::Closed);
+    let _ = events.send(WatchEvent::Closed);
 }
 
-/// Reports every line that the system's network monitor prints. Without it,
-/// changes are noticed at the next check.
-fn watch_network(events: Sender<Event>) -> Option<Child> {
+fn watch_network(events: Sender<WatchEvent>) -> Option<Child> {
     let (tool, args): (&str, &[&str]) = match Os::CURRENT {
         Os::Linux => ("ip", &["monitor", "link", "address", "route"]),
         Os::MacOs => ("route", &["-n", "monitor"]),
@@ -56,7 +51,7 @@ fn watch_network(events: Sender<Event>) -> Option<Child> {
     let lines = BufReader::new(child.stdout.take()?).lines();
     thread::spawn(move || {
         for _ in lines.map_while(Result::ok) {
-            if events.send(Event::Network).is_err() {
+            if events.send(WatchEvent::Network).is_err() {
                 return;
             }
         }
@@ -77,51 +72,47 @@ pub fn watch(
     let requests = events.clone();
     thread::spawn(move || read_requests(reader, &requests));
     let mut monitor = watch_network(events);
-    keep(lock, &queue, stream, policy, tun);
+    keep_lock(lock, &queue, stream, policy, tun);
     if let Some(monitor) = &mut monitor {
         let _ = monitor.kill();
         let _ = monitor.wait();
     }
 }
 
-fn keep(
+fn keep_lock(
     lock: &mut Lock<RealSystem>,
-    queue: &Receiver<Event>,
+    queue: &Receiver<WatchEvent>,
     stream: &UnixStream,
     policy: &Policy,
     tun: &str,
 ) {
-    // hx may be gone already; the lock matters more than telling it.
     let tell = |notice: Notice| {
         let _ = ipc::send(stream, &notice, None);
     };
     let mut broken = false;
-    let mut next_check = Instant::now() + CHECK_EVERY;
+    let mut next_check = Instant::now() + CHECK_INTERVAL;
     loop {
         let wait = next_check.saturating_duration_since(Instant::now());
         match queue.recv_timeout(wait) {
-            Ok(Event::Network) => next_check = next_check.min(Instant::now() + SETTLE),
-            Ok(Event::Request(Request::Start { .. })) => {}
-            Ok(Event::Request(Request::FastPath(port))) => {
-                tell(Notice::FastPath(lock.fast_path(port).map(|()| port)));
+            Ok(WatchEvent::Network) => next_check = next_check.min(Instant::now() + SETTLE_TIME),
+            Ok(WatchEvent::Request(Request::Start { .. })) => {}
+            Ok(WatchEvent::Request(Request::FastPath(port))) => {
+                tell(Notice::FastPath(lock.open_fast_path(port).map(|()| port)));
             }
-            Ok(Event::Request(Request::Stop)) => {
+            Ok(WatchEvent::Request(Request::Stop)) => {
                 tell(Notice::Stopped(lock.undo()));
                 return;
             }
-            Ok(Event::Closed) if policy.restore => {
+            Ok(WatchEvent::Closed) if policy.restore => {
                 lock.undo();
                 return;
             }
-            Ok(Event::Closed) => {
-                // Nobody is left to use it. A failure shows up below.
-                let _ = lock.fast_path(None);
-                // Without the note, a new run believes that hx is alive, and
-                // `--unlock` has to wait for the next try.
-                let _ = lock.orphan();
+            Ok(WatchEvent::Closed) => {
+                let _ = lock.open_fast_path(None);
+                let _ = lock.mark_orphaned();
             }
             Err(RecvTimeoutError::Timeout) => {
-                match lock.check() {
+                match lock.check_filter() {
                     Check::Intact if !broken => {}
                     Check::Intact => {
                         broken = false;
@@ -141,24 +132,21 @@ fn keep(
                 if let Some(local) = follow_network(lock, policy, tun) {
                     tell(Notice::Local(local));
                 }
-                next_check = Instant::now() + CHECK_EVERY;
+                next_check = Instant::now() + CHECK_INTERVAL;
             }
-            // The monitor and the reader are gone; go on with the checks.
             Err(RecvTimeoutError::Disconnected) => {
                 thread::sleep(wait);
-                lock.check();
-                next_check = Instant::now() + CHECK_EVERY;
+                lock.check_filter();
+                next_check = Instant::now() + CHECK_INTERVAL;
             }
         }
     }
 }
 
-/// Adapts the openings to the present network. Returns the local networks if
-/// they have changed. A failure shows up at the next check of the filter.
 fn follow_network(lock: &mut Lock<RealSystem>, policy: &Policy, tun: &str) -> Option<Vec<Ipv4Net>> {
-    let (mut addresses, _) = network::look(&mut RealSystem).ok()?;
+    let (mut addresses, _) = network::read_network(&mut RealSystem).ok()?;
     addresses.retain(|address| address.interface != tun);
-    let openings = Openings::new(policy, &network::connected(&addresses));
-    let changed = lock.update(openings).ok()?;
-    changed.then(|| lock.local().local.clone())
+    let openings = Openings::new(policy, &network::connected_networks(&addresses));
+    let changed = lock.update_openings(openings).ok()?;
+    changed.then(|| lock.openings().local.clone())
 }

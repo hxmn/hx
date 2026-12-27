@@ -1,5 +1,4 @@
-//! The only door to the system: commands and files. Tests put a recording
-//! fake in its place.
+//! Commands and files of the system.
 
 use std::io::Write;
 use std::os::unix::process::CommandExt;
@@ -7,8 +6,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::{fs, io};
 
-/// Where system tools are looked for. `PATH` is never used: it comes from
-/// the user.
+// PATH comes from the user and is never used: docs/adrs/0009-shuttle-tunnel-and-lock.md
 const TOOL_DIRS: [&str; 4] = ["/usr/sbin", "/sbin", "/usr/bin", "/bin"];
 
 /// What a command printed.
@@ -22,7 +20,7 @@ pub trait System {
     /// Runs a tool with `input` on stdin. A tool that is missing or fails is
     /// an error that names it.
     fn run(&mut self, tool: &str, args: &[&str], input: &str) -> Result<Output, String>;
-    fn has(&self, tool: &str) -> bool;
+    fn has_tool(&self, tool: &str) -> bool;
     fn read(&self, path: &str) -> io::Result<String>;
     fn write(&mut self, path: &str, text: &str) -> io::Result<()>;
     /// The names in a directory; empty when it cannot be read.
@@ -37,8 +35,7 @@ pub fn find_tool(tool: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// A system tool with a clean environment, in a process group of its own, so
-/// that Ctrl-C does not end it halfway.
+/// A system tool with a clean environment, out of reach of Ctrl-C.
 pub fn tool_command(tool: &str) -> Result<Command, String> {
     let path = find_tool(tool).ok_or_else(|| {
         let hint = match tool {
@@ -71,9 +68,7 @@ impl System for RealSystem {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(failed)?;
-        // The inputs are far smaller than a pipe's buffer.
         if let Some(mut stdin) = child.stdin.take() {
-            // A tool that does not read its input reports why below.
             let _ = stdin.write_all(input.as_bytes());
         }
         let output = child.wait_with_output().map_err(failed)?;
@@ -88,7 +83,7 @@ impl System for RealSystem {
         }
     }
 
-    fn has(&self, tool: &str) -> bool {
+    fn has_tool(&self, tool: &str) -> bool {
         find_tool(tool).is_some()
     }
 
@@ -159,7 +154,7 @@ pub mod fake {
             Ok(known.map(|(_, output)| output.clone()).unwrap_or_default())
         }
 
-        fn has(&self, tool: &str) -> bool {
+        fn has_tool(&self, tool: &str) -> bool {
             self.tools.iter().any(|known| known == tool)
         }
 

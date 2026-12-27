@@ -11,7 +11,7 @@ use crate::system::System;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Address {
     pub interface: String,
-    pub net: Ipv4Net,
+    pub network: Ipv4Net,
     /// The other end of a tunnel, not a network.
     pub point_to_point: bool,
 }
@@ -32,7 +32,7 @@ pub fn parse_ip_addr(text: &str) -> Vec<Address> {
         };
         Some(Address {
             interface,
-            net,
+            network: net,
             point_to_point: peer.is_some(),
         })
     };
@@ -66,7 +66,7 @@ pub fn parse_ifconfig(text: &str) -> Vec<Address> {
         {
             addresses.push(Address {
                 interface: interface.to_string(),
-                net,
+                network: net,
                 point_to_point,
             });
         }
@@ -76,19 +76,19 @@ pub fn parse_ifconfig(text: &str) -> Vec<Address> {
 
 /// The networks this machine is connected to. Loopback and tunnels are not
 /// among them.
-pub fn connected(addresses: &[Address]) -> Vec<Ipv4Net> {
+pub fn connected_networks(addresses: &[Address]) -> Vec<Ipv4Net> {
     addresses
         .iter()
-        .filter(|a| !a.point_to_point && !a.net.addr().is_loopback())
-        .filter(|a| !crate::policy::TUNNEL_RANGE.contains(&a.net))
-        .map(|a| a.net)
+        .filter(|a| !a.point_to_point && !a.network.addr().is_loopback())
+        .filter(|a| !crate::policy::TUNNEL_RANGE.contains(&a.network))
+        .map(|a| a.network)
         .collect()
 }
 
 /// A route to a network through an interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
-    pub net: Ipv4Net,
+    pub network: Ipv4Net,
     pub interface: String,
     /// Lower wins among routes to the same network.
     pub metric: u32,
@@ -112,7 +112,7 @@ pub fn parse_ip_route(text: &str) -> Vec<Route> {
                 .map(|i| words.get(i + 1))
         };
         Some(Route {
-            net,
+            network: net,
             interface: (*after("dev")??).to_string(),
             metric: after("metric")
                 .flatten()
@@ -130,10 +130,10 @@ pub fn parse_netstat(text: &str) -> Vec<Route> {
         let [target, _, flags, interface, ..] = words[..] else {
             return None;
         };
-        // "I" marks a route for sockets bound to that interface only.
+        // "I" marks a route for bound sockets only: docs/specs/macos.md
         let scoped = flags.contains('I') && target == "default";
         Some(Route {
-            net: parse_short_net(target)?,
+            network: parse_short_network(target)?,
             interface: interface.to_string(),
             metric: scoped.into(),
         })
@@ -141,8 +141,8 @@ pub fn parse_netstat(text: &str) -> Vec<Route> {
     text.lines().filter_map(line).collect()
 }
 
-/// `default`, `127`, `169.254`, `192.168.1`, `10/8`, `1.2.3.4`, `1.2.3.4/32`
-fn parse_short_net(text: &str) -> Option<Ipv4Net> {
+// netstat shortens networks: docs/specs/macos.md
+fn parse_short_network(text: &str) -> Option<Ipv4Net> {
     if text == "default" {
         return Some(Ipv4Net::default());
     }
@@ -169,13 +169,13 @@ pub fn interface_for<'a>(
     routes
         .iter()
         .filter(|route| Some(route.interface.as_str()) != except)
-        .filter(|route| route.net.contains(&address))
-        .min_by_key(|route| (u8::MAX - route.net.prefix_len(), route.metric))
+        .filter(|route| route.network.contains(&address))
+        .min_by_key(|route| (u8::MAX - route.network.prefix_len(), route.metric))
         .map(|route| route.interface.as_str())
 }
 
 /// The addresses and routes of this machine. Needs no root.
-pub fn look(system: &mut dyn System) -> Result<(Vec<Address>, Vec<Route>), String> {
+pub fn read_network(system: &mut dyn System) -> Result<(Vec<Address>, Vec<Route>), String> {
     match Os::CURRENT {
         Os::Linux => {
             let addresses = system.run("ip", &["-o", "-4", "addr", "show"], "")?;
@@ -198,13 +198,13 @@ pub fn look(system: &mut dyn System) -> Result<(Vec<Address>, Vec<Route>), Strin
 
 /// The first pair of tunnel addresses that nothing on this machine uses: the
 /// machine's own and the resolver's.
-pub fn free_tunnel_net(addresses: &[Address], routes: &[Route]) -> Option<Ipv4Net> {
+pub fn free_tunnel_network(addresses: &[Address], routes: &[Route]) -> Option<Ipv4Net> {
     let taken = |candidate: &Ipv4Net| {
         let overlaps = |net: &Ipv4Net| net.contains(candidate) || candidate.contains(net);
-        addresses.iter().any(|a| overlaps(&a.net))
+        addresses.iter().any(|a| overlaps(&a.network))
             || routes
                 .iter()
-                .any(|r| r.net.prefix_len() >= 15 && overlaps(&r.net))
+                .any(|r| r.network.prefix_len() >= 15 && overlaps(&r.network))
     };
     crate::policy::TUNNEL_RANGE
         .subnets(30)
@@ -216,7 +216,7 @@ pub fn free_tunnel_net(addresses: &[Address], routes: &[Route]) -> Option<Ipv4Ne
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::samples::nets;
+    use crate::policy::samples::networks;
 
     const IP_ADDR: &str = "\
 1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever preferred_lft forever
@@ -239,22 +239,28 @@ utun7: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1500
 ";
 
     #[test]
-    fn linux_addresses() {
+    fn addresses_of_linux_are_read() {
         let addresses = parse_ip_addr(IP_ADDR);
         assert_eq!(addresses.len(), 4);
         assert!(addresses[2].point_to_point);
-        assert_eq!(connected(&addresses), nets(&["192.168.5.15/24"]));
+        assert_eq!(
+            connected_networks(&addresses),
+            networks(&["192.168.5.15/24"])
+        );
     }
 
     #[test]
-    fn macos_addresses() {
+    fn addresses_of_macos_are_read() {
         let addresses = parse_ifconfig(IFCONFIG);
         assert_eq!(addresses.len(), 3);
-        assert_eq!(connected(&addresses), nets(&["192.168.1.62/24"]));
+        assert_eq!(
+            connected_networks(&addresses),
+            networks(&["192.168.1.62/24"])
+        );
     }
 
     #[test]
-    fn linux_routes() {
+    fn routes_of_linux_are_read() {
         let routes = parse_ip_route(
             "0.0.0.0/1 dev hxtun0 scope link \n\
              default via 192.168.64.1 dev lima0 proto dhcp src 192.168.64.6 metric 100 \n\
@@ -271,7 +277,7 @@ utun7: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1500
     }
 
     #[test]
-    fn macos_routes() {
+    fn routes_of_macos_are_read() {
         let routes = parse_netstat(
             "Routing tables\n\nInternet:\n\
              Destination        Gateway            Flags               Netif Expire\n\
@@ -293,19 +299,18 @@ utun7: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1500
 
     #[test]
     fn tunnel_addresses_avoid_what_is_in_use() {
-        let free = free_tunnel_net(&[], &parse_ip_route("default via 10.0.0.1 dev eth0\n"));
+        let free = free_tunnel_network(&[], &parse_ip_route("default via 10.0.0.1 dev eth0\n"));
         assert_eq!(free, Some("198.18.0.0/30".parse().unwrap()));
-        let free = free_tunnel_net(&parse_ip_addr(IP_ADDR), &[]);
+        let free = free_tunnel_network(&parse_ip_addr(IP_ADDR), &[]);
         assert_eq!(free, Some("198.18.1.0/30".parse().unwrap()));
         let all = parse_ip_route("198.18.0.0/15 dev eth0\n");
-        assert_eq!(free_tunnel_net(&[], &all), None);
+        assert_eq!(free_tunnel_network(&[], &all), None);
     }
 
     #[test]
     fn this_machine_can_be_looked_at() {
-        // Needs iproute2 on Linux.
-        if let Ok((addresses, _)) = look(&mut crate::system::RealSystem) {
-            assert!(addresses.iter().any(|a| a.net.addr().is_loopback()));
+        if let Ok((addresses, _)) = read_network(&mut crate::system::RealSystem) {
+            assert!(addresses.iter().any(|a| a.network.addr().is_loopback()));
         }
     }
 }

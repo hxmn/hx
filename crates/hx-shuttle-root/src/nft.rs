@@ -7,12 +7,8 @@ use crate::policy::Openings;
 
 pub const TABLE: &str = "hx_shuttle";
 
-/// Replaces the table in one transaction, for `nft -f -`. There is no moment
-/// without rules.
-///
-/// The verdicts fall in `postrouting`, which every packet passes on its way
-/// out, sent or forwarded. Only there is the interface final: the `dns`
-/// chain changes the target of a query after its route was chosen.
+/// The input for `nft -f -` that replaces the table.
+// The interface is final only in postrouting: docs/adrs/0009-shuttle-tunnel-and-lock.md
 pub fn rules(openings: &Openings, tun: &str, resolver: Ipv4Addr) -> String {
     let server = format!("{} . {}", openings.server.ip(), openings.server.port());
     let fast_path = openings.fast_path;
@@ -55,7 +51,7 @@ table inet {TABLE} {{
     )
 }
 
-/// nft refuses an empty list of elements, so an empty set is only declared.
+// nft refuses an empty list of elements: docs/specs/linux.md
 fn set(name: &str, kind: &str, ranges: bool, entries: &[impl Display]) -> String {
     let flags = if ranges { " flags interval;" } else { "" };
     let elements = if entries.is_empty() {
@@ -70,15 +66,15 @@ fn set(name: &str, kind: &str, ranges: bool, entries: &[impl Display]) -> String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::policy::samples::{nets, policy};
+    use crate::policy::samples::{networks, policy};
 
     fn text(lan: bool) -> String {
-        let openings = Openings::new(&policy(lan, &[]), &nets(&["192.168.1.62/24"]));
+        let openings = Openings::new(&policy(lan, &[]), &networks(&["192.168.1.62/24"]));
         rules(&openings, "hxtun0", "198.18.0.2".parse().unwrap())
     }
 
     #[test]
-    fn locked_down() {
+    fn without_openings_only_the_server_is_reachable() {
         let expected = "\
 table inet hx_shuttle
 delete table inet hx_shuttle
@@ -111,7 +107,7 @@ table inet hx_shuttle {
 
     #[test]
     fn the_fast_path_opens_one_port_of_the_server() {
-        let mut openings = Openings::new(&policy(false, &[]), &nets(&["192.168.1.62/24"]));
+        let mut openings = Openings::new(&policy(false, &[]), &networks(&["192.168.1.62/24"]));
         openings.fast_path = Some(60001);
         let text = rules(&openings, "hxtun0", "198.18.0.2".parse().unwrap());
         assert!(text.contains(

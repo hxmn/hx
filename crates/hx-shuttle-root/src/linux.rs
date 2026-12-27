@@ -7,8 +7,8 @@ use crate::nft;
 use crate::policy::Openings;
 use crate::system::System;
 
-const INTERFACES: &str = "/sys/class/net";
-const SETTINGS: &str = "/proc/sys/net/ipv4/conf";
+const INTERFACES_DIR: &str = "/sys/class/net";
+const SETTINGS_DIR: &str = "/proc/sys/net/ipv4/conf";
 
 pub fn load_filter(
     system: &mut dyn System,
@@ -21,21 +21,19 @@ pub fn load_filter(
 }
 
 /// The filter as the kernel holds it.
-pub fn filter_text(system: &mut dyn System) -> Result<String, String> {
+pub fn read_filter(system: &mut dyn System) -> Result<String, String> {
     let args = ["list", "table", "inet", nft::TABLE];
     system.run("nft", &args, "").map(|output| output.stdout)
 }
 
-/// The commands that lead all traffic into the tunnel. The routes are more
-/// specific than the default route, which stays as it is.
+/// The commands that lead all traffic into the tunnel.
 pub fn route_commands(tun: &str) -> Vec<String> {
     let v4 = ["0.0.0.0/1", "128.0.0.0/1"].map(|net| format!("ip route add {net} dev {tun}"));
     let v6 = ["::/1", "8000::/1"].map(|net| format!("ip -6 route add {net} dev {tun}"));
     v4.into_iter().chain(v6).collect()
 }
 
-/// The commands that point systemd-resolved at the tunnel. Without it, the
-/// `dns` chain of the filter does the whole job.
+/// The commands that point systemd-resolved at the tunnel, where it runs.
 pub fn dns_commands(tun: &str, resolver: Ipv4Addr) -> Vec<String> {
     vec![
         format!("resolvectl dns {tun} {resolver}"),
@@ -47,24 +45,22 @@ pub fn dns_commands(tun: &str, resolver: Ipv4Addr) -> Vec<String> {
 }
 
 pub fn uses_resolved(system: &mut dyn System) -> bool {
-    system.has("resolvectl") && system.run("resolvectl", &["status"], "").is_ok()
+    system.has_tool("resolvectl") && system.run("resolvectl", &["status"], "").is_ok()
 }
 
-/// The settings that would drop the answers of the SSH server. Its socket is
-/// bound to the physical interface while the routes point into the tunnel,
-/// and a strict reverse path filter takes the answers for forged ones.
-/// Returns what to change, with the present values.
-pub fn strict_rp_filters(system: &dyn System) -> Vec<Change> {
+/// The reverse path filters that would drop the answers of the SSH server,
+/// with their present values.
+pub fn read_strict_filters(system: &dyn System) -> Vec<Change> {
     let value = |name: &str| {
         let text = system.read(&rp_filter_path(name)).unwrap_or_default();
         text.trim().to_string()
     };
-    // The higher one of "all" and the interface counts: 1 is strict, 2 loose.
+    // The higher value of "all" and the interface counts: docs/specs/linux.md
     let all = value("all");
     if all == "2" {
         return Vec::new();
     }
-    let mut interfaces = system.list(INTERFACES);
+    let mut interfaces = system.list(INTERFACES_DIR);
     interfaces.sort_unstable();
     interfaces
         .into_iter()
@@ -89,22 +85,22 @@ fn write_setting(system: &mut dyn System, interface: &str, value: &str) -> Resul
 }
 
 fn rp_filter_path(interface: &str) -> String {
-    format!("{SETTINGS}/{interface}/rp_filter")
+    format!("{SETTINGS_DIR}/{interface}/rp_filter")
 }
 
 pub fn undo(system: &mut dyn System, change: &Change) -> Result<(), String> {
     match change {
         Change::Filter => {
-            // Naming the table first makes this succeed without it.
+            // Deleting a table that does not exist fails: docs/specs/linux.md
             let table = nft::TABLE;
             let input = format!("table inet {table}\ndelete table inet {table}\n");
             system.run("nft", &["-f", "-"], &input).map(|_| ())
         }
-        // The routes and the settings of systemd-resolved go with it.
-        Change::Tunnel(tun) if system.list(INTERFACES).contains(tun) => {
+        // Routes and DNS settings disappear with the device: docs/specs/linux.md
+        Change::Tunnel(tun) if system.list(INTERFACES_DIR).contains(tun) => {
             system.run("ip", &["link", "del", tun], "").map(|_| ())
         }
-        Change::RpFilter { interface, was } if system.list(INTERFACES).contains(interface) => {
+        Change::RpFilter { interface, was } if system.list(INTERFACES_DIR).contains(interface) => {
             write_setting(system, interface, was)
         }
         _ => Ok(()),
@@ -125,7 +121,7 @@ mod tests {
             if *name != "all" {
                 system
                     .files
-                    .insert(format!("{INTERFACES}/{name}/type"), "1\n".into());
+                    .insert(format!("{INTERFACES_DIR}/{name}/type"), "1\n".into());
             }
         }
         system
@@ -147,11 +143,11 @@ mod tests {
             ("wlan0", "2"),
             ("eth1", "0"),
         ]);
-        assert_eq!(strict_rp_filters(&system), [change("eth0", "1")]);
+        assert_eq!(read_strict_filters(&system), [change("eth0", "1")]);
         let system = settings(&[("all", "1"), ("eth0", "0"), ("wlan0", "2")]);
-        assert_eq!(strict_rp_filters(&system), [change("eth0", "0")]);
+        assert_eq!(read_strict_filters(&system), [change("eth0", "0")]);
         let system = settings(&[("all", "2"), ("eth0", "1")]);
-        assert!(strict_rp_filters(&system).is_empty());
+        assert!(read_strict_filters(&system).is_empty());
     }
 
     #[test]

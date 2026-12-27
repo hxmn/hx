@@ -168,7 +168,7 @@ fn word_after(text: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hx_shuttle_root::journal::State;
+    use hx_shuttle_root::journal::LockState;
 
     fn check(connection: Option<&str>, lan: bool) -> Result<(), CutSession> {
         let policy = Policy {
@@ -225,7 +225,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let journal = Journal::new(tmp.path());
         assert_eq!(previous(&journal, "me@vps").unwrap(), Previous::Nothing);
-        let mut state = State {
+        let mut state = LockState {
             host: "me@vps".into(),
             server: "203.0.113.1:22".parse().unwrap(),
             pid: std::process::id() as i32,
