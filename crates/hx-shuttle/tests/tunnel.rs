@@ -75,7 +75,7 @@ impl Device for Wire {
 
 struct Machine {
     stack: Stack,
-    out: mpsc::Receiver<Vec<u8>>,
+    packets: mpsc::Receiver<Vec<u8>>,
     link: watch::Sender<Option<Mux>>,
     counters: Arc<Counters>,
     wire: Wire,
@@ -95,7 +95,7 @@ impl Machine {
 
     fn with_link(hx: DuplexStream) -> Self {
         let (link, receiver) = watch::channel(Some(mux::client(hx)));
-        let (sender, out) = mpsc::channel(1024);
+        let (sender, packets) = mpsc::channel(1024);
         let counters = Arc::new(Counters::default());
         let ssh = "203.0.113.1:22".parse().unwrap();
         let stack = Stack::new(ssh, receiver, sender, Arc::clone(&counters));
@@ -109,7 +109,7 @@ impl Machine {
             .unwrap();
         Self {
             stack,
-            out,
+            packets,
             link,
             counters,
             wire,
@@ -166,10 +166,10 @@ impl Machine {
                 if done(self) {
                     return;
                 }
-                let next = tokio::time::timeout(Duration::from_millis(5), self.out.recv());
+                let next = tokio::time::timeout(Duration::from_millis(5), self.packets.recv());
                 if let Ok(Some(packet)) = next.await {
                     self.wire.to_program.push_back(packet);
-                    while let Ok(packet) = self.out.try_recv() {
+                    while let Ok(packet) = self.packets.try_recv() {
                         self.wire.to_program.push_back(packet);
                     }
                 }
@@ -185,21 +185,21 @@ impl Machine {
             .await;
     }
 
-    async fn exchange(&mut self, handle: SocketHandle, data: &[u8]) -> Vec<u8> {
+    async fn exchange(&mut self, handle: SocketHandle, bytes: &[u8]) -> Vec<u8> {
         let (mut sent, mut received) = (0, Vec::new());
         self.until(|machine| {
             let socket = machine.socket(handle);
-            if sent < data.len() && socket.can_send() {
-                sent += socket.send_slice(&data[sent..]).unwrap();
-                if sent == data.len() {
+            if sent < bytes.len() && socket.can_send() {
+                sent += socket.send_slice(&bytes[sent..]).unwrap();
+                if sent == bytes.len() {
                     socket.close();
                 }
             }
             while socket.can_recv() {
-                let more = socket.recv(|bytes| (bytes.len(), bytes.to_vec())).unwrap();
+                let more = socket.recv(|chunk| (chunk.len(), chunk.to_vec())).unwrap();
                 received.extend_from_slice(&more);
             }
-            sent == data.len() && !socket.may_recv() && socket.state() != State::SynSent
+            sent == bytes.len() && !socket.may_recv() && socket.state() != State::SynSent
         })
         .await;
         received
@@ -220,9 +220,9 @@ async fn echo(listener: TcpListener) {
     loop {
         let (mut socket, _) = listener.accept().await.unwrap();
         tokio::spawn(async move {
-            let mut data = Vec::new();
-            socket.read_to_end(&mut data).await.unwrap();
-            socket.write_all(&data).await.unwrap();
+            let mut bytes = Vec::new();
+            socket.read_to_end(&mut bytes).await.unwrap();
+            socket.write_all(&bytes).await.unwrap();
         });
     }
 }
@@ -233,15 +233,15 @@ async fn data_and_half_closed_connections_get_through() {
         let (listener, target) = listener().await;
         tokio::spawn(echo(listener));
         let mut machine = Machine::over(via, closed_address()).await;
-        let data: Vec<u8> = (0..3_000_000_u32).map(|n| (n % 251) as u8).collect();
+        let bytes: Vec<u8> = (0..3_000_000_u32).map(|n| (n % 251) as u8).collect();
         let handle = machine.connect(target, 40000);
-        let answer = machine.exchange(handle, &data).await;
-        assert!(answer == data, "{} of {} bytes", answer.len(), data.len());
+        let answer = machine.exchange(handle, &bytes).await;
+        assert!(answer == bytes, "{} of {} bytes", answer.len(), bytes.len());
         let count = |counter: &std::sync::atomic::AtomicU64| {
             counter.load(std::sync::atomic::Ordering::Relaxed) as usize
         };
-        assert_eq!(count(&machine.counters.up), data.len());
-        assert_eq!(count(&machine.counters.down), data.len());
+        assert_eq!(count(&machine.counters.up), bytes.len());
+        assert_eq!(count(&machine.counters.down), bytes.len());
         let shown = machine.counters.activity.snapshot().connections;
         assert_eq!(shown.len(), 1);
         assert_eq!((shown[0].target, shown[0].port), (target, 40000));
@@ -364,7 +364,7 @@ async fn dns_to_any_address_is_answered_by_the_servers_resolver() {
             machine
                 .stack
                 .on_packet(&reply::udp_packet(program, asked, b"id query"));
-            let packet = tokio::time::timeout(LIMIT, machine.out.recv())
+            let packet = tokio::time::timeout(LIMIT, machine.packets.recv())
                 .await
                 .unwrap()
                 .unwrap();
@@ -399,7 +399,7 @@ async fn a_name_is_known_when_the_program_gets_its_address() {
     machine
         .stack
         .on_packet(&reply::udp_packet(program, asked, query));
-    tokio::time::timeout(LIMIT, machine.out.recv())
+    tokio::time::timeout(LIMIT, machine.packets.recv())
         .await
         .unwrap()
         .unwrap();

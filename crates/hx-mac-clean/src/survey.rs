@@ -64,8 +64,8 @@ fn disk_usage(metadata: &fs::Metadata) -> u64 {
 }
 
 #[cfg(not(unix))]
-fn disk_usage(meta: &fs::Metadata) -> u64 {
-    meta.len()
+fn disk_usage(metadata: &fs::Metadata) -> u64 {
+    metadata.len()
 }
 
 /// True when `last_modified` is at least `min_age` before `now`. An unknown time and

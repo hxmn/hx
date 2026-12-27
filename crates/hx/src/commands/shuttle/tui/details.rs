@@ -71,22 +71,29 @@ impl Details {
             header.extend(["address", "from port"].map(String::from));
             widths.extend([Constraint::Length(15), Constraint::Length(9)]);
         }
-        let rows = self.connections.iter().take(shown).map(|(info, rate)| {
-            let name = info.name.clone().unwrap_or(info.target.ip().to_string());
-            let mut cells = vec![
-                Cell::from(format!(" {name}:{}", info.target.port())),
-                info.via.to_string().into(),
-                state_cell(info),
-                format!("{}/s", format_size(*rate)).into(),
-                format_size(info.down).into(),
-                format_size(info.up).into(),
-            ];
-            if wide {
-                cells.push(info.target.ip().to_string().into());
-                cells.push(info.port.to_string().into());
-            }
-            Row::new(cells)
-        });
+        let rows = self
+            .connections
+            .iter()
+            .take(shown)
+            .map(|(connection, rate)| {
+                let name = connection
+                    .name
+                    .clone()
+                    .unwrap_or(connection.target.ip().to_string());
+                let mut cells = vec![
+                    Cell::from(format!(" {name}:{}", connection.target.port())),
+                    connection.via.to_string().into(),
+                    state_cell(connection),
+                    format!("{}/s", format_size(*rate)).into(),
+                    format_size(connection.down).into(),
+                    format_size(connection.up).into(),
+                ];
+                if wide {
+                    cells.push(connection.target.ip().to_string().into());
+                    cells.push(connection.port.to_string().into());
+                }
+                Row::new(cells)
+            });
         frame.render_widget(table(rows, widths, header), area);
     }
 
@@ -121,9 +128,9 @@ fn table<'a>(
     Table::new(rows, widths).header(header)
 }
 
-fn state_cell(info: &ConnectionSnapshot) -> Cell<'static> {
-    match info.state {
-        ConnectionState::Open => clock(info.age).into(),
+fn state_cell(connection: &ConnectionSnapshot) -> Cell<'static> {
+    match connection.state {
+        ConnectionState::Open => clock(connection.age).into(),
         ConnectionState::Connecting => Cell::from("connecting").yellow(),
         ConnectionState::Refused => Cell::from("refused").red(),
         ConnectionState::Unreachable => Cell::from("unreachable").red(),
@@ -219,7 +226,7 @@ mod tests {
     fn the_busiest_connection_comes_first_then_the_newest() {
         let ids = |details: &Details| -> Vec<u64> {
             let connections = details.connections.iter();
-            connections.map(|(info, _)| info.id).collect()
+            connections.map(|(connection, _)| connection.id).collect()
         };
         let mut details = details();
         assert_eq!(ids(&details), [1, 3, 2]);

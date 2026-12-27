@@ -632,12 +632,12 @@ fn json_requires_mode_flag() {
 }
 
 #[cfg(unix)]
-fn with_read_only(dir: &Path, f: impl FnOnce()) -> bool {
+fn with_read_only(dir: &Path, action: impl FnOnce()) -> bool {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o555)).unwrap();
     let enforced = fs::write(dir.join("probe"), b"").is_err();
     if enforced {
-        f();
+        action();
     }
     fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
     enforced

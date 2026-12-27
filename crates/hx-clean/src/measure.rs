@@ -38,8 +38,8 @@ fn disk_usage(metadata: &fs::Metadata) -> u64 {
 }
 
 #[cfg(not(unix))]
-fn disk_usage(meta: &fs::Metadata) -> u64 {
-    meta.len()
+fn disk_usage(metadata: &fs::Metadata) -> u64 {
+    metadata.len()
 }
 
 /// Sets `size_bytes` on every artifact.

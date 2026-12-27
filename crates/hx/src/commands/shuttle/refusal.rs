@@ -1,7 +1,7 @@
 use hx_shuttle::preflight::CutSession;
 use hx_shuttle::ssh::Destination;
 
-const PROXY_PORT: &str = "127.0.0.1:1080";
+const PROXY_ADDRESS: &str = "127.0.0.1:1080";
 
 /// `args` are the arguments hx was started with, without its own name.
 pub fn refusal_text(cut: &CutSession, args: &[String], destination: &Destination) -> String {
@@ -24,8 +24,8 @@ pub fn refusal_text(cut: &CutSession, args: &[String], destination: &Destination
          Nothing was changed. No flag can keep this session: only clients on a private IPv4\n\
          network that this machine is directly connected to can stay connected.\n\n\
          Safe in this session, a proxy without the lock:\n\n    \
-         ssh -N -D {PROXY_PORT} {port}{target}\n\n\
-         Only programs that use the SOCKS proxy {PROXY_PORT} go through the server. Everything\n\
+         ssh -N -D {PROXY_ADDRESS} {port}{target}\n\n\
+         Only programs that use the SOCKS proxy {PROXY_ADDRESS} go through the server. Everything\n\
          else still goes out directly.\n\n\
          For the lock, run this in a terminal on the machine's own screen. SSH from {client}\n\
          does not work while it runs:\n\n    \
