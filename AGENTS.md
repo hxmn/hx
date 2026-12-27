@@ -63,6 +63,7 @@ docs/CONVENTIONS.md naming and comments in Rust code
 docs/TERMS.md       the words hx uses, one for each thing
 docs/adrs/          architecture decision records
 docs/plans/         plans and handoffs, one per user story
+docs/scenarios/     what the end-to-end tests cover, one file per command
 docs/specs/         facts about git, ssh, macOS and Linux; formats and protocols
 CHANGELOG.md        Keep a Changelog; embedded in the binary
 LICENSE-MIT, LICENSE-APACHE   dual license (MIT OR Apache-2.0)
@@ -127,7 +128,8 @@ Every command must keep these; `hx --agents-help` promises them to users.
 3. For a new command: a new `crates/hx-<command>` crate, a
    `crates/hx/src/commands/<command>/` module, a `Topic` in
    `meta/agents_help.rs`, and a config section if it is configurable.
-4. Write an ADR in `docs/adrs/` for any decision with real alternatives, and
+4. Add the end-to-end tests to `docs/scenarios/<command>.md`.
+5. Write an ADR in `docs/adrs/` for any decision with real alternatives, and
    a plan in `docs/plans/` for a new user story.
 
 ## Testing
