@@ -6,20 +6,15 @@ use std::path::{Path, PathBuf};
 
 use crate::bundle_id::vendor_of;
 
-/// An app is found at most this many levels below an app directory:
-/// `/Applications/Utilities/Vendor/Suite/Tool.app` is at level four.
-const OUTER_DEPTH: usize = 4;
-/// A bundle nested in an app is found at most this many levels below the
-/// app: `Editor.app/Contents/Library/LoginItems/Helper.app` is at level four.
-const INNER_DEPTH: usize = 4;
-/// Nested bundles that have an identifier of their own.
+const MAX_APP_DEPTH: usize = 4;
+const MAX_NESTED_DEPTH: usize = 4;
 const NESTED_EXTENSIONS: &[&str] = &["app", "appex", "xpc"];
 
 /// The vendors of every bundle identifier that was found.
 #[derive(Debug, Clone, Default)]
 pub struct InstalledApps {
     vendors: HashSet<String>,
-    bundles: usize,
+    bundle_count: usize,
 }
 
 impl InstalledApps {
@@ -37,7 +32,7 @@ impl InstalledApps {
 
     fn add(&mut self, id: &str) {
         self.vendors.insert(vendor_of(id));
-        self.bundles += 1;
+        self.bundle_count += 1;
     }
 
     /// `vendor` must be in lower case, as [`crate::BundleId::vendor`] is.
@@ -46,44 +41,43 @@ impl InstalledApps {
     }
 
     /// How many bundles with an identifier were found.
-    pub fn bundles(&self) -> usize {
-        self.bundles
+    pub fn bundle_count(&self) -> usize {
+        self.bundle_count
     }
 
     pub fn is_empty(&self) -> bool {
-        self.bundles == 0
+        self.bundle_count == 0
     }
 }
 
 /// Reads the identifier of every app under `dirs`, and of the helper apps,
 /// extensions and services nested in those apps. Directories that are
 /// missing or unreadable are passed over.
-pub fn discover_apps(dirs: &[PathBuf]) -> InstalledApps {
+pub fn find_apps(dirs: &[PathBuf]) -> InstalledApps {
     let mut apps = InstalledApps::default();
     for dir in dirs {
-        walk_outer(dir, OUTER_DEPTH, &mut apps);
+        walk_app_dir(dir, MAX_APP_DEPTH, &mut apps);
     }
     apps
 }
 
-fn walk_outer(dir: &Path, levels: usize, apps: &mut InstalledApps) {
+fn walk_app_dir(dir: &Path, levels: usize, apps: &mut InstalledApps) {
     let Ok(read) = fs::read_dir(dir) else { return };
     for entry in read.flatten() {
         let path = entry.path();
         if has_extension(&path, &["app"]) {
-            // `Path::is_dir` follows symlinks on purpose: an app that is a
-            // symlink (Safari on recent macOS) is still installed.
+            // Follows symlinks, because Safari is one: docs/specs/macos.md
             if path.is_dir() {
-                record(&path, apps);
-                walk_inner(&path, INNER_DEPTH, apps);
+                record_bundle(&path, apps);
+                walk_bundle(&path, MAX_NESTED_DEPTH, apps);
             }
         } else if levels > 1 && is_real_dir(&entry) {
-            walk_outer(&path, levels - 1, apps);
+            walk_app_dir(&path, levels - 1, apps);
         }
     }
 }
 
-fn walk_inner(dir: &Path, levels: usize, apps: &mut InstalledApps) {
+fn walk_bundle(dir: &Path, levels: usize, apps: &mut InstalledApps) {
     let Ok(read) = fs::read_dir(dir) else { return };
     for entry in read.flatten() {
         if !is_real_dir(&entry) {
@@ -91,15 +85,14 @@ fn walk_inner(dir: &Path, levels: usize, apps: &mut InstalledApps) {
         }
         let path = entry.path();
         if has_extension(&path, NESTED_EXTENSIONS) {
-            record(&path, apps);
+            record_bundle(&path, apps);
         }
         if levels > 1 {
-            walk_inner(&path, levels - 1, apps);
+            walk_bundle(&path, levels - 1, apps);
         }
     }
 }
 
-/// True for a directory that is not a symlink.
 fn is_real_dir(entry: &fs::DirEntry) -> bool {
     entry.file_type().map(|t| t.is_dir()).unwrap_or(false)
 }
@@ -110,16 +103,14 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
         .is_some_and(|e| extensions.iter().any(|x| x.eq_ignore_ascii_case(e)))
 }
 
-fn record(bundle: &Path, apps: &mut InstalledApps) {
-    if let Some(id) = bundle_identifier(bundle) {
+fn record_bundle(bundle: &Path, apps: &mut InstalledApps) {
+    if let Some(id) = read_bundle_id(bundle) {
         apps.add(&id);
     }
 }
 
-/// `CFBundleIdentifier` from the bundle's `Info.plist`, which is XML or
-/// binary. macOS bundles keep the file in `Contents`; bundles in the iOS
-/// layout keep it at the top.
-fn bundle_identifier(bundle: &Path) -> Option<String> {
+// macOS and iOS layouts keep the file in different places: docs/specs/macos.md
+fn read_bundle_id(bundle: &Path) -> Option<String> {
     ["Contents/Info.plist", "Info.plist"]
         .iter()
         .find_map(|relative| {
@@ -164,8 +155,8 @@ pub(crate) mod tests {
         let apps_dir = tmp.path().join("Applications");
         make_app(&apps_dir, "Editor.app", "com.Example.Editor");
         make_app(&apps_dir.join("Utilities"), "Tool.app", "org.tools.tool");
-        let apps = discover_apps(&[apps_dir]);
-        assert_eq!(apps.bundles(), 2);
+        let apps = find_apps(&[apps_dir]);
+        assert_eq!(apps.bundle_count(), 2);
         assert!(apps.has_vendor("com.example"));
         assert!(apps.has_vendor("org.tools"));
         assert!(!apps.has_vendor("com.other"));
@@ -178,7 +169,7 @@ pub(crate) mod tests {
         let apps_dir = tmp.path().join("Applications");
         make_app(&apps_dir.join("a/b/c"), "Deep.app", "com.deep.app");
         make_app(&apps_dir.join("a/b/c/d"), "TooDeep.app", "com.toodeep.app");
-        let apps = discover_apps(&[apps_dir]);
+        let apps = find_apps(&[apps_dir]);
         assert!(apps.has_vendor("com.deep"));
         assert!(!apps.has_vendor("com.toodeep"));
     }
@@ -204,7 +195,6 @@ pub(crate) mod tests {
             &app.join("Contents/Library/LoginItems/Helper.app/Contents/Info.plist"),
             "io.helper.login",
         );
-        // Too deep, and a framework is not a nested bundle we read.
         write_info(
             &app.join("Contents/a/b/c/d/Far.app/Contents/Info.plist"),
             "com.far.app",
@@ -213,7 +203,7 @@ pub(crate) mod tests {
             &app.join("Contents/Frameworks/Kit.framework/Resources/Info.plist"),
             "org.kit.framework",
         );
-        let apps = discover_apps(&[apps_dir]);
+        let apps = find_apps(&[apps_dir]);
         for vendor in [
             "com.suite",
             "com.electron",
@@ -225,7 +215,7 @@ pub(crate) mod tests {
         }
         assert!(!apps.has_vendor("com.far"));
         assert!(!apps.has_vendor("org.kit"));
-        assert_eq!(apps.bundles(), 5);
+        assert_eq!(apps.bundle_count(), 5);
     }
 
     #[test]
@@ -244,26 +234,23 @@ pub(crate) mod tests {
             .to_file_binary(binary.join("Info.plist"))
             .unwrap();
 
-        // An iOS app: the outer bundle has no Info.plist of its own.
         write_info(
             &apps_dir.join("Phone.app/Wrapper/Phone.app/Info.plist"),
             "com.phone.app",
         );
 
-        let apps = discover_apps(&[apps_dir]);
+        let apps = find_apps(&[apps_dir]);
         assert!(apps.has_vendor("com.binary"));
         assert!(apps.has_vendor("com.phone"));
-        assert_eq!(apps.bundles(), 2);
+        assert_eq!(apps.bundle_count(), 2);
     }
 
     #[test]
     fn passes_over_what_it_cannot_use() {
         let tmp = tempfile::tempdir().unwrap();
         let apps_dir = tmp.path().join("Applications");
-        // Not a bundle: a plain file with the right extension.
         fs::create_dir_all(&apps_dir).unwrap();
         fs::write(apps_dir.join("File.app"), b"x").unwrap();
-        // No Info.plist, a broken one, and one without an identifier.
         fs::create_dir_all(apps_dir.join("Empty.app/Contents")).unwrap();
         fs::create_dir_all(apps_dir.join("Broken.app/Contents")).unwrap();
         fs::write(
@@ -277,9 +264,9 @@ pub(crate) mod tests {
             "<plist version=\"1.0\"><dict><key>CFBundleName</key><string>x</string></dict></plist>",
         )
         .unwrap();
-        let apps = discover_apps(&[apps_dir, tmp.path().join("missing")]);
+        let apps = find_apps(&[apps_dir, tmp.path().join("missing")]);
         assert!(apps.is_empty());
-        assert_eq!(apps.bundles(), 0);
+        assert_eq!(apps.bundle_count(), 0);
     }
 
     #[cfg(unix)]
@@ -294,7 +281,7 @@ pub(crate) mod tests {
         std::os::unix::fs::symlink(elsewhere.join("Linked.app"), apps_dir.join("Linked.app"))
             .unwrap();
         std::os::unix::fs::symlink(elsewhere.join("folder"), apps_dir.join("folder")).unwrap();
-        let apps = discover_apps(&[apps_dir]);
+        let apps = find_apps(&[apps_dir]);
         assert!(apps.has_vendor("com.linked"));
         assert!(!apps.has_vendor("com.hidden"));
     }
@@ -302,7 +289,7 @@ pub(crate) mod tests {
     #[test]
     fn from_ids_builds_the_same_set() {
         let apps = InstalledApps::from_ids(["com.example.Editor", "io.mpv"]);
-        assert_eq!(apps.bundles(), 2);
+        assert_eq!(apps.bundle_count(), 2);
         assert!(apps.has_vendor("com.example"));
         assert!(apps.has_vendor("io.mpv"));
         assert!(InstalledApps::from_ids(Vec::<String>::new()).is_empty());

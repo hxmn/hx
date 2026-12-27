@@ -1,10 +1,7 @@
-//! What happened to the listed items, and the `--json` report of
-//! `hx mac-clean` (plan US-02, section 4.7, schema version 1).
-
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use hx_mac_clean::{Item, Kind, ScanWarning};
+use hx_mac_clean::{Item, ItemKind, Warning};
 use serde::Serialize;
 
 /// What happened to one listed item.
@@ -94,12 +91,12 @@ pub struct ReportInput<'a> {
     pub home: &'a Path,
     pub app_dirs: &'a [PathBuf],
     pub apps_found: usize,
-    pub kinds: &'a [Kind],
+    pub kinds: &'a [ItemKind],
     pub leftovers_searched: bool,
     /// Sorted as listed; `outcomes[i]` belongs to `items[i]`.
     pub items: &'a [Item],
     pub outcomes: &'a [Outcome],
-    pub warnings: &'a [ScanWarning],
+    pub warnings: &'a [Warning],
     pub fresh_leftovers: usize,
     pub now: SystemTime,
 }
@@ -117,7 +114,7 @@ impl Report {
                     Outcome::Failed(message) => (Status::Failed, Some(message.clone())),
                 };
                 ItemEntry {
-                    path: text(&item.path),
+                    path: path_text(&item.path),
                     kind: item.kind.name(),
                     bundle_id: item.bundle_id.clone(),
                     size_bytes: item.size_bytes,
@@ -131,8 +128,8 @@ impl Report {
         Self {
             schema_version: 1,
             dry_run: input.dry_run,
-            home: text(input.home),
-            app_dirs: input.app_dirs.iter().map(|dir| text(dir)).collect(),
+            home: path_text(input.home),
+            app_dirs: input.app_dirs.iter().map(|dir| path_text(dir)).collect(),
             apps_found: input.apps_found,
             kinds: input.kinds.iter().map(|kind| kind.name()).collect(),
             leftovers_searched: input.leftovers_searched,
@@ -141,7 +138,7 @@ impl Report {
                 .warnings
                 .iter()
                 .map(|warning| WarningEntry {
-                    path: text(&warning.path),
+                    path: path_text(&warning.path),
                     message: warning.message.clone(),
                 })
                 .collect(),
@@ -150,7 +147,7 @@ impl Report {
     }
 }
 
-fn text(path: &Path) -> String {
+fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
@@ -160,7 +157,6 @@ fn unix_seconds(time: SystemTime) -> Option<u64> {
         .map(|d| d.as_secs())
 }
 
-/// Whole days; a time in the future counts as age zero.
 fn age_days(time: SystemTime, now: SystemTime) -> u64 {
     now.duration_since(time).unwrap_or(Duration::ZERO).as_secs() / 86_400
 }
@@ -172,7 +168,13 @@ mod tests {
 
     const DAY: Duration = Duration::from_secs(86_400);
 
-    fn item(path: &str, kind: Kind, id: Option<&str>, size: u64, age: Option<Duration>) -> Item {
+    fn item(
+        path: &str,
+        kind: ItemKind,
+        id: Option<&str>,
+        size: u64,
+        age: Option<Duration>,
+    ) -> Item {
         Item {
             path: PathBuf::from(path),
             kind,
@@ -189,9 +191,9 @@ mod tests {
     #[test]
     fn summary_counts_outcomes() {
         let items = [
-            item("/h/a", Kind::Cache, None, 300, None),
-            item("/h/b", Kind::Cache, None, 200, None),
-            item("/h/c", Kind::Cache, None, 100, None),
+            item("/h/a", ItemKind::Cache, None, 300, None),
+            item("/h/b", ItemKind::Cache, None, 200, None),
+            item("/h/c", ItemKind::Cache, None, 100, None),
         ];
         let outcomes = [
             Outcome::Deleted,
@@ -213,18 +215,18 @@ mod tests {
     }
 
     #[test]
-    fn report_serializes_expected_shape() {
+    fn the_report_has_the_documented_keys() {
         let items = [
             item(
                 "/Users/u/Library/Caches/Homebrew",
-                Kind::Cache,
+                ItemKind::Cache,
                 None,
                 300,
                 Some(371 * DAY),
             ),
             item(
                 "/Users/u/Library/Preferences/com.gone.Editor.plist",
-                Kind::Leftover,
+                ItemKind::Leftover,
                 Some("com.gone.Editor"),
                 200,
                 None,
@@ -234,7 +236,7 @@ mod tests {
             Outcome::Deleted,
             Outcome::Failed("Operation not permitted (os error 1)".into()),
         ];
-        let warnings = [ScanWarning {
+        let warnings = [Warning {
             path: PathBuf::from("/Users/u/Library/Containers/com.gone.Editor"),
             message: "unreadable entries: 2".into(),
         }];
@@ -246,7 +248,7 @@ mod tests {
                 PathBuf::from("/Users/u/Applications"),
             ],
             apps_found: 87,
-            kinds: &Kind::ALL,
+            kinds: &ItemKind::ALL,
             leftovers_searched: true,
             items: &items,
             outcomes: &outcomes,
@@ -306,14 +308,14 @@ mod tests {
     }
 
     #[test]
-    fn dry_run_report() {
-        let items = [item("/h/Library/Logs/x", Kind::Log, None, 1, Some(DAY))];
+    fn a_dry_run_reports_what_would_be_deleted() {
+        let items = [item("/h/Library/Logs/x", ItemKind::Log, None, 1, Some(DAY))];
         let report = Report::new(&ReportInput {
             dry_run: true,
             home: Path::new("/h"),
             app_dirs: &[],
             apps_found: 0,
-            kinds: &[Kind::Log],
+            kinds: &[ItemKind::Log],
             leftovers_searched: false,
             items: &items,
             outcomes: &[Outcome::WouldDelete],
@@ -326,7 +328,6 @@ mod tests {
         assert_eq!(value["kinds"], json!(["log"]));
         assert_eq!(value["leftovers_searched"], false);
         assert_eq!(value["items"][0]["status"], "would_delete");
-        // Modified after `now`: counts as age zero.
         assert_eq!(value["items"][0]["age_days"], 0);
         assert_eq!(value["summary"]["deleted"], 0);
     }

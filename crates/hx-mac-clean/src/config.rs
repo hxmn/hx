@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
-use crate::model::Kind;
+use crate::model::ItemKind;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,14 +33,13 @@ pub enum ConfigError {
 impl MacCleanConfig {
     /// The kinds that are searched when `--kind` is not given: all of them,
     /// in the order of [`Kind::ALL`], without those in `disable`. Also
-    /// checks `ignore` and `app_dirs`, so every mistake in the section is
-    /// reported before anything is scanned.
-    pub fn enabled_kinds(&self) -> Result<Vec<Kind>, ConfigError> {
+    /// checks `ignore` and `app_dirs`, so call it before anything is scanned.
+    pub fn enabled_kinds(&self) -> Result<Vec<ItemKind>, ConfigError> {
         let mut disabled = Vec::new();
         for name in &self.disable {
-            let kind = Kind::from_name(name).ok_or_else(|| ConfigError::UnknownKind {
+            let kind = ItemKind::from_name(name).ok_or_else(|| ConfigError::UnknownKind {
                 name: name.clone(),
-                valid: Kind::names(),
+                valid: ItemKind::names(),
             })?;
             disabled.push(kind);
         }
@@ -54,7 +53,7 @@ impl MacCleanConfig {
                 return Err(ConfigError::RelativeAppDir(dir.clone()));
             }
         }
-        Ok(Kind::ALL
+        Ok(ItemKind::ALL
             .into_iter()
             .filter(|kind| !disabled.contains(kind))
             .collect())
@@ -68,7 +67,7 @@ mod tests {
     #[test]
     fn default_config_enables_every_kind() {
         let config = MacCleanConfig::default();
-        assert_eq!(config.enabled_kinds().unwrap(), Kind::ALL);
+        assert_eq!(config.enabled_kinds().unwrap(), ItemKind::ALL);
     }
 
     #[test]
@@ -79,7 +78,7 @@ mod tests {
         let config: MacCleanConfig = toml::from_str(text).unwrap();
         assert_eq!(
             config.enabled_kinds().unwrap(),
-            [Kind::Leftover, Kind::Cache, Kind::Xcode]
+            [ItemKind::Leftover, ItemKind::Cache, ItemKind::Xcode]
         );
         assert_eq!(config.ignore, ["com.example.tool", "Homebrew"]);
         assert_eq!(

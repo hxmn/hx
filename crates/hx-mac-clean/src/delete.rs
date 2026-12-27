@@ -6,8 +6,6 @@ use std::path::{Path, PathBuf};
 
 use crate::locations::{LEFTOVER_LOCATIONS, STALE_LOCATIONS, is_protected};
 
-// Each message is complete in itself: no variant reports a source, so the
-// text is the same whether an error is printed alone or as part of a chain.
 #[derive(Debug, thiserror::Error)]
 pub enum DeleteError {
     #[error("{} is not an entry of a scanned directory below {}", path.display(), home.display())]
@@ -22,13 +20,11 @@ pub enum DeleteError {
 
 /// Deletes `path` for good: a file, or a directory with everything in it.
 ///
-/// The scan only offers entries of the known locations, but this function
-/// does not rely on that. It checks again that `path` lies directly inside
-/// one of the locations below `home`, that its name is neither protected nor
-/// hidden, and that it is not a symlink. `home` must be the path the items
-/// were found under.
+/// Refuses a path that is not directly inside one of the locations below
+/// `home`, that has a protected or hidden name, or that is a symlink. `home`
+/// must be the path the items were found under.
 pub fn delete(home: &Path, path: &Path) -> Result<(), DeleteError> {
-    let name = location_entry_name(home, path).ok_or_else(|| DeleteError::OutsideLocations {
+    let name = entry_name(home, path).ok_or_else(|| DeleteError::OutsideLocations {
         path: path.to_path_buf(),
         home: home.to_path_buf(),
     })?;
@@ -40,17 +36,13 @@ pub fn delete(home: &Path, path: &Path) -> Result<(), DeleteError> {
         return Err(DeleteError::Symlink(path.to_path_buf()));
     }
     if meta.is_dir() {
-        // Symlinks inside the directory are removed, not followed.
         fs::remove_dir_all(path).map_err(DeleteError::Io)
     } else {
         fs::remove_file(path).map_err(DeleteError::Io)
     }
 }
 
-/// The file name of `path`, when `path` is `<home>/<location>/<name>` for one
-/// of the locations. Paths are compared component by component, so a path
-/// with `..` in it never qualifies.
-fn location_entry_name(home: &Path, path: &Path) -> Option<String> {
+fn entry_name(home: &Path, path: &Path) -> Option<String> {
     let parent = path.parent()?;
     let name = path.file_name()?;
     let leftover = LEFTOVER_LOCATIONS.iter().map(|location| location.dir);
@@ -114,20 +106,15 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         fs::create_dir_all(other.path().join("Library/Caches/x")).unwrap();
         for path in [
-            // The home directory, a location itself, and their parents.
             h.to_path_buf(),
             h.join("Library"),
             h.join("Library/Caches"),
             h.join("Downloads"),
-            // Not a location.
             h.join("Documents/work"),
             h.join("Library/Mail/V10"),
-            // Deeper than an entry.
             h.join("Library/Application Support/com.gone.editor/deep"),
-            // Looks like an entry, but reaches it through `..`.
             h.join("Library/Caches/../Caches/Homebrew"),
             h.join("Library/Caches/Homebrew/.."),
-            // An entry of a location below another home directory.
             other.path().join("Library/Caches/x"),
         ] {
             let err = delete(h, &path).unwrap_err();
@@ -169,7 +156,6 @@ mod tests {
         let tmp = home();
         let err = delete(tmp.path(), &tmp.path().join("Library/Logs/gone")).unwrap_err();
         assert!(matches!(err, DeleteError::Io(_)), "{err:?}");
-        // The reason is part of the message, once.
         let message = err.to_string();
         assert_eq!(message.matches("(os error").count(), 1, "{message}");
         assert!(std::error::Error::source(&err).is_none());

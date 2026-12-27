@@ -113,13 +113,12 @@ mod tests {
     }
 
     #[test]
-    fn vendor_of_any_identifier() {
+    fn any_identifier_has_a_vendor() {
         assert_eq!(vendor_of("com.Example.Editor"), "com.example");
         assert_eq!(vendor_of("com.example.editor.helper"), "com.example");
         assert_eq!(vendor_of("io.mpv"), "io.mpv");
         assert_eq!(vendor_of("Standalone"), "standalone");
         assert_eq!(vendor_of(""), "");
-        // A parsed identifier and `vendor_of` agree.
         let id = BundleId::parse("org.Mozilla.firefox").unwrap();
         assert_eq!(id.vendor(), vendor_of(id.as_str()));
     }

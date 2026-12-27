@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn mac_clean_section_lists_every_kind_and_location() {
-        for kind in hx_mac_clean::Kind::ALL {
+        for kind in hx_mac_clean::ItemKind::ALL {
             let name = format!("`{}`", kind.name());
             assert!(
                 MAC_CLEAN.contains(&name),

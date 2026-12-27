@@ -1,4 +1,5 @@
-//! `hx mac-clean`: the pipeline of plan US-02, section 4.2.
+//! `hx mac-clean`: lists leftovers and stale files and deletes the confirmed
+//! ones.
 
 mod dirs;
 mod render;
@@ -11,7 +12,7 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
-use hx_mac_clean::{Kind, Scan, ScanOptions, discover_apps, scan};
+use hx_mac_clean::{ItemKind, Scan, ScanOptions, find_apps, scan};
 
 use crate::cli::{MacCleanArgs, usage_error};
 use crate::config::Config;
@@ -19,10 +20,9 @@ use crate::ui::mode::{Mode, all_terminals, resolve_mode};
 use crate::ui::progress::spinner;
 use crate::ui::prompt::{self, Selection, TerminalPrompter, Wording};
 use crate::ui::text::{RenderContext, plural};
-use dirs::{DirInputs, Dirs};
+use dirs::{DirInputs, MacCleanDirs};
 use report::{Outcome, Report, ReportInput};
 
-/// The words of the questions `hx mac-clean` asks.
 const WORDING: Wording = Wording {
     verb: "Delete",
     one: "item",
@@ -33,23 +33,18 @@ const WORDING: Wording = Wording {
 pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     let mode = resolve_mode(args.dry_run, args.yes, args.json, all_terminals())
         .unwrap_or_else(|message| usage_error(message));
-    let Dirs {
-        home,
-        apps: app_dirs,
-    } = dirs::resolve(DirInputs {
+    let MacCleanDirs { home, app_dirs } = dirs::resolve_dirs(DirInputs {
         is_macos: cfg!(target_os = "macos"),
         home: args.home.as_deref(),
-        apps: &args.apps,
+        app_dirs: &args.app_dirs,
         env_home: std::env::var_os("HOME").map(PathBuf::from),
         config_app_dirs: &config.mac_clean.app_dirs,
     })
     .unwrap_or_else(|message| usage_error(message));
-    // With --json, stdout carries only the report and stderr only fatal
-    // errors.
     let human = !args.json;
     let show_progress = human && io::stderr().is_terminal();
 
-    let kinds = effective_kinds(&args.kinds, config.mac_clean.enabled_kinds()?);
+    let kinds = searched_kinds(&args.kinds, config.mac_clean.enabled_kinds()?);
     let home =
         fs::canonicalize(&home).with_context(|| format!("cannot scan {}", home.display()))?;
     if !home.join("Library").is_dir() {
@@ -58,15 +53,14 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
             home.display()
         );
     }
-    // Directories named with --apps must exist: a mistyped one would make
-    // installed apps look uninstalled.
-    for dir in &args.apps {
+    // A mistyped one would make installed apps look uninstalled: docs/adrs/0007-mac-clean-deletion-scope-and-interaction.md
+    for dir in &args.app_dirs {
         fs::read_dir(dir)
             .with_context(|| format!("cannot read app directory {}", dir.display()))?;
     }
 
     let progress = spinner(show_progress, "Looking for installed apps…".to_string());
-    let apps = discover_apps(&app_dirs);
+    let apps = find_apps(&app_dirs);
     progress.set_message("Scanning the home directory…");
     let now = SystemTime::now();
     let found = scan(
@@ -82,14 +76,13 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     );
     progress.finish_and_clear();
 
-    // Paths are shown relative to the scanned home directory, as `~/...`.
     let ctx = RenderContext {
         now,
         cwd: None,
         home: Some(&home),
     };
-    let wanted_leftovers = kinds.contains(&Kind::Leftover);
-    let notes = notes(&found, wanted_leftovers, &app_dirs, args.older_than, &ctx);
+    let wanted_leftovers = kinds.contains(&ItemKind::Leftover);
+    let notes = scan_notes(&found, wanted_leftovers, &app_dirs, args.older_than, &ctx);
 
     let items = &found.items;
     let table = render::table(items, &ctx);
@@ -155,7 +148,7 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
         dry_run: mode == Mode::DryRun,
         home: &home,
         app_dirs: &app_dirs,
-        apps_found: apps.bundles(),
+        apps_found: apps.bundle_count(),
         kinds: &kinds,
         leftovers_searched: found.leftovers_searched,
         items,
@@ -182,9 +175,7 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     })
 }
 
-/// The kinds to search: those named with `--kind`, else those the config
-/// file leaves enabled. In the order of `Kind::ALL`, each once.
-fn effective_kinds(named: &[Kind], enabled: Vec<Kind>) -> Vec<Kind> {
+fn searched_kinds(named: &[ItemKind], enabled: Vec<ItemKind>) -> Vec<ItemKind> {
     let mut kinds = if named.is_empty() {
         enabled
     } else {
@@ -195,8 +186,7 @@ fn effective_kinds(named: &[Kind], enabled: Vec<Kind>) -> Vec<Kind> {
     kinds
 }
 
-/// The notes and warnings that follow the listing, one per line.
-fn notes(
+fn scan_notes(
     found: &Scan,
     wanted_leftovers: bool,
     app_dirs: &[PathBuf],
@@ -223,7 +213,7 @@ fn notes(
         lines.push(format!(
             "warning: left out {} that could not be read; \
              on macOS the terminal may need Full Disk Access",
-            render::items(found.warnings.len())
+            render::item_count(found.warnings.len())
         ));
     }
     lines
@@ -238,18 +228,21 @@ fn print_notes(notes: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hx_mac_clean::ScanWarning;
+    use hx_mac_clean::Warning;
     use std::path::Path;
 
     #[test]
     fn named_kinds_replace_the_enabled_ones() {
-        let enabled = vec![Kind::Leftover, Kind::Cache];
-        assert_eq!(effective_kinds(&[], enabled.clone()), enabled);
+        let enabled = vec![ItemKind::Leftover, ItemKind::Cache];
+        assert_eq!(searched_kinds(&[], enabled.clone()), enabled);
         assert_eq!(
-            effective_kinds(&[Kind::Installer, Kind::Log, Kind::Installer], enabled),
-            [Kind::Log, Kind::Installer]
+            searched_kinds(
+                &[ItemKind::Installer, ItemKind::Log, ItemKind::Installer],
+                enabled
+            ),
+            [ItemKind::Log, ItemKind::Installer]
         );
-        assert!(effective_kinds(&[], Vec::new()).is_empty());
+        assert!(searched_kinds(&[], Vec::new()).is_empty());
     }
 
     fn context(home: &Path) -> RenderContext<'_> {
@@ -268,17 +261,16 @@ mod tests {
         };
         let ctx = context(Path::new("/Users/u"));
         let day = Duration::from_secs(86_400);
-        assert!(notes(&found, true, &[], 30 * day, &ctx).is_empty());
-        // Leftovers were not asked for, so not searching them is no news.
+        assert!(scan_notes(&found, true, &[], 30 * day, &ctx).is_empty());
         let found = Scan::default();
-        assert!(notes(&found, false, &[], 30 * day, &ctx).is_empty());
+        assert!(scan_notes(&found, false, &[], 30 * day, &ctx).is_empty());
     }
 
     #[test]
-    fn notes_text() {
+    fn notes_count_what_was_left_out() {
         let found = Scan {
             items: Vec::new(),
-            warnings: vec![ScanWarning {
+            warnings: vec![Warning {
                 path: PathBuf::from("/Users/u/Library/Containers"),
                 message: "Operation not permitted (os error 1)".into(),
             }],
@@ -290,7 +282,7 @@ mod tests {
             PathBuf::from("/Users/u/Applications"),
         ];
         let ctx = context(Path::new("/Users/u"));
-        let lines = notes(
+        let lines = scan_notes(
             &found,
             true,
             &app_dirs,

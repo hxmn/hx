@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use hx_dedup::Mode;
-use hx_mac_clean::Kind;
+use hx_mac_clean::ItemKind;
 use hx_shuttle::config::{parse_dead_after, parse_network};
 use hx_shuttle::ssh::Destination;
 use ipnet::Ipv4Net;
@@ -109,7 +109,7 @@ before you confirm. Deletion is permanent.")]
 pub struct MacCleanArgs {
     /// Only these kinds, separated by commas: leftover, cache, log, xcode, installer [default: all]
     #[arg(long = "kind", value_name = "KIND", value_delimiter = ',', value_parser = parse_kind_arg)]
-    pub kinds: Vec<Kind>,
+    pub kinds: Vec<ItemKind>,
 
     /// Only items not modified for at least AGE: a number and d, w, m or y (30d, 8w, 6m, 1y)
     #[arg(long, value_name = "AGE", default_value = "30d", value_parser = parse_age_arg)]
@@ -120,12 +120,12 @@ pub struct MacCleanArgs {
     pub min_size: u64,
 
     /// Scan DIR instead of your home directory (needs --apps)
-    #[arg(long, value_name = "DIR", requires = "apps")]
+    #[arg(long, value_name = "DIR", requires = "app_dirs")]
     pub home: Option<PathBuf>,
 
     /// Look for installed apps in DIR instead of /Applications and ~/Applications (repeatable)
-    #[arg(long, value_name = "DIR")]
-    pub apps: Vec<PathBuf>,
+    #[arg(long = "apps", value_name = "DIR")]
+    pub app_dirs: Vec<PathBuf>,
 
     /// List what would be deleted and delete nothing
     #[arg(short = 'n', long, conflicts_with = "yes")]
@@ -308,9 +308,13 @@ fn parse_size_arg(text: &str) -> Result<u64, String> {
     hx_core::human::parse_size(text).map_err(|err| err.to_string())
 }
 
-fn parse_kind_arg(text: &str) -> Result<Kind, String> {
-    Kind::from_name(text)
-        .ok_or_else(|| format!("unknown kind \"{text}\": expected one of {}", Kind::names()))
+fn parse_kind_arg(text: &str) -> Result<ItemKind, String> {
+    ItemKind::from_name(text).ok_or_else(|| {
+        format!(
+            "unknown kind \"{text}\": expected one of {}",
+            ItemKind::names()
+        )
+    })
 }
 
 fn parse_mode_arg(text: &str) -> Result<Mode, String> {

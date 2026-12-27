@@ -10,13 +10,13 @@ use rayon::prelude::*;
 use crate::apps::InstalledApps;
 use crate::bundle_id::BundleId;
 use crate::locations::{LEFTOVER_LOCATIONS, STALE_LOCATIONS, is_protected};
-use crate::model::{Item, Kind, ScanWarning};
+use crate::model::{Item, ItemKind, Warning};
 use crate::survey::{Survey, is_older_than, survey};
 
 #[derive(Debug, Clone, Copy)]
 pub struct ScanOptions<'a> {
     /// The kinds to look for.
-    pub kinds: &'a [Kind],
+    pub kinds: &'a [ItemKind],
     /// How long an item must have been untouched.
     pub min_age: Duration,
     /// Smallest cache, log, Xcode or installer item to list, in bytes.
@@ -31,7 +31,7 @@ pub struct ScanOptions<'a> {
 pub struct Scan {
     /// Largest first; ties by path.
     pub items: Vec<Item>,
-    pub warnings: Vec<ScanWarning>,
+    pub warnings: Vec<Warning>,
     /// Leftovers held back because something of the same vendor changed
     /// within `min_age`.
     pub fresh_leftovers: usize,
@@ -54,189 +54,175 @@ pub fn is_ignored(name: &str, ignore: &[String]) -> bool {
     })
 }
 
-/// One entry of a location directory that could become an item.
-struct Entry {
+struct Candidate {
     path: PathBuf,
-    /// Set when a leftover location recognised an identifier in the name.
-    id: Option<BundleId>,
-    /// The entry lies in a location that only apps write to.
-    evidence: bool,
-    /// Set when a stale location of an enabled kind contains the entry.
-    stale: Option<Kind>,
+    bundle_id: Option<BundleId>,
+    proves_app: bool,
+    stale_kind: Option<ItemKind>,
 }
 
-impl Entry {
-    /// The identifier, when no installed app shares its vendor.
-    fn orphan(&self, apps: &InstalledApps) -> Option<&BundleId> {
-        self.id.as_ref().filter(|id| !apps.has_vendor(id.vendor()))
+impl Candidate {
+    fn uninstalled_id(&self, apps: &InstalledApps) -> Option<&BundleId> {
+        self.bundle_id
+            .as_ref()
+            .filter(|id| !apps.has_vendor(id.vendor()))
     }
 }
 
-/// What is known about all entries of one vendor without an installed app.
 #[derive(Default)]
-struct Vendor {
-    newest: Option<SystemTime>,
+struct VendorActivity {
+    last_modified: Option<SystemTime>,
     unreadable: bool,
 }
 
-/// Looks through the locations under `home`. Leftovers are searched only
-/// when `apps` is not empty: without a list of installed apps, everything
-/// would look uninstalled.
-pub fn scan(home: &Path, apps: &InstalledApps, opts: &ScanOptions) -> Scan {
-    let mut out = Scan {
-        leftovers_searched: opts.kinds.contains(&Kind::Leftover) && !apps.is_empty(),
+/// Finds the leftovers and stale items under `home`. Leftovers are searched
+/// only when `apps` is not empty.
+pub fn scan(home: &Path, apps: &InstalledApps, options: &ScanOptions) -> Scan {
+    let mut scan = Scan {
+        leftovers_searched: options.kinds.contains(&ItemKind::Leftover) && !apps.is_empty(),
         ..Default::default()
     };
-    let Collected { entries, blind } =
-        collect(home, opts, out.leftovers_searched, &mut out.warnings);
+    let Collected {
+        candidates,
+        incomplete,
+    } = collect_candidates(home, options, scan.leftovers_searched, &mut scan.warnings);
 
-    // An identifier counts as an app's only when a location that proves it
-    // holds an entry for exactly that identifier.
-    let proven: HashSet<&str> = entries
+    // Command-line tools have data but no app: docs/adrs/0006-mac-clean-detection-and-safety.md
+    let proven: HashSet<&str> = candidates
         .iter()
-        .filter(|entry| entry.evidence)
-        .filter_map(|entry| entry.id.as_ref())
+        .filter(|candidate| candidate.proves_app)
+        .filter_map(|candidate| candidate.bundle_id.as_ref())
         .map(BundleId::key)
         .collect();
 
-    // Only these are walked: what could be a leftover, and what could be
-    // stale. Data of installed apps is never measured.
-    let targets: Vec<&Entry> = entries
+    let targets: Vec<&Candidate> = candidates
         .iter()
-        .filter(|entry| entry.orphan(apps).is_some() || entry.stale.is_some())
+        .filter(|candidate| {
+            candidate.uninstalled_id(apps).is_some() || candidate.stale_kind.is_some()
+        })
         .collect();
     let surveys: Vec<Survey> = targets
         .par_iter()
-        .map(|entry| survey(&entry.path))
+        .map(|candidate| survey(&candidate.path))
         .collect();
 
-    // Everything of one vendor is judged together: one recent change, or one
-    // unreadable entry, holds all of it back.
-    let mut vendors: HashMap<&str, Vendor> = HashMap::new();
-    for (entry, found) in targets.iter().zip(&surveys) {
-        if let Some(id) = entry.orphan(apps) {
+    // One recent change holds back the whole vendor: docs/adrs/0006-mac-clean-detection-and-safety.md
+    let mut vendors: HashMap<&str, VendorActivity> = HashMap::new();
+    for (candidate, found) in targets.iter().zip(&surveys) {
+        if let Some(id) = candidate.uninstalled_id(apps) {
             let vendor = vendors.entry(id.vendor()).or_default();
-            vendor.newest = vendor.newest.max(found.newest);
+            vendor.last_modified = vendor.last_modified.max(found.last_modified);
             vendor.unreadable |= found.unreadable > 0;
         }
     }
 
-    for (entry, found) in targets.iter().zip(&surveys) {
+    for (candidate, found) in targets.iter().zip(&surveys) {
         if found.unreadable > 0 {
-            out.warnings.push(ScanWarning {
-                path: entry.path.clone(),
+            scan.warnings.push(Warning {
+                path: candidate.path.clone(),
                 message: format!("unreadable entries: {}", found.unreadable),
             });
             continue;
         }
-        let leftover = entry.orphan(apps).filter(|id| proven.contains(id.key()));
+        let leftover = candidate
+            .uninstalled_id(apps)
+            .filter(|id| proven.contains(id.key()));
         if let Some(id) = leftover {
             let vendor = &vendors[id.vendor()];
-            if vendor.unreadable || blind {
+            if vendor.unreadable || incomplete {
                 continue;
             }
-            if is_older_than(vendor.newest, opts.now, opts.min_age) {
-                out.items.push(Item {
-                    path: entry.path.clone(),
-                    kind: Kind::Leftover,
+            if is_older_than(vendor.last_modified, options.now, options.min_age) {
+                scan.items.push(Item {
+                    path: candidate.path.clone(),
+                    kind: ItemKind::Leftover,
                     bundle_id: Some(id.as_str().to_string()),
-                    last_modified: vendor.newest,
+                    last_modified: vendor.last_modified,
                     size_bytes: found.size_bytes,
                 });
             } else {
-                out.fresh_leftovers += 1;
+                scan.fresh_leftovers += 1;
             }
-        } else if let Some(kind) = entry.stale
-            && is_older_than(found.newest, opts.now, opts.min_age)
-            && found.size_bytes >= opts.min_size
+        } else if let Some(kind) = candidate.stale_kind
+            && is_older_than(found.last_modified, options.now, options.min_age)
+            && found.size_bytes >= options.min_size
         {
-            out.items.push(Item {
-                path: entry.path.clone(),
+            scan.items.push(Item {
+                path: candidate.path.clone(),
                 kind,
                 bundle_id: None,
-                last_modified: found.newest,
+                last_modified: found.last_modified,
                 size_bytes: found.size_bytes,
             });
         }
     }
 
-    out.items.sort_by(|a, b| {
+    scan.items.sort_by(|a, b| {
         b.size_bytes
             .cmp(&a.size_bytes)
             .then_with(|| a.path.cmp(&b.path))
     });
-    out
+    scan
 }
 
 struct Collected {
-    /// Sorted by path.
-    entries: Vec<Entry>,
-    /// A leftover location could not be listed. What is known about each
-    /// vendor is then incomplete, so no leftover is offered.
-    blind: bool,
+    candidates: Vec<Candidate>,
+    incomplete: bool,
 }
 
-/// Lists the locations of the enabled kinds. An entry that lies in a
-/// leftover location and in a stale location is returned once, with both
-/// facts set.
-fn collect(
+fn collect_candidates(
     home: &Path,
-    opts: &ScanOptions,
-    leftovers: bool,
-    warnings: &mut Vec<ScanWarning>,
+    options: &ScanOptions,
+    with_leftovers: bool,
+    warnings: &mut Vec<Warning>,
 ) -> Collected {
-    let mut entries: BTreeMap<PathBuf, Entry> = BTreeMap::new();
-    let mut blind = false;
-    if leftovers {
+    let mut candidates: BTreeMap<PathBuf, Candidate> = BTreeMap::new();
+    let mut incomplete = false;
+    if with_leftovers {
         for location in LEFTOVER_LOCATIONS {
             let dir = home.join(location.dir);
-            let listed = list(&dir, opts.ignore, warnings);
-            blind |= listed.is_none();
+            let listed = list_entries(&dir, options.ignore, warnings);
+            incomplete |= listed.is_none();
             for (name, path, _) in listed.unwrap_or_default() {
-                if let Some(id) = location.identifier(&name) {
-                    let entry = Entry {
+                if let Some(id) = location.bundle_id(&name) {
+                    let candidate = Candidate {
                         path: path.clone(),
-                        id: Some(id),
-                        evidence: location.evidence,
-                        stale: None,
+                        bundle_id: Some(id),
+                        proves_app: location.proves_app,
+                        stale_kind: None,
                     };
-                    entries.insert(path, entry);
+                    candidates.insert(path, candidate);
                 }
             }
         }
     }
     for location in STALE_LOCATIONS {
-        if !opts.kinds.contains(&location.kind) {
+        if !options.kinds.contains(&location.kind) {
             continue;
         }
-        let listed = list(&home.join(location.dir), opts.ignore, warnings);
+        let listed = list_entries(&home.join(location.dir), options.ignore, warnings);
         for (name, path, is_dir) in listed.unwrap_or_default() {
             if location.accepts(&name, is_dir) {
-                let entry = entries.entry(path.clone()).or_insert(Entry {
+                let candidate = candidates.entry(path.clone()).or_insert(Candidate {
                     path,
-                    id: None,
-                    evidence: false,
-                    stale: None,
+                    bundle_id: None,
+                    proves_app: false,
+                    stale_kind: None,
                 });
-                entry.stale = Some(location.kind);
+                candidate.stale_kind = Some(location.kind);
             }
         }
     }
     Collected {
-        entries: entries.into_values().collect(),
-        blind,
+        candidates: candidates.into_values().collect(),
+        incomplete,
     }
 }
 
-/// The entries of `dir` that may be offered: name, path, and whether the
-/// entry is a directory. Symlinks, hidden entries, protected names and
-/// ignored names are left out. A missing `dir`, or one that is a symlink,
-/// has no entries. `None` means `dir` exists and could not be read; a
-/// warning says so.
-fn list(
+fn list_entries(
     dir: &Path,
     ignore: &[String],
-    warnings: &mut Vec<ScanWarning>,
+    warnings: &mut Vec<Warning>,
 ) -> Option<Vec<(String, PathBuf, bool)>> {
     let is_real_dir = fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir());
     if !is_real_dir {
@@ -245,9 +231,8 @@ fn list(
     let read = match fs::read_dir(dir) {
         Ok(read) => read,
         Err(err) => {
-            // Two tables can name the same directory; warn once.
             if !warnings.iter().any(|warning| warning.path == dir) {
-                warnings.push(ScanWarning {
+                warnings.push(Warning {
                     path: dir.to_path_buf(),
                     message: err.to_string(),
                 });
@@ -257,7 +242,7 @@ fn list(
     };
     let mut listed = Vec::new();
     for entry in read.flatten() {
-        // `DirEntry::file_type` does not follow symlinks.
+        // Does not follow symlinks: docs/adrs/0006-mac-clean-detection-and-safety.md
         let Ok(file_type) = entry.file_type() else {
             continue;
         };
@@ -281,7 +266,7 @@ mod tests {
 
     const MIB: usize = 1 << 20;
 
-    fn options<'a>(kinds: &'a [Kind], ignore: &'a [String]) -> ScanOptions<'a> {
+    fn options<'a>(kinds: &'a [ItemKind], ignore: &'a [String]) -> ScanOptions<'a> {
         ScanOptions {
             kinds,
             min_age: 30 * DAY,
@@ -292,12 +277,11 @@ mod tests {
     }
 
     fn scan_all(home: &Path, apps: &InstalledApps) -> Scan {
-        scan(home, apps, &options(&Kind::ALL, &[]))
+        scan(home, apps, &options(&ItemKind::ALL, &[]))
     }
 
-    /// `(path relative to home, kind)` of every item, sorted by path.
-    fn found(home: &Path, scan: &Scan) -> Vec<(String, Kind)> {
-        let mut found: Vec<(String, Kind)> = scan
+    fn found(home: &Path, scan: &Scan) -> Vec<(String, ItemKind)> {
+        let mut found: Vec<(String, ItemKind)> = scan
             .items
             .iter()
             .map(|item| {
@@ -313,9 +297,6 @@ mod tests {
         InstalledApps::from_ids(["com.kept.player"])
     }
 
-    /// A home with one uninstalled app (`com.gone.editor`), one installed
-    /// app (`com.kept.player`) and a tool without an app (`io.tool.cli`).
-    /// Everything is 400 days old.
     fn home() -> TempDir {
         let tmp = tempfile::tempdir().unwrap();
         let lib = tmp.path().join("Library");
@@ -364,27 +345,33 @@ mod tests {
         assert_eq!(
             found(tmp.path(), &result),
             [
-                ("Downloads/Editor-1.0.dmg".to_string(), Kind::Installer),
+                ("Downloads/Editor-1.0.dmg".to_string(), ItemKind::Installer),
                 (
                     "Library/Application Support/com.gone.editor".to_string(),
-                    Kind::Leftover
+                    ItemKind::Leftover
                 ),
-                ("Library/Caches/Homebrew".to_string(), Kind::Cache),
-                ("Library/Caches/com.gone.editor".to_string(), Kind::Leftover),
-                ("Library/Caches/com.kept.player".to_string(), Kind::Cache),
-                ("Library/Caches/io.tool.cli".to_string(), Kind::Cache),
+                ("Library/Caches/Homebrew".to_string(), ItemKind::Cache),
+                (
+                    "Library/Caches/com.gone.editor".to_string(),
+                    ItemKind::Leftover
+                ),
+                (
+                    "Library/Caches/com.kept.player".to_string(),
+                    ItemKind::Cache
+                ),
+                ("Library/Caches/io.tool.cli".to_string(), ItemKind::Cache),
                 (
                     "Library/Developer/Xcode/DerivedData/Proj-abc".to_string(),
-                    Kind::Xcode
+                    ItemKind::Xcode
                 ),
-                ("Library/Logs/OldApp".to_string(), Kind::Log),
+                ("Library/Logs/OldApp".to_string(), ItemKind::Log),
                 (
                     "Library/Preferences/com.gone.editor.plist".to_string(),
-                    Kind::Leftover
+                    ItemKind::Leftover
                 ),
                 (
                     "Library/Saved Application State/com.gone.editor.savedState".to_string(),
-                    Kind::Leftover
+                    ItemKind::Leftover
                 ),
             ]
         );
@@ -399,7 +386,9 @@ mod tests {
         let result = scan_all(tmp.path(), &installed());
         for item in &result.items {
             match item.kind {
-                Kind::Leftover => assert_eq!(item.bundle_id.as_deref(), Some("com.gone.editor")),
+                ItemKind::Leftover => {
+                    assert_eq!(item.bundle_id.as_deref(), Some("com.gone.editor"))
+                }
                 _ => assert_eq!(item.bundle_id, None, "{item:?}"),
             }
             assert!(item.last_modified.is_some(), "{item:?}");
@@ -414,7 +403,6 @@ mod tests {
         let mut sorted = sizes.clone();
         sorted.sort_by(|a, b| b.cmp(a));
         assert_eq!(sizes, sorted);
-        // The small leftovers are listed although they are below min_size.
         assert!(sizes.last().unwrap() < &(MIB as u64));
     }
 
@@ -441,49 +429,42 @@ mod tests {
         let tmp = home();
         let result = scan_all(tmp.path(), &installed());
         let paths = found(tmp.path(), &result);
-        // io.tool.cli has no entry in a location that proves an app, so its
-        // data stays, and its cache is an ordinary cache.
         assert!(
             !paths
                 .iter()
                 .any(|(p, _)| p.contains("Application Support/io.tool.cli"))
         );
-        assert!(paths.contains(&("Library/Caches/io.tool.cli".to_string(), Kind::Cache)));
+        assert!(paths.contains(&("Library/Caches/io.tool.cli".to_string(), ItemKind::Cache)));
     }
 
     #[test]
     fn a_recent_change_holds_back_the_whole_vendor() {
         let tmp = home();
         let lib = tmp.path().join("Library");
-        // Another identifier of the same vendor was touched yesterday.
         write(&lib.join("Caches/com.gone.helper/blob"), 2 * MIB);
         age_tree(&lib.join("Caches/com.gone.helper"), 1);
         let result = scan_all(tmp.path(), &installed());
         let paths = found(tmp.path(), &result);
         assert!(
-            !paths.iter().any(|(_, kind)| *kind == Kind::Leftover),
+            !paths.iter().any(|(_, kind)| *kind == ItemKind::Leftover),
             "{paths:?}"
         );
-        // The four entries of com.gone.editor were held back.
         assert_eq!(result.fresh_leftovers, 4);
-        // Stale items of other vendors are not affected.
-        assert!(paths.contains(&("Library/Caches/Homebrew".to_string(), Kind::Cache)));
-        // The held-back cache is not offered as an ordinary cache either.
+        assert!(paths.contains(&("Library/Caches/Homebrew".to_string(), ItemKind::Cache)));
         assert!(
             !paths
                 .iter()
                 .any(|(p, _)| p == "Library/Caches/com.gone.editor")
         );
 
-        // With no age limit everything is listed again.
-        let kinds = Kind::ALL;
+        let kinds = ItemKind::ALL;
         let mut opts = options(&kinds, &[]);
         opts.min_age = Duration::ZERO;
         let result = scan(tmp.path(), &installed(), &opts);
         assert_eq!(result.fresh_leftovers, 0);
         assert!(found(tmp.path(), &result).contains(&(
             "Library/Preferences/com.gone.editor.plist".to_string(),
-            Kind::Leftover
+            ItemKind::Leftover
         )));
     }
 
@@ -497,38 +478,40 @@ mod tests {
         assert!(!paths.iter().any(|(p, _)| p == "Library/Caches/fresh"));
         assert!(!paths.iter().any(|(p, _)| p == "Library/Caches/tiny"));
 
-        let kinds = Kind::ALL;
+        let kinds = ItemKind::ALL;
         let mut opts = options(&kinds, &[]);
         opts.min_age = Duration::ZERO;
         opts.min_size = 0;
         let result = scan(tmp.path(), &installed(), &opts);
         let paths = found(tmp.path(), &result);
-        assert!(paths.contains(&("Library/Caches/fresh".to_string(), Kind::Cache)));
-        assert!(paths.contains(&("Library/Caches/tiny".to_string(), Kind::Cache)));
+        assert!(paths.contains(&("Library/Caches/fresh".to_string(), ItemKind::Cache)));
+        assert!(paths.contains(&("Library/Caches/tiny".to_string(), ItemKind::Cache)));
     }
 
     #[test]
     fn only_the_requested_kinds_are_searched() {
         let tmp = home();
-        let result = scan(tmp.path(), &installed(), &options(&[Kind::Log], &[]));
+        let result = scan(tmp.path(), &installed(), &options(&[ItemKind::Log], &[]));
         assert_eq!(
             found(tmp.path(), &result),
-            [("Library/Logs/OldApp".to_string(), Kind::Log)]
+            [("Library/Logs/OldApp".to_string(), ItemKind::Log)]
         );
         assert!(!result.leftovers_searched);
 
-        // Without the leftover kind, an uninstalled app's cache is a cache.
-        let result = scan(tmp.path(), &installed(), &options(&[Kind::Cache], &[]));
-        assert!(
-            found(tmp.path(), &result)
-                .contains(&("Library/Caches/com.gone.editor".to_string(), Kind::Cache))
-        );
+        let result = scan(tmp.path(), &installed(), &options(&[ItemKind::Cache], &[]));
+        assert!(found(tmp.path(), &result).contains(&(
+            "Library/Caches/com.gone.editor".to_string(),
+            ItemKind::Cache
+        )));
 
-        // Without the cache kind, it is still a leftover.
-        let result = scan(tmp.path(), &installed(), &options(&[Kind::Leftover], &[]));
+        let result = scan(
+            tmp.path(),
+            &installed(),
+            &options(&[ItemKind::Leftover], &[]),
+        );
         let paths = found(tmp.path(), &result);
         assert_eq!(paths.len(), 4, "{paths:?}");
-        assert!(paths.iter().all(|(_, kind)| *kind == Kind::Leftover));
+        assert!(paths.iter().all(|(_, kind)| *kind == ItemKind::Leftover));
     }
 
     #[test]
@@ -538,10 +521,13 @@ mod tests {
         let paths = found(tmp.path(), &result);
         assert!(!result.leftovers_searched);
         assert!(
-            !paths.iter().any(|(_, kind)| *kind == Kind::Leftover),
+            !paths.iter().any(|(_, kind)| *kind == ItemKind::Leftover),
             "{paths:?}"
         );
-        assert!(paths.contains(&("Library/Caches/com.gone.editor".to_string(), Kind::Cache)));
+        assert!(paths.contains(&(
+            "Library/Caches/com.gone.editor".to_string(),
+            ItemKind::Cache
+        )));
     }
 
     #[test]
@@ -555,11 +541,11 @@ mod tests {
         );
 
         let ignore = ["com.gone.editor".to_string(), "homebrew".to_string()];
-        let result = scan(tmp.path(), &installed(), &options(&Kind::ALL, &ignore));
+        let result = scan(tmp.path(), &installed(), &options(&ItemKind::ALL, &ignore));
         let paths = found(tmp.path(), &result);
         assert!(!paths.iter().any(|(p, _)| p.contains("com.gone.editor")));
         assert!(!paths.iter().any(|(p, _)| p.contains("Homebrew")));
-        assert!(paths.contains(&("Library/Logs/OldApp".to_string(), Kind::Log)));
+        assert!(paths.contains(&("Library/Logs/OldApp".to_string(), ItemKind::Log)));
     }
 
     #[test]
@@ -600,7 +586,6 @@ mod tests {
         write(&outside.join("cache/blob"), 2 * MIB);
         write(&outside.join("logs/app/log"), 2 * MIB);
         fs::create_dir_all(home.join("Library/Caches")).unwrap();
-        // An entry that is a symlink, and a whole location that is one.
         symlink(outside.join("cache"), home.join("Library/Caches/linked")).unwrap();
         symlink(outside.join("logs"), home.join("Library/Logs")).unwrap();
         age_tree(&outside, 400);
@@ -620,18 +605,17 @@ mod tests {
         let result = scan_all(tmp.path(), &installed());
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
         if !enforced {
-            return; // running as root
+            return;
         }
         assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
         assert_eq!(result.warnings[0].path, locked);
-        // Nothing of that vendor is offered, and nothing counts as fresh.
         let paths = found(tmp.path(), &result);
         assert!(
-            !paths.iter().any(|(_, kind)| *kind == Kind::Leftover),
+            !paths.iter().any(|(_, kind)| *kind == ItemKind::Leftover),
             "{paths:?}"
         );
         assert_eq!(result.fresh_leftovers, 0);
-        assert!(paths.contains(&("Library/Logs/OldApp".to_string(), Kind::Log)));
+        assert!(paths.contains(&("Library/Logs/OldApp".to_string(), ItemKind::Log)));
     }
 
     #[cfg(unix)]
@@ -639,26 +623,24 @@ mod tests {
     fn an_unreadable_location_becomes_one_warning() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = home();
-        // Library/Caches is in both tables.
         let caches = tmp.path().join("Library/Caches");
         fs::set_permissions(&caches, fs::Permissions::from_mode(0o000)).unwrap();
         let enforced = fs::read_dir(&caches).is_err();
         let result = scan_all(tmp.path(), &installed());
         fs::set_permissions(&caches, fs::Permissions::from_mode(0o755)).unwrap();
         if !enforced {
-            return; // running as root
+            return;
         }
         assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
         assert_eq!(result.warnings[0].path, caches);
-        // Library/Caches is a leftover location too. Without it, what is
-        // known about each vendor is incomplete, so no leftover is offered.
         let paths = found(tmp.path(), &result);
         assert!(
-            !paths.iter().any(|(_, kind)| *kind == Kind::Leftover),
+            !paths.iter().any(|(_, kind)| *kind == ItemKind::Leftover),
             "{paths:?}"
         );
         assert!(
-            found(tmp.path(), &result).contains(&("Library/Logs/OldApp".to_string(), Kind::Log))
+            found(tmp.path(), &result)
+                .contains(&("Library/Logs/OldApp".to_string(), ItemKind::Log))
         );
     }
 
@@ -673,24 +655,22 @@ mod tests {
         let result = scan_all(tmp.path(), &installed());
         fs::set_permissions(&prefs, fs::Permissions::from_mode(0o755)).unwrap();
         if !enforced {
-            return; // running as root
+            return;
         }
         assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
         assert_eq!(result.warnings[0].path, prefs);
         let paths = found(tmp.path(), &result);
         assert!(
-            !paths.iter().any(|(_, kind)| *kind == Kind::Leftover),
+            !paths.iter().any(|(_, kind)| *kind == ItemKind::Leftover),
             "{paths:?}"
         );
-        // The saved state still proves the app, so its cache is not offered
-        // as an ordinary cache either.
         assert!(
             !paths
                 .iter()
                 .any(|(p, _)| p == "Library/Caches/com.gone.editor"),
             "{paths:?}"
         );
-        assert!(paths.contains(&("Library/Caches/Homebrew".to_string(), Kind::Cache)));
+        assert!(paths.contains(&("Library/Caches/Homebrew".to_string(), ItemKind::Cache)));
         assert!(result.leftovers_searched);
     }
 }

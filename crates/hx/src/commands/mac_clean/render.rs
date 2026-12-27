@@ -1,5 +1,3 @@
-//! Text shown by `hx mac-clean`: the table and the summary lines.
-
 use hx_core::human::format_size;
 use hx_mac_clean::Item;
 
@@ -45,16 +43,16 @@ pub fn table(items: &[Item], ctx: &RenderContext) -> Table {
     }
 }
 
-pub fn items(count: usize) -> String {
+pub fn item_count(count: usize) -> String {
     plural(count, "item", "items")
 }
 
 pub fn found_line(count: usize, bytes: u64) -> String {
-    format!("Found {} ({}).", items(count), format_size(bytes))
+    format!("Found {} ({}).", item_count(count), format_size(bytes))
 }
 
 pub fn deleted_line(deleted: usize, bytes: u64, failed: usize) -> String {
-    let deleted = items(deleted);
+    let deleted = item_count(deleted);
     let size = format_size(bytes);
     if failed == 0 {
         format!("Deleted {deleted} ({size}).")
@@ -66,13 +64,13 @@ pub fn deleted_line(deleted: usize, bytes: u64, failed: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hx_mac_clean::Kind;
+    use hx_mac_clean::ItemKind;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, SystemTime};
 
     const DAY: Duration = Duration::from_secs(86_400);
 
-    fn item(path: &str, kind: Kind, size: u64, modified: Option<SystemTime>) -> Item {
+    fn item(path: &str, kind: ItemKind, size: u64, modified: Option<SystemTime>) -> Item {
         Item {
             path: PathBuf::from(path),
             kind,
@@ -93,17 +91,17 @@ mod tests {
         let items = [
             item(
                 "/Users/u/Library/Developer/Xcode/DerivedData/App-abc",
-                Kind::Xcode,
+                ItemKind::Xcode,
                 3 * 1024 * 1024,
                 Some(now - 400 * DAY),
             ),
             item(
                 "/Users/u/Library/Preferences/com.gone.editor.plist",
-                Kind::Leftover,
+                ItemKind::Leftover,
                 4096,
                 Some(now - 40 * DAY),
             ),
-            item("/Volumes/x/Downloads/a.dmg", Kind::Installer, 512, None),
+            item("/Volumes/x/Downloads/a.dmg", ItemKind::Installer, 512, None),
         ];
         let table = table(&items, &ctx);
         assert_eq!(table.header, "      SIZE  KIND       MODIFIED     PATH");
@@ -118,7 +116,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_table_has_only_a_header() {
+    fn an_empty_table_has_only_a_header() {
         let ctx = RenderContext {
             now: SystemTime::now(),
             cwd: None,
@@ -130,7 +128,7 @@ mod tests {
     }
 
     #[test]
-    fn summary_lines() {
+    fn summary_lines_count_items_and_bytes() {
         assert_eq!(found_line(1, 1024), "Found 1 item (1.0 KiB).");
         assert_eq!(found_line(3, 3072), "Found 3 items (3.0 KiB).");
         assert_eq!(deleted_line(1, 512, 0), "Deleted 1 item (512 B).");
