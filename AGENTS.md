@@ -59,12 +59,29 @@ crates/hx-shuttle/  domain logic of hx shuttle: ssh, QUIC, streams, netstack,
 crates/hx-shuttle-root/ all of hx shuttle that runs as root: policy, packet
                     filter, routes, DNS, undoing them
 tests/net/          leak tests of hx shuttle, run in VMs by make test-net
+docs/CONVENTIONS.md naming and comments in Rust code
+docs/TERMS.md       the words hx uses, one for each thing
 docs/adrs/          architecture decision records
 docs/plans/         plans and handoffs, one per user story
+docs/specs/         facts about git, ssh, macOS and Linux; formats and protocols
 CHANGELOG.md        Keep a Changelog; embedded in the binary
 LICENSE-MIT, LICENSE-APACHE   dual license (MIT OR Apache-2.0)
 .github/workflows/release.yml builds and publishes a release for a pushed tag
 ```
+
+## Rust conventions
+
+Read `docs/CONVENTIONS.md` before you write or change Rust code. In short:
+
+- One thing has one name, defined in `docs/TERMS.md`. Add a new term there
+  first.
+- Names have one to three words. A function that does I/O or has an effect
+  starts with a verb.
+- No comments that explain code, in tests neither. Doc comments only on `pub`
+  items. A reason goes to an ADR and a fact about another program to
+  `docs/specs`; the code may link to it in one line.
+- Pin names that others read (`#[serde(rename = "...")]`,
+  `#[arg(long = "...")]`) when the Rust name changes.
 
 ## Architecture rules
 

@@ -63,7 +63,8 @@ DNS to the router, sockets bound to an interface, forwarded packets.
   answers out past our outbound rules.
 - Only `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `169.254.0.0/16`
   can be opened as local networks, and only where they are connected. What a
-  network claims about its size is not trusted.
+  network claims about its size is not trusted. The network address of a
+  local network is closed like its broadcast address: it is an old form of it.
 - The port of the fast path is opened on request of hx while the lock is on.
   The helper accepts one port from 1024 on, only on the pinned address, and
   closes it when the ssh connection or hx is gone.
@@ -107,6 +108,10 @@ the old value back.
   (the same command again), and a reboot clears both the file and the lock.
 - When hx dies without a goodbye, the helper keeps the lock, or restores
   with `--restore`.
+- The helper of a crashed run is told to end by its process id. It holds the
+  lock file, so it is alive and the id is still its own.
+- What only shows the tunnel cannot stop it: a display that fails or panics
+  is given up, and the session goes on.
 
 ## Consequences
 
