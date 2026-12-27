@@ -1,4 +1,4 @@
-//! `hx clean`: the pipeline of plan section 4.2.
+//! `hx clean`: lists regenerable directories and deletes the confirmed ones.
 
 mod render;
 mod report;
@@ -9,8 +9,8 @@ use std::process::ExitCode;
 use std::time::SystemTime;
 
 use hx_clean::{
-    Artifact, GitCheck, RuleSet, ScanOptions, ScanWarning, SkipReason, Skipped, check_git,
-    discover, measure, retain_older_than,
+    Artifact, GitCheck, RuleSet, ScanOptions, SkipReason, Skipped, Warning, check_git, measure,
+    retain_older_than, scan,
 };
 
 use super::{canonical, default_excludes};
@@ -22,7 +22,6 @@ use crate::ui::prompt::{self, Selection, TerminalPrompter, Wording};
 use crate::ui::text::{RenderContext, plural};
 use report::{Outcome, Report, ReportInput};
 
-/// The words of the questions `hx clean` asks.
 const WORDING: Wording = Wording {
     verb: "Delete",
     one: "directory",
@@ -33,8 +32,6 @@ const WORDING: Wording = Wording {
 pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     let mode = resolve_mode(args.dry_run, args.yes, args.json, all_terminals())
         .unwrap_or_else(|message| usage_error(message));
-    // With --json, stdout carries only the report and stderr only fatal
-    // errors.
     let human = !args.json;
     let show_progress = human && io::stderr().is_terminal();
 
@@ -49,7 +46,7 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
         exclude: default_excludes(),
     };
     let progress = spinner(show_progress, "Scanning for projects…".to_string());
-    let discovery = discover(&roots, &rules, &opts);
+    let discovery = scan(&roots, &rules, &opts);
     progress.finish_and_clear();
     let discovery = discovery?;
 
@@ -172,7 +169,6 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     })
 }
 
-/// Largest first; ties by path.
 fn sort(artifacts: &mut [Artifact]) {
     artifacts.sort_by(|a, b| {
         b.size_bytes
@@ -181,12 +177,7 @@ fn sort(artifacts: &mut [Artifact]) {
     });
 }
 
-fn print_notes(
-    skipped: &[Skipped],
-    git_missing: bool,
-    warnings: &[ScanWarning],
-    ctx: &RenderContext,
-) {
+fn print_notes(skipped: &[Skipped], git_missing: bool, warnings: &[Warning], ctx: &RenderContext) {
     for skip in skipped {
         let path = ctx.path(&skip.artifact.path);
         match &skip.reason {

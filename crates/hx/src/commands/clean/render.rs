@@ -1,5 +1,3 @@
-//! Text shown by `hx clean`: the table and the summary lines (plan 4.3).
-
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -141,7 +139,6 @@ mod tests {
             "{:?}",
             table.rows
         );
-        // A time in the future counts as age zero.
         assert!(
             table.rows[1].ends_with("  today     /q"),
             "{:?}",
@@ -150,7 +147,7 @@ mod tests {
     }
 
     #[test]
-    fn summary_lines() {
+    fn summary_lines_count_directories_and_bytes() {
         let one = [artifact(Path::new("/p"), "target", 1024, None)];
         assert_eq!(
             found_line(&one),

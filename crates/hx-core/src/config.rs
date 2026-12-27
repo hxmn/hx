@@ -29,7 +29,9 @@ pub fn default_path(xdg_config_home: Option<&OsStr>, home: Option<&OsStr>) -> Op
 
 /// Loads the config. An explicitly named file must exist; a missing default
 /// file yields `T::default()`.
-pub fn load<T: DeserializeOwned + Default>(explicit: Option<&Path>) -> Result<T, ConfigError> {
+pub fn load<Section: DeserializeOwned + Default>(
+    explicit: Option<&Path>,
+) -> Result<Section, ConfigError> {
     let (path, required) = match explicit {
         Some(path) => (path.to_path_buf(), true),
         None => {
@@ -37,14 +39,14 @@ pub fn load<T: DeserializeOwned + Default>(explicit: Option<&Path>) -> Result<T,
             let home = env::var_os("HOME");
             match default_path(xdg.as_deref(), home.as_deref()) {
                 Some(path) => (path, false),
-                None => return Ok(T::default()),
+                None => return Ok(Section::default()),
             }
         }
     };
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(err) if !required && err.kind() == io::ErrorKind::NotFound => {
-            return Ok(T::default());
+            return Ok(Section::default());
         }
         Err(source) => return Err(ConfigError::Read { path, source }),
     };
@@ -66,14 +68,14 @@ mod tests {
         name: String,
     }
 
-    fn os(s: &str) -> Option<&OsStr> {
-        Some(OsStr::new(s))
+    fn os_text(text: &str) -> Option<&OsStr> {
+        Some(OsStr::new(text))
     }
 
     #[test]
     fn default_path_prefers_absolute_xdg() {
         assert_eq!(
-            default_path(os("/x"), os("/h")),
+            default_path(os_text("/x"), os_text("/h")),
             Some(PathBuf::from("/x/hx/config.toml"))
         );
     }
@@ -82,7 +84,7 @@ mod tests {
     fn default_path_ignores_empty_or_relative_xdg() {
         for xdg in ["", "rel"] {
             assert_eq!(
-                default_path(os(xdg), os("/h")),
+                default_path(os_text(xdg), os_text("/h")),
                 Some(PathBuf::from("/h/.config/hx/config.toml")),
                 "xdg = {xdg:?}"
             );
@@ -92,7 +94,7 @@ mod tests {
     #[test]
     fn default_path_without_home_is_none() {
         assert_eq!(default_path(None, None), None);
-        assert_eq!(default_path(None, os("")), None);
+        assert_eq!(default_path(None, os_text("")), None);
     }
 
     fn write(dir: &Path, name: &str, text: &str) -> PathBuf {

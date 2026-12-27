@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn clean_section_lists_every_builtin_rule() {
-        for rule in hx_clean::RuleSet::builtin().rules() {
+        for rule in hx_clean::RuleSet::from_builtin().rules() {
             let name = format!("`{}`", rule.name);
             assert!(CLEAN.contains(&name), "clean.md does not list rule {name}");
         }

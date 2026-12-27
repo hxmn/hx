@@ -1,9 +1,7 @@
-//! The `--json` report of `hx clean` (plan 4.6, schema version 1).
-
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use hx_clean::{Artifact, ScanWarning, SkipReason, Skipped};
+use hx_clean::{Artifact, SkipReason, Skipped, Warning};
 use serde::Serialize;
 
 /// What happened to one listed artifact.
@@ -78,7 +76,7 @@ pub struct ReportInput<'a> {
     pub artifacts: &'a [Artifact],
     pub outcomes: &'a [Outcome],
     pub skipped: &'a [Skipped],
-    pub warnings: &'a [ScanWarning],
+    pub warnings: &'a [Warning],
     pub now: SystemTime,
 }
 
@@ -163,7 +161,6 @@ fn unix_seconds(time: SystemTime) -> Option<u64> {
         .map(|d| d.as_secs())
 }
 
-/// Whole days; a time in the future counts as age zero.
 fn age_days(time: SystemTime, now: SystemTime) -> u64 {
     now.duration_since(time).unwrap_or(Duration::ZERO).as_secs() / 86_400
 }
@@ -188,7 +185,7 @@ mod tests {
     }
 
     #[test]
-    fn report_serializes_expected_shape() {
+    fn the_report_has_the_documented_keys() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
         let artifacts = [
             artifact("/s/foo/target", "rust", 300, Some(now - 371 * DAY)),
@@ -202,7 +199,7 @@ mod tests {
             artifact: artifact("/s/legacy/build", "gradle", 0, None),
             reason: SkipReason::GitTracked,
         }];
-        let warnings = [ScanWarning {
+        let warnings = [Warning {
             path: PathBuf::from("/s/locked"),
             message: "Permission denied (os error 13)".into(),
         }];
@@ -267,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn dry_run_report_and_git_failure() {
+    fn a_dry_run_reports_failed_git_checks() {
         let now = SystemTime::now();
         let artifacts = [artifact("/s/p/target", "rust", 1, Some(now + DAY))];
         let skipped = [Skipped {

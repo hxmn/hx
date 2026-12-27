@@ -34,7 +34,7 @@ pub struct Skipped {
 
 /// A directory that could not be read during the scan.
 #[derive(Debug, Clone)]
-pub struct ScanWarning {
+pub struct Warning {
     pub path: PathBuf,
     pub message: String,
 }

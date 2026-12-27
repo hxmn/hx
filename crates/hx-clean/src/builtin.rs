@@ -1,6 +1,3 @@
-//! The built-in rule table (ADR-0004, plan Appendix C). Order matters: the
-//! first matching rule wins.
-
 use crate::rules::Rule;
 
 struct Builtin {

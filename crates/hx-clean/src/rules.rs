@@ -61,7 +61,7 @@ pub fn marker_matches(pattern: &str, file_name: &str) -> bool {
 }
 
 impl RuleSet {
-    /// Validates `rules` (plan section 4.8) and keeps their order.
+    /// The error names the first rule that is not valid.
     pub fn new(rules: Vec<Rule>) -> Result<Self, RuleError> {
         let mut seen = HashSet::new();
         for rule in &rules {
@@ -73,8 +73,8 @@ impl RuleSet {
         Ok(Self { rules })
     }
 
-    /// The built-in rules of plan Appendix C.
-    pub fn builtin() -> Self {
+    /// The rules that hx ships.
+    pub fn from_builtin() -> Self {
         Self::new(builtin::rules()).expect("built-in rules are valid")
     }
 
@@ -194,7 +194,7 @@ mod tests {
     }
 
     #[test]
-    fn marker_patterns() {
+    fn a_marker_is_an_exact_name_or_a_suffix() {
         assert!(marker_matches("Cargo.toml", "Cargo.toml"));
         assert!(!marker_matches("Cargo.toml", "cargo.toml"));
         assert!(marker_matches("*.csproj", "app.csproj"));
@@ -206,12 +206,12 @@ mod tests {
     fn builtin_rules_are_valid() {
         let set = RuleSet::new(builtin::rules()).unwrap();
         assert_eq!(set.rules().len(), 19);
-        assert_eq!(RuleSet::builtin().rules().len(), 19);
+        assert_eq!(RuleSet::from_builtin().rules().len(), 19);
     }
 
     #[test]
     fn matches_sibling_marker() {
-        let set = RuleSet::builtin();
+        let set = RuleSet::from_builtin();
         let found = set.match_dir("target", &files(&["Cargo.toml"]), Path::new("/x/target"));
         assert_eq!(found.map(|r| r.name.as_str()), Some("rust"));
         let found = set.match_dir("obj", &files(&["app.csproj"]), Path::new("/x/obj"));
@@ -223,7 +223,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let venv = tmp.path().join(".venv");
         fs::create_dir(&venv).unwrap();
-        let set = RuleSet::builtin();
+        let set = RuleSet::from_builtin();
         assert!(set.match_dir(".venv", &[], &venv).is_none());
         fs::write(venv.join("pyvenv.cfg"), "home = /usr\n").unwrap();
         let found = set.match_dir(".venv", &[], &venv);
@@ -231,8 +231,8 @@ mod tests {
     }
 
     #[test]
-    fn no_marker_no_match() {
-        let set = RuleSet::builtin();
+    fn a_directory_without_a_marker_does_not_match() {
+        let set = RuleSet::from_builtin();
         assert!(
             set.match_dir("target", &files(&["README.md"]), Path::new("/x/target"))
                 .is_none()
@@ -245,7 +245,7 @@ mod tests {
 
     #[test]
     fn first_rule_wins() {
-        let set = RuleSet::builtin();
+        let set = RuleSet::from_builtin();
         let found = set.match_dir(
             "target",
             &files(&["pom.xml", "Cargo.toml"]),
@@ -255,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn config_disables_builtin() {
+    fn config_disables_a_builtin_rule() {
         let config = CleanConfig {
             disable: vec!["rust".into()],
             rules: vec![],
@@ -298,7 +298,6 @@ mod tests {
         };
         let err = RuleSet::from_config(&config).unwrap_err();
         assert_eq!(err, RuleError::DuplicateName("rust".into()));
-        // Disabling the built-in one frees the name.
         let config = CleanConfig {
             disable: vec!["rust".into()],
             rules: vec![rule("rust", &["out"], &["x"], &[])],

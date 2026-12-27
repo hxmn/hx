@@ -9,14 +9,14 @@ use crate::model::Artifact;
 
 /// Disk usage of `path` and everything below it. Symlinks are not followed.
 /// Unreadable entries count as zero.
-pub fn dir_size(path: &Path) -> u64 {
+pub fn measure_dir(path: &Path) -> u64 {
     let own = fs::symlink_metadata(path)
         .map(|m| disk_usage(&m))
         .unwrap_or(0);
-    own + children_size(path)
+    own + measure_children(path)
 }
 
-fn children_size(dir: &Path) -> u64 {
+fn measure_children(dir: &Path) -> u64 {
     let Ok(read) = fs::read_dir(dir) else {
         return 0;
     };
@@ -25,16 +25,16 @@ fn children_size(dir: &Path) -> u64 {
         let Ok(meta) = entry.metadata() else { continue };
         total += disk_usage(&meta);
         if meta.is_dir() {
-            total += children_size(&entry.path());
+            total += measure_children(&entry.path());
         }
     }
     total
 }
 
 #[cfg(unix)]
-fn disk_usage(meta: &fs::Metadata) -> u64 {
+fn disk_usage(metadata: &fs::Metadata) -> u64 {
     use std::os::unix::fs::MetadataExt;
-    meta.blocks() * 512
+    metadata.blocks() * 512
 }
 
 #[cfg(not(unix))]
@@ -42,11 +42,11 @@ fn disk_usage(meta: &fs::Metadata) -> u64 {
     meta.len()
 }
 
-/// Sets `size_bytes` on every artifact, measuring them in parallel.
+/// Sets `size_bytes` on every artifact.
 pub fn measure(artifacts: &mut [Artifact]) {
     artifacts
         .par_iter_mut()
-        .for_each(|artifact| artifact.size_bytes = dir_size(&artifact.path));
+        .for_each(|artifact| artifact.size_bytes = measure_dir(&artifact.path));
 }
 
 #[cfg(test)]
@@ -54,20 +54,17 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    // Block counts depend on the filesystem, so these tests compare sizes and
-    // never assert an exact number.
-
     #[test]
-    fn sizes() {
+    fn a_missing_directory_has_no_size_and_a_full_one_does() {
         let tmp = tempfile::tempdir().unwrap();
         let r = tmp.path();
         fs::create_dir_all(r.join("big")).unwrap();
         fs::write(r.join("big/f"), vec![7u8; 1 << 20]).unwrap();
         fs::create_dir_all(r.join("small")).unwrap();
         fs::write(r.join("small/f"), b"x").unwrap();
-        assert!(dir_size(&r.join("big")) >= 1 << 20);
-        assert!(dir_size(&r.join("big")) > dir_size(&r.join("small")));
-        assert_eq!(dir_size(&r.join("missing")), 0);
+        assert!(measure_dir(&r.join("big")) >= 1 << 20);
+        assert!(measure_dir(&r.join("big")) > measure_dir(&r.join("small")));
+        assert_eq!(measure_dir(&r.join("missing")), 0);
     }
 
     #[cfg(unix)]
@@ -78,7 +75,7 @@ mod tests {
         fs::write(r.join("big"), vec![7u8; 1 << 20]).unwrap();
         fs::create_dir_all(r.join("links")).unwrap();
         std::os::unix::fs::symlink(r.join("big"), r.join("links/big")).unwrap();
-        assert!(dir_size(&r.join("links")) < 1 << 20);
+        assert!(measure_dir(&r.join("links")) < 1 << 20);
     }
 
     #[test]

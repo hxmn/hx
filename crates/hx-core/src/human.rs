@@ -98,8 +98,8 @@ pub fn parse_size(text: &str) -> Result<u64, ParseSizeError> {
 
 /// Shows `path` relative to `cwd` when it lies inside it, else with the home
 /// directory shortened to `~`, else as is.
-pub fn display_path(path: &Path, cwd: Option<&Path>, home: Option<&Path>) -> String {
-    if let Some(cwd) = cwd {
+pub fn display_path(path: &Path, current_dir: Option<&Path>, home: Option<&Path>) -> String {
+    if let Some(cwd) = current_dir {
         if path == cwd {
             return ".".to_string();
         }
@@ -126,7 +126,7 @@ mod tests {
     const TIB: u64 = 1024 * 1024 * 1024 * 1024;
 
     #[test]
-    fn format_size_table() {
+    fn sizes_have_binary_units() {
         let cases = [
             (0, "0 B"),
             (1023, "1023 B"),
@@ -143,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn format_age_table() {
+    fn ages_are_rounded_down_to_a_unit() {
         let cases = [
             (0, "today"),
             (DAY - 1, "today"),
@@ -166,7 +166,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_age_table() {
+    fn an_age_is_a_number_and_a_unit() {
         let ok = [("30d", 30), ("8w", 56), ("6m", 180), ("1y", 365), ("0d", 0)];
         for (text, days) in ok {
             assert_eq!(
@@ -196,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_age_error_message() {
+    fn an_age_error_names_the_units() {
         assert_eq!(
             parse_age("6x").unwrap_err().to_string(),
             "invalid age \"6x\": expected a whole number followed by d, w, m or y, \
@@ -205,7 +205,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_size_table() {
+    fn a_size_is_a_number_with_an_optional_unit() {
         const KIB: u64 = 1024;
         let ok = [
             ("0", 0),
@@ -242,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_size_error_message() {
+    fn a_size_error_names_the_units() {
         assert_eq!(
             parse_size("1k").unwrap_err().to_string(),
             "invalid size \"1k\": expected a whole number of bytes, or a whole number \
@@ -251,7 +251,7 @@ mod tests {
     }
 
     #[test]
-    fn display_path_table() {
+    fn a_path_is_shown_relative_to_the_nearest_directory() {
         let cwd = Some(Path::new("/home/u/src"));
         let home = Some(Path::new("/home/u"));
         let cases = [

@@ -9,8 +9,6 @@ use std::time::{Duration, SystemTime};
 use predicates::prelude::*;
 use tempfile::TempDir;
 
-/// Runs hx with an empty config home so the developer's own config never
-/// leaks into a test.
 struct Hx {
     config_home: TempDir,
 }
@@ -22,7 +20,7 @@ impl Hx {
         }
     }
 
-    fn cmd(&self) -> assert_cmd::Command {
+    fn command(&self) -> assert_cmd::Command {
         let mut cmd = assert_cmd::Command::cargo_bin("hx").unwrap();
         cmd.env("XDG_CONFIG_HOME", self.config_home.path())
             .env_remove("HX_CONFIG");
@@ -30,7 +28,7 @@ impl Hx {
     }
 
     fn clean(&self, root: &Path, args: &[&str]) -> assert_cmd::Command {
-        let mut cmd = self.cmd();
+        let mut cmd = self.command();
         cmd.arg("clean").arg(root).args(args);
         cmd
     }
@@ -48,7 +46,6 @@ fn write(path: &Path, contents: &[u8], age_days: u64) {
         .unwrap();
 }
 
-/// The fixture of plan step 12.
 fn fixture() -> TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let r = tmp.path();
@@ -72,8 +69,8 @@ fn artifact_dirs(root: &Path) -> [PathBuf; 3] {
     ]
 }
 
-fn stdout_of(cmd: &mut assert_cmd::Command) -> String {
-    let output = cmd.assert().success().get_output().stdout.clone();
+fn stdout_of(command: &mut assert_cmd::Command) -> String {
+    let output = command.assert().success().get_output().stdout.clone();
     String::from_utf8(output).unwrap()
 }
 
@@ -200,7 +197,7 @@ fn default_root_is_current_directory() {
     let hx = Hx::new();
     let root = fixture();
     let out = stdout_of(
-        hx.cmd()
+        hx.command()
             .args(["clean", "--dry-run"])
             .current_dir(root.path()),
     );
@@ -224,7 +221,7 @@ fn config_disables_and_adds_rules() {
         "[clean]\ndisable = [\"rust\"]\n\n[[clean.rules]]\nname = \"custom\"\ndirs = [\"target\"]\nmarkers = [\"file-marker\"]\n",
     )
     .unwrap();
-    let mut cmd = hx.cmd();
+    let mut cmd = hx.command();
     cmd.arg("--config")
         .arg(&config)
         .arg("clean")
@@ -255,7 +252,7 @@ fn invalid_config_fails() {
     let root = fixture();
     let config = root.path().join("config.toml");
     fs::write(&config, "[clean]\ncolour = true\n").unwrap();
-    let mut cmd = hx.cmd();
+    let mut cmd = hx.command();
     cmd.arg("--config")
         .arg(&config)
         .arg("clean")
@@ -299,24 +296,24 @@ fn git_tracked_directories_are_skipped() {
 #[test]
 fn clean_agents_help_prints_only_clean_section() {
     let hx = Hx::new();
-    hx.cmd()
+    hx.command()
         .args(["clean", "--agents-help"])
         .assert()
         .success()
         .stdout(predicate::str::starts_with("## hx clean"));
-    hx.cmd().arg("--agents-help").assert().success().stdout(
+    hx.command().arg("--agents-help").assert().success().stdout(
         predicate::str::contains("# hx agent reference")
             .and(predicate::str::contains("## hx clean")),
     );
 }
 
-fn json_of(cmd: &mut assert_cmd::Command) -> serde_json::Value {
-    let assert = cmd.assert().success().stderr("");
+fn json_of(command: &mut assert_cmd::Command) -> serde_json::Value {
+    let assert = command.assert().success().stderr("");
     serde_json::from_slice(&assert.get_output().stdout).unwrap()
 }
 
 #[test]
-fn json_dry_run_report() {
+fn json_lists_what_a_dry_run_would_delete() {
     let hx = Hx::new();
     let root = fixture();
     let report = json_of(&mut hx.clean(root.path(), &["--dry-run", "--json"]));
@@ -325,8 +322,6 @@ fn json_dry_run_report() {
     let artifacts = report["artifacts"].as_array().unwrap();
     assert_eq!(artifacts.len(), 3);
     assert!(artifacts.iter().all(|a| a["status"] == "would_delete"));
-    // The largest comes first; the two small ones can sort either way
-    // depending on the filesystem.
     let first = artifacts[0]["path"].as_str().unwrap();
     assert!(first.ends_with("fresh/target"), "{first}");
     let mut rules: Vec<&str> = artifacts
@@ -347,7 +342,7 @@ fn json_dry_run_report() {
 }
 
 #[test]
-fn json_yes_report() {
+fn json_reports_what_was_deleted() {
     let hx = Hx::new();
     let root = fixture();
     let report = json_of(&mut hx.clean(root.path(), &["--yes", "--json"]));
@@ -362,7 +357,7 @@ fn json_yes_report() {
 }
 
 #[test]
-fn json_empty_tree_report() {
+fn json_of_an_empty_tree_lists_nothing() {
     let hx = Hx::new();
     let root = tempfile::tempdir().unwrap();
     let report = json_of(&mut hx.clean(root.path(), &["--dry-run", "--json"]));
@@ -385,16 +380,13 @@ fn json_requires_mode_flag() {
     }
 }
 
-/// Makes `dir` read-only so its children cannot be removed, runs `f`, then
-/// restores the permissions so the temp dir can be cleaned up. Returns false
-/// when permissions are not enforced (running as root).
 #[cfg(unix)]
-fn with_read_only(dir: &Path, f: impl FnOnce()) -> bool {
+fn with_read_only(dir: &Path, action: impl FnOnce()) -> bool {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o555)).unwrap();
     let enforced = fs::write(dir.join("probe"), b"").is_err();
     if enforced {
-        f();
+        action();
     }
     fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
     enforced
@@ -426,7 +418,7 @@ fn failed_deletion_is_reported_and_exits_1() {
 
 #[cfg(unix)]
 #[test]
-fn failed_deletion_in_json_report() {
+fn json_reports_a_failed_deletion() {
     let hx = Hx::new();
     let root = fixture();
     let r = root.path();

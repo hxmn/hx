@@ -9,7 +9,7 @@ use crate::model::{Artifact, SkipReason, Skipped};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum GitStatus {
-    NotARepo,
+    NotARepository,
     Untracked,
     Tracked,
     GitMissing,
@@ -18,7 +18,7 @@ pub enum GitStatus {
 
 /// The nearest ancestor of `project` (itself included) that holds a `.git`
 /// entry.
-pub fn find_repo_root(project: &Path) -> Option<PathBuf> {
+pub fn find_repository_root(project: &Path) -> Option<PathBuf> {
     project
         .ancestors()
         .find(|dir| dir.join(".git").symlink_metadata().is_ok())
@@ -26,18 +26,18 @@ pub fn find_repo_root(project: &Path) -> Option<PathBuf> {
 }
 
 /// Asks git whether it tracks any file inside `project/dir_name`.
-pub fn git_status(project: &Path, dir_name: &str) -> GitStatus {
-    if find_repo_root(project).is_none() {
-        return GitStatus::NotARepo;
+pub fn read_git_status(project: &Path, dir_name: &str) -> GitStatus {
+    if find_repository_root(project).is_none() {
+        return GitStatus::NotARepository;
     }
     let output = Command::new("git")
-        // Without this, a directory name containing * ? or [ is a glob.
+        // A directory name can hold glob characters: docs/specs/git.md
         .arg("--literal-pathspecs")
         .arg("-C")
         .arg(project)
         .args(["ls-files", "-z", "--"])
         .arg(dir_name)
-        // Inherited values would point git at a different repository.
+        // Set when hx runs from a git hook or alias: docs/specs/git.md
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
@@ -64,12 +64,12 @@ pub struct GitCheck {
 }
 
 /// Splits `artifacts` into those safe to offer and those git tracks files
-/// in. Checks run in parallel; the input order is kept in both lists.
+/// in. The input order is kept in both lists.
 pub fn check_git(artifacts: Vec<Artifact>) -> GitCheck {
     let statuses: Vec<(Artifact, GitStatus)> = artifacts
         .into_par_iter()
         .map(|artifact| {
-            let status = git_status(&artifact.project, &artifact.dir_name);
+            let status = read_git_status(&artifact.project, &artifact.dir_name);
             (artifact, status)
         })
         .collect();
@@ -77,7 +77,7 @@ pub fn check_git(artifacts: Vec<Artifact>) -> GitCheck {
     let mut check = GitCheck::default();
     for (artifact, status) in statuses {
         let reason = match status {
-            GitStatus::NotARepo | GitStatus::Untracked => None,
+            GitStatus::NotARepository | GitStatus::Untracked => None,
             GitStatus::GitMissing => {
                 check.git_missing = true;
                 None
@@ -124,11 +124,8 @@ mod tests {
         }
     }
 
-    // `git add` needs no commit and no user identity, so these tests work on
-    // a machine without git configuration.
-
     #[test]
-    fn git_guard() {
+    fn only_untracked_directories_pass_the_git_guard() {
         if !git_installed() {
             eprintln!("git not installed; skipping");
             return;
@@ -136,7 +133,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let plain = tmp.path().join("plain");
         fs::create_dir_all(plain.join("target")).unwrap();
-        assert_eq!(git_status(&plain, "target"), GitStatus::NotARepo);
+        assert_eq!(read_git_status(&plain, "target"), GitStatus::NotARepository);
 
         let repo = tmp.path().join("repo");
         fs::create_dir_all(repo.join("sub/pkg/dist")).unwrap();
@@ -147,25 +144,22 @@ mod tests {
         git(&repo, &["init", "-q"]);
         git(&repo, &["add", "sub/pkg/dist/app.js"]);
         let pkg = repo.join("sub/pkg");
-        assert_eq!(git_status(&pkg, "dist"), GitStatus::Tracked);
-        assert_eq!(git_status(&pkg, "node_modules"), GitStatus::Untracked);
-        // Not a glob: `di*t` must not match the tracked `dist`.
-        assert_eq!(git_status(&pkg, "di*t"), GitStatus::Untracked);
-        assert_eq!(find_repo_root(&pkg), Some(repo.clone()));
+        assert_eq!(read_git_status(&pkg, "dist"), GitStatus::Tracked);
+        assert_eq!(read_git_status(&pkg, "node_modules"), GitStatus::Untracked);
+        assert_eq!(read_git_status(&pkg, "di*t"), GitStatus::Untracked);
+        assert_eq!(find_repository_root(&pkg), Some(repo.clone()));
 
-        // A broken repository makes git fail. That is reported, not treated
-        // as "untracked".
         let broken = tmp.path().join("broken");
         fs::create_dir_all(broken.join("target")).unwrap();
         fs::write(broken.join(".git"), "gitdir: /nonexistent/place\n").unwrap();
         assert!(matches!(
-            git_status(&broken, "target"),
+            read_git_status(&broken, "target"),
             GitStatus::Failed(_)
         ));
     }
 
     #[test]
-    fn check_git_partitions() {
+    fn check_git_splits_tracked_from_untracked() {
         if !git_installed() {
             eprintln!("git not installed; skipping");
             return;
