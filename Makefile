@@ -7,7 +7,7 @@ ARGS ?=
 PREFIX ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help setup build release format format-check lint clippy \
+.PHONY: help setup build release format format-check lint clippy conventions \
 	test test-all e2e e2e-all test-net check run install uninstall docs docs-build clean
 
 help: ## List the targets
@@ -29,10 +29,13 @@ format: ## Format all code
 format-check: ## Fail if any code is not formatted
 	$(CARGO) fmt --all --check
 
-lint: clippy ## Every lint, warnings are errors
+lint: clippy conventions ## Every lint, warnings are errors
 
 clippy: ## Clippy on all targets
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
+
+conventions: ## Check the rules of docs/CONVENTIONS.md that a script can check
+	./scripts/check_conventions.py
 
 test: ## Run the fast unit tests, which are all of them
 	$(CARGO) test --workspace --lib
