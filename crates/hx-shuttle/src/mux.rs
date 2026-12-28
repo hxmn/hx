@@ -68,7 +68,7 @@ fn closed_error() -> io::Error {
 }
 
 /// One stream. A stream that is dropped, or whose connection breaks, ends
-/// like one that is finished; the frames of [`crate::proto`] tell the
+/// like one that is finished; the frames of [`crate::protocol`] tell the
 /// difference.
 pub enum Stream {
     Ssh(yamux::YamuxStream),

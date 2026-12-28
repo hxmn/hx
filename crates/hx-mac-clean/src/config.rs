@@ -32,7 +32,7 @@ pub enum ConfigError {
 
 impl MacCleanConfig {
     /// The kinds that are searched when `--kind` is not given: all of them,
-    /// in the order of [`Kind::ALL`], without those in `disable`. Also
+    /// in the order of [`ItemKind::ALL`], without those in `disable`. Also
     /// checks `ignore` and `app_dirs`, so call it before anything is scanned.
     pub fn enabled_kinds(&self) -> Result<Vec<ItemKind>, ConfigError> {
         let mut disabled = Vec::new();

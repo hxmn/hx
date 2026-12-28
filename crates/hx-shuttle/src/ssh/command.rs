@@ -23,7 +23,7 @@ pub struct SshCommand<'a> {
     pub dead_after: Duration,
     /// Never ask for a password or anything else.
     pub batch: bool,
-    /// See [`super::config::SshConfig::known`].
+    /// See [`super::config::SshConfig::known_options`].
     pub newer_options: &'a [&'static str],
     /// What runs on the server.
     pub remote: &'a str,
