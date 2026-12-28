@@ -6,7 +6,7 @@ use ipnet::Ipv4Net;
 use serde::{Deserialize, Serialize};
 
 /// Only networks inside these ranges can be allowed as local.
-// What a network claims about its size is not trusted: docs/adrs/0009-shuttle-tunnel-and-lock.md
+// What a network claims about its size is not trusted: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
 pub const PRIVATE_RANGES: [Ipv4Net; 4] = [
     Ipv4Net::new_assert(Ipv4Addr::new(10, 0, 0, 0), 8),
     Ipv4Net::new_assert(Ipv4Addr::new(172, 16, 0, 0), 12),
@@ -54,7 +54,7 @@ impl Policy {
 
 /// Refuses a UDP port for the fast path that would open something else.
 pub fn check_fast_path(port: u16) -> Result<(), String> {
-    // Lower ports, DNS among them, stay closed: docs/adrs/0009-shuttle-tunnel-and-lock.md
+    // Lower ports, DNS among them, stay closed: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
     if port >= 1024 {
         Ok(())
     } else {
@@ -103,7 +103,7 @@ impl Openings {
             allowed.collect()
         };
         let local = Ipv4Net::aggregate(&local);
-        // The network address is an old broadcast address: docs/adrs/0009-shuttle-tunnel-and-lock.md
+        // The network address is an old broadcast address: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
         let mut broadcast: Vec<Ipv4Addr> = connected
             .iter()
             .filter(|net| net.prefix_len() <= 30)

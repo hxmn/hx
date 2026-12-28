@@ -5,7 +5,7 @@ use std::fmt::Display;
 use crate::policy::Openings;
 
 /// The anchor that holds the rules of the lock.
-// The stock rules evaluate com.apple/* in alphabetical order: docs/specs/macos.md
+// The stock rules evaluate com.apple/* in alphabetical order: docs/specs/SPEC-0004-macos.md
 pub const ANCHOR: &str = "com.apple/000.hx-shuttle";
 
 /// How `pfctl -s rules` shows the rule that reaches the anchor.
@@ -20,7 +20,7 @@ pub fn rules(openings: &Openings, tun: &str) -> String {
     text += &table("hx_local", &openings.local);
     text += &table("hx_bcast", &openings.broadcast);
     text += &table("hx_dhcp", &openings.dhcp);
-    // pf refuses an empty list of ports: docs/specs/macos.md
+    // pf refuses an empty list of ports: docs/specs/SPEC-0004-macos.md
     let fast_path = |rule: &dyn Fn(u16) -> String| openings.fast_path.map_or(String::new(), rule);
     let fast_out = fast_path(&|port| {
         format!("pass out quick inet proto udp from any to <hx_server> port {port} no state\n")
@@ -28,7 +28,7 @@ pub fn rules(openings: &Openings, tun: &str) -> String {
     let fast_in = fast_path(&|port| {
         format!("pass in quick inet proto udp from <hx_server> port {port} to any no state\n")
     });
-    // A state would let its connection skip changed rules: docs/specs/macos.md
+    // A state would let its connection skip changed rules: docs/specs/SPEC-0004-macos.md
     text += &format!(
         "\
 pass quick on lo0 all no state
@@ -42,7 +42,7 @@ pass out quick inet proto tcp from any to <hx_server> port {port} no state
 block drop out quick all
 "
     );
-    // Another anchor's states could let answers out: docs/adrs/0009-shuttle-tunnel-and-lock.md
+    // Another anchor's states could let answers out: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
     text += &format!(
         "\
 pass in quick inet proto udp from any port 67 to any port 68 no state
@@ -56,7 +56,7 @@ block drop in quick inet6 all
     text
 }
 
-// pf refuses an empty list: docs/specs/macos.md
+// pf refuses an empty list: docs/specs/SPEC-0004-macos.md
 fn table(name: &str, entries: &[impl Display]) -> String {
     if entries.is_empty() {
         return format!("table <{name}> persist\n");

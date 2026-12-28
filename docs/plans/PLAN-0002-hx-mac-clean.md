@@ -1,4 +1,4 @@
-# US-02 `hx mac-clean`: implementation plan and handoff
+# PLAN-0002 `hx mac-clean`: implementation plan and handoff
 
 | | |
 |---|---|
@@ -6,12 +6,12 @@
 | Date | 2026-11-30 |
 | Delivers | hx 0.2.0: `hx mac-clean` |
 | Builds on | hx 0.1.0 at commit `ec75aba` (`docs: add AGENTS.md for coding agents`) |
-| Decisions | [ADR-0006](../adrs/0006-mac-clean-detection-and-safety.md), [ADR-0007](../adrs/0007-mac-clean-deletion-scope-and-interaction.md); conventions of [ADR-0001](../adrs/0001-workspace-and-crate-boundaries.md), [ADR-0002](../adrs/0002-embedded-changelog-and-versioning.md), [ADR-0003](../adrs/0003-agent-help.md) |
+| Decisions | [ADR-0006](../adrs/ADR-0006-mac-clean-detection-and-safety.md), [ADR-0007](../adrs/ADR-0007-mac-clean-deletion-scope-and-interaction.md); conventions of [ADR-0001](../adrs/ADR-0001-workspace-and-crate-boundaries.md), [ADR-0002](../adrs/ADR-0002-embedded-changelog-and-versioning.md), [ADR-0003](../adrs/ADR-0003-agent-help.md) |
 | Toolchain | Rust 1.100 stable, edition 2024 |
 
 ## 1. Goal
 
-**US-02.** When I run `hx mac-clean`, it scans macOS for typical leftovers and
+**PLAN-0002.** When I run `hx mac-clean`, it scans macOS for typical leftovers and
 stale files and folders, shows them, and asks me before removing them.
 
 "Leftovers" are what uninstalled apps leave in `~/Library`. "Stale" means
@@ -191,7 +191,7 @@ Save the tool without retyping it. This command copies the block above into
 a file:
 
 ```bash
-sed -n '/^<!-- hx:tool -->$/,/^```$/p' docs/plans/US-02-hx-mac-clean.md \
+sed -n '/^<!-- hx:tool -->$/,/^```$/p' docs/plans/PLAN-0002-hx-mac-clean.md \
   | sed '1,2d;$d' > /tmp/hx-plan-step.py
 python3 -c 'import ast,sys; ast.parse(open("/tmp/hx-plan-step.py").read()); print("tool ok")'
 ```
@@ -200,7 +200,7 @@ Then every step that has an appendix is done like this, from the repository
 root (`N` is the step number):
 
 ```bash
-python3 /tmp/hx-plan-step.py docs/plans/US-02-hx-mac-clean.md N
+python3 /tmp/hx-plan-step.py docs/plans/PLAN-0002-hx-mac-clean.md N
 make check
 ```
 
@@ -542,7 +542,7 @@ New files are marked `+`, changed files `~`, the moved file `>`.
   AGENTS.md                           ~ layout, test rule, scope
   CHANGELOG.md                        ~
   docs/adrs/0006-…, 0007-…            + (step 0)
-  docs/plans/US-02-hx-mac-clean.md    + this file (step 0)
+  docs/plans/PLAN-0002-hx-mac-clean.md    + this file (step 0)
   crates/
     hx-core/src/human.rs              ~ parse_size
     hx-mac-clean/                     + the whole crate
@@ -638,7 +638,7 @@ Do the move with git first, so the file keeps its history, then apply:
 ```bash
 mkdir -p crates/hx/src/ui
 git mv crates/hx/src/commands/clean/prompt.rs crates/hx/src/ui/prompt.rs
-python3 /tmp/hx-plan-step.py docs/plans/US-02-hx-mac-clean.md 2
+python3 /tmp/hx-plan-step.py docs/plans/PLAN-0002-hx-mac-clean.md 2
 make check
 ```
 
@@ -1040,7 +1040,7 @@ Open points for the owner, not for the implementer:
   and `main` prints the whole chain. The new code avoids the pattern
   (see the comment on `DeleteError`). Fixing the two old ones is a separate
   `fix` commit with its own tests.
-- The Helix editor also installs a binary named `hx` (unchanged from US-01).
+- The Helix editor also installs a binary named `hx` (unchanged from PLAN-0001).
 
 ---
 

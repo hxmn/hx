@@ -17,7 +17,7 @@ use crate::system::{RealSystem, tool_command};
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
-// A change of network comes as a burst of messages: docs/specs/macos.md
+// A change of network comes as a burst of messages: docs/specs/SPEC-0004-macos.md
 const SETTLE_TIME: Duration = Duration::from_millis(300);
 
 enum WatchEvent {

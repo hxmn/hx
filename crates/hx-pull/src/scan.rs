@@ -109,7 +109,7 @@ fn list_subdirs(dir: &Path, options: &ScanOptions, warnings: &mut Vec<Warning>) 
                 continue;
             }
         };
-        // Does not follow symlinks: docs/adrs/0011-pull-fast-forward-only.md
+        // Does not follow symlinks: docs/adrs/ADR-0011-pull-fast-forward-only.md
         if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
             continue;
         }

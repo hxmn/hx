@@ -87,7 +87,7 @@ pub fn scan(home: &Path, apps: &InstalledApps, options: &ScanOptions) -> Scan {
         incomplete,
     } = collect_candidates(home, options, scan.leftovers_searched, &mut scan.warnings);
 
-    // Command-line tools have data but no app: docs/adrs/0006-mac-clean-detection-and-safety.md
+    // Command-line tools have data but no app: docs/adrs/ADR-0006-mac-clean-detection-and-safety.md
     let proven: HashSet<&str> = candidates
         .iter()
         .filter(|candidate| candidate.proves_app)
@@ -106,7 +106,7 @@ pub fn scan(home: &Path, apps: &InstalledApps, options: &ScanOptions) -> Scan {
         .map(|candidate| survey(&candidate.path))
         .collect();
 
-    // One recent change holds back the whole vendor: docs/adrs/0006-mac-clean-detection-and-safety.md
+    // One recent change holds back the whole vendor: docs/adrs/ADR-0006-mac-clean-detection-and-safety.md
     let mut vendors: HashMap<&str, VendorActivity> = HashMap::new();
     for (candidate, found) in targets.iter().zip(&surveys) {
         if let Some(id) = candidate.uninstalled_id(apps) {
@@ -242,7 +242,7 @@ fn list_entries(
     };
     let mut listed = Vec::new();
     for entry in read.flatten() {
-        // Does not follow symlinks: docs/adrs/0006-mac-clean-detection-and-safety.md
+        // Does not follow symlinks: docs/adrs/ADR-0006-mac-clean-detection-and-safety.md
         let Ok(file_type) = entry.file_type() else {
             continue;
         };

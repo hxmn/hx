@@ -1,4 +1,4 @@
-//! Messages between hx and its root helper (`docs/specs/shuttle-root.md`).
+//! Messages between hx and its root helper (`docs/specs/SPEC-0007-shuttle-root.md`).
 
 use std::io::{self, IoSlice, IoSliceMut, Write};
 use std::mem::MaybeUninit;
@@ -137,7 +137,7 @@ impl Reader {
         for message in control.drain() {
             if let RecvAncillaryMessage::ScmRights(fds) = message {
                 for fd in fds {
-                    // Only hx may hold the device: docs/adrs/0009-shuttle-tunnel-and-lock.md
+                    // Only hx may hold the device: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
                     fcntl_setfd(&fd, FdFlags::CLOEXEC)?;
                     self.fd = Some(fd);
                 }

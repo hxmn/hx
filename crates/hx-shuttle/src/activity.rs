@@ -193,7 +193,7 @@ impl Activity {
     }
 }
 
-// A panic of the display must not stop the tunnel: docs/adrs/0009-shuttle-tunnel-and-lock.md
+// A panic of the display must not stop the tunnel: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

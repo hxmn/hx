@@ -31,13 +31,13 @@ pub fn read_git_status(project: &Path, dir_name: &str) -> GitStatus {
         return GitStatus::NotARepository;
     }
     let output = Command::new("git")
-        // A directory name can hold glob characters: docs/specs/git.md
+        // A directory name can hold glob characters: docs/specs/SPEC-0001-git.md
         .arg("--literal-pathspecs")
         .arg("-C")
         .arg(project)
         .args(["ls-files", "-z", "--"])
         .arg(dir_name)
-        // Set when hx runs from a git hook or alias: docs/specs/git.md
+        // Set when hx runs from a git hook or alias: docs/specs/SPEC-0001-git.md
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")

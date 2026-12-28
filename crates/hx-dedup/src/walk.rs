@@ -40,7 +40,7 @@ pub fn walk(root: &Path, hidden: bool) -> Walk {
             if !hidden && is_hidden(&path) {
                 continue;
             }
-            // Does not follow symlinks: docs/adrs/0008-dedup-matching-cache-and-replacement.md
+            // Does not follow symlinks: docs/adrs/ADR-0008-dedup-matching-cache-and-replacement.md
             let meta = match entry.metadata() {
                 Ok(meta) => meta,
                 Err(err) => {

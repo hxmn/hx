@@ -130,7 +130,7 @@ pub fn parse_netstat(text: &str) -> Vec<Route> {
         let [target, _, flags, interface, ..] = words[..] else {
             return None;
         };
-        // "I" marks a route for bound sockets only: docs/specs/macos.md
+        // "I" marks a route for bound sockets only: docs/specs/SPEC-0004-macos.md
         let scoped = flags.contains('I') && target == "default";
         Some(Route {
             network: parse_short_network(target)?,
@@ -141,7 +141,7 @@ pub fn parse_netstat(text: &str) -> Vec<Route> {
     text.lines().filter_map(line).collect()
 }
 
-// netstat shortens networks: docs/specs/macos.md
+// netstat shortens networks: docs/specs/SPEC-0004-macos.md
 fn parse_short_network(text: &str) -> Option<Ipv4Net> {
     if text == "default" {
         return Some(Ipv4Net::default());

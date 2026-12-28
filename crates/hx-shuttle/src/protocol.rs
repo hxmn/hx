@@ -1,5 +1,5 @@
 //! What travels inside the streams between hx and its server helper
-//! (`docs/specs/shuttle-protocol.md`).
+//! (`docs/specs/SPEC-0006-shuttle-protocol.md`).
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4};

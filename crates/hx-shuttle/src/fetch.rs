@@ -30,7 +30,7 @@ pub fn tool_dirs() -> Vec<PathBuf> {
         .to_vec()
 }
 
-// A build for glibc may not run on the server: docs/adrs/0010-shuttle-server-helper-and-transport.md
+// A build for glibc may not run on the server: docs/adrs/ADR-0010-shuttle-server-helper-and-transport.md
 fn portable_target() -> Option<&'static str> {
     let portable = cfg!(target_env = "musl") || cfg!(target_os = "macos");
     let target = match (cfg!(target_os = "macos"), cfg!(target_arch = "aarch64")) {

@@ -10,7 +10,7 @@ use crate::git::{self, run_git};
 use crate::model::{Outcome, PullStep, Repository, SkipReason};
 
 /// How many repositories are worked on at once.
-// sshd drops logins beyond ten at a time by default: docs/specs/ssh.md
+// sshd drops logins beyond ten at a time by default: docs/specs/SPEC-0002-ssh.md
 pub const PARALLEL: usize = 8;
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -46,7 +46,7 @@ pub fn pull_all(
     Ok(pool.install(|| {
         let kinds: Vec<_> = paths.par_iter().map(|path| git::read_kind(path)).collect();
 
-        // Worktrees share refs, and git's locks fail at once: docs/adrs/0011-pull-fast-forward-only.md
+        // Worktrees share refs, and git's locks fail at once: docs/adrs/ADR-0011-pull-fast-forward-only.md
         let mut groups: BTreeMap<PathBuf, Vec<usize>> = BTreeMap::new();
         for (index, kind) in kinds.iter().enumerate() {
             let key = match kind {
@@ -130,7 +130,7 @@ fn fetch_and_forward(
         Some((ahead, 0)) => Ok(Outcome::UpToDate { ahead }),
         Some((0, commits)) if options.fetch_only => Ok(Outcome::Behind { commits }),
         Some((0, commits)) => {
-            // An autostash can leave conflicts: docs/adrs/0011-pull-fast-forward-only.md
+            // An autostash can leave conflicts: docs/adrs/ADR-0011-pull-fast-forward-only.md
             run_git(
                 &path,
                 &[

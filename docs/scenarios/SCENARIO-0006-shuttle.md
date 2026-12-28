@@ -43,7 +43,7 @@ Where it matters, over ssh's mux and over QUIC.
 `make test-net` runs `tests/net/leaks.py` in Linux VMs. Between two network
 namespaces, `probe.py` tries every way out while hx runs, and every packet that
 arrives behind the filter is captured. A packet that the guarantee of
-[ADR-0009](../adrs/0009-shuttle-tunnel-and-lock.md) does not name fails the
+[ADR-0009](../adrs/ADR-0009-shuttle-tunnel-and-lock.md) does not name fails the
 run.
 
 | Scenario | What happens |

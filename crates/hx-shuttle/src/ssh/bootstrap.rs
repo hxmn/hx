@@ -1,5 +1,5 @@
 //! Gets the server helper running at the other end of an ssh connection
-//! (`docs/specs/shuttle-protocol.md`).
+//! (`docs/specs/SPEC-0006-shuttle-protocol.md`).
 
 use std::io;
 use std::net::IpAddr;
@@ -9,12 +9,12 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWr
 
 pub const SERVER_SUBCOMMAND: &str = "__shuttle-server";
 
-// Login scripts may print anything before it: docs/specs/ssh.md
+// Login scripts may print anything before it: docs/specs/SPEC-0002-ssh.md
 const MARKER: &str = "hx-shuttle: ";
 
 const MAX_NOISE: u64 = 64 * 1024;
 
-// No single quote, backslash, exclamation mark or line break: docs/specs/ssh.md
+// No single quote, backslash, exclamation mark or line break: docs/specs/SPEC-0002-ssh.md
 const SCRIPT: &str = concat!(
     r#"umask 077; m="hx-shuttle:"; "#,
     r#"echo "$m system $(uname -s) $(uname -m)"; "#,
@@ -126,7 +126,7 @@ async fn read_marked(from: &mut (impl AsyncBufRead + Unpin)) -> Result<String, S
             return Err("ssh ended before the server helper ran".into());
         }
         let line = String::from_utf8_lossy(&line);
-        // The noise may have no line break: docs/specs/ssh.md
+        // The noise may have no line break: docs/specs/SPEC-0002-ssh.md
         if let Some(at) = line.find(MARKER) {
             return Ok(line[at + MARKER.len()..].trim_end().to_string());
         }

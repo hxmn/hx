@@ -1,4 +1,4 @@
-# US-06 Rust conventions: plan
+# PLAN-0006 Rust conventions: plan
 
 | | |
 |---|---|
@@ -8,7 +8,7 @@
 
 ## 1. Goal
 
-**US-06.** The code follows one set of conventions for names and comments, and
+**PLAN-0006.** The code follows one set of conventions for names and comments, and
 everything that is not code has one place.
 
 ## 2. Where the code stood

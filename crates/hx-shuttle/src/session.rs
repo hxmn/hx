@@ -201,7 +201,7 @@ pub async fn run_session(
     report.quic_latency = fast_latency;
     report.outages = outages;
     report.ending = match end {
-        // Without a goodbye the helper keeps the lock or restores: docs/adrs/0009-shuttle-tunnel-and-lock.md
+        // Without a goodbye the helper keeps the lock or restores: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
         StopReason::DeviceFailed(why) => {
             let state = if options.policy.restore {
                 "the network is restored"

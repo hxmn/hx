@@ -173,7 +173,7 @@ async fn carry(
             () = tokio::time::sleep(delay) => {}
         }
     }
-    // Without an end frame the other side sees a broken connection: docs/specs/shuttle-protocol.md
+    // Without an end frame the other side sees a broken connection: docs/specs/SPEC-0006-shuttle-protocol.md
     reading.abort();
 }
 

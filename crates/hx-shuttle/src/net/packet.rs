@@ -57,7 +57,7 @@ fn classify_v4(packet: &[u8], server: SocketAddrV4) -> Verdict<'_> {
     if target.is_multicast() || target.is_broadcast() || target.is_unspecified() {
         return Verdict::Drop;
     }
-    // Later fragments have no ports: docs/specs/ip.md
+    // Later fragments have no ports: docs/specs/SPEC-0003-ip.md
     if ip.frag_offset() != 0 || ip.more_frags() {
         return Verdict::Drop;
     }
@@ -105,7 +105,7 @@ fn classify_v6(packet: &[u8]) -> Verdict<'_> {
     }
     match ip.next_header() {
         IpProtocol::Tcp => Verdict::ResetTcp,
-        // No error may answer an ICMP error: docs/specs/ip.md
+        // No error may answer an ICMP error: docs/specs/SPEC-0003-ip.md
         IpProtocol::Icmpv6 => Verdict::DropIcmp,
         _ => Verdict::RejectV6,
     }

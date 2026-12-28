@@ -1,11 +1,11 @@
-# US-01 `hx clean`: implementation plan and handoff
+# PLAN-0001 `hx clean`: implementation plan and handoff
 
 | | |
 |---|---|
 | Status | Ready for implementation |
 | Date | 2026-11-30 |
 | Delivers | hx 0.1.0: the workspace, the meta flags, and `hx clean` |
-| Decisions | [ADR-0001](../adrs/0001-workspace-and-crate-boundaries.md) to [ADR-0005](../adrs/0005-clean-interaction-and-deletion.md) |
+| Decisions | [ADR-0001](../adrs/ADR-0001-workspace-and-crate-boundaries.md) to [ADR-0005](../adrs/ADR-0005-clean-interaction-and-deletion.md) |
 | Toolchain | Rust 1.100 stable, edition 2024 |
 
 ## 1. Goal
@@ -14,7 +14,7 @@ hx (Hyper eXperience) is a CLI that automates routine developer-environment
 tasks. This plan delivers its first command and the foundations every later
 command will reuse.
 
-**US-01.** When I run `hx clean`, it walks the directories, finds directories
+**PLAN-0001.** When I run `hx clean`, it walks the directories, finds directories
 that are easy to regenerate (`.venv`, `target` and so on), shows their sizes
 and when each project was last modified, and asks me before removing them. It
 can be limited to stale projects by last-modification date.
@@ -391,7 +391,7 @@ Cargo.lock
 README.md
 CHANGELOG.md
 docs/adrs/                      ADR-0001 … ADR-0005
-docs/plans/US-01-hx-clean.md    this file
+docs/plans/PLAN-0001-hx-clean.md    this file
 crates/
   hx/
     Cargo.toml

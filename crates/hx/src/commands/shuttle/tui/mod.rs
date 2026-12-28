@@ -133,7 +133,7 @@ impl Display {
                     event::Event::Key(key) if key.kind != KeyEventKind::Release => {
                         drawn = None;
                         if self.on_key(app, key.code, key.modifiers) {
-                            // ssh reads the password from the terminal itself: docs/adrs/0009-shuttle-tunnel-and-lock.md
+                            // ssh reads the password from the terminal itself: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
                             screen = None;
                             login = LoginStep::Wanted;
                             let _ = self.commands.send(SessionCommand::Login);

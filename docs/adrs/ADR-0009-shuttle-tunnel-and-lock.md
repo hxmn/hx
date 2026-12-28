@@ -7,7 +7,7 @@
 
 ## Context
 
-US-04 asks for `hx shuttle [user@]host`: all TCP and DNS of the machine go
+PLAN-0004 asks for `hx shuttle [user@]host`: all TCP and DNS of the machine go
 through an SSH server, as with `sshuttle`, and every other way out is closed
 while it runs. When the connection dies, nothing opens again by itself.
 

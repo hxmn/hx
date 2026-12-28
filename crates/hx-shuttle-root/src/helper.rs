@@ -137,7 +137,7 @@ fn serve(stream: &UnixStream) {
         notes,
     };
     let _ = ipc::send(stream, &locked, Some(device.0.as_fd()));
-    // The device must disappear when hx dies: docs/adrs/0009-shuttle-tunnel-and-lock.md
+    // The device must disappear when hx dies: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
     let tun = device.1.name;
     drop(device.0);
 
@@ -202,7 +202,7 @@ fn take_lock_file(journal: &Journal) -> Result<File, String> {
         if let Some(file) = journal.try_lock().map_err(failed)? {
             return Ok(file);
         }
-        // The lock holder is alive, so its pid is valid: docs/adrs/0009-shuttle-tunnel-and-lock.md
+        // The lock holder is alive, so its pid is valid: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
         match journal.read().map_err(failed)? {
             Some(state) if state.orphaned => {
                 if !told && let Some(pid) = Pid::from_raw(state.pid) {

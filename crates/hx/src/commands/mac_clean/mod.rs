@@ -53,7 +53,7 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
             home.display()
         );
     }
-    // A mistyped one would make installed apps look uninstalled: docs/adrs/0007-mac-clean-deletion-scope-and-interaction.md
+    // A mistyped one would make installed apps look uninstalled: docs/adrs/ADR-0007-mac-clean-deletion-scope-and-interaction.md
     for dir in &args.app_dirs {
         fs::read_dir(dir)
             .with_context(|| format!("cannot read app directory {}", dir.display()))?;

@@ -45,7 +45,7 @@ fn walk(dir: &Path, survey: &mut Survey) {
         return;
     };
     for entry in read {
-        // Does not follow symlinks: docs/adrs/0006-mac-clean-detection-and-safety.md
+        // Does not follow symlinks: docs/adrs/ADR-0006-mac-clean-detection-and-safety.md
         let Ok((entry, meta)) = entry.and_then(|e| e.metadata().map(|m| (e, m))) else {
             survey.unreadable += 1;
             continue;

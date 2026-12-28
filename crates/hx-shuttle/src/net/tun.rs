@@ -7,7 +7,7 @@ use tokio::net::unix::pipe::{Receiver, Sender};
 
 use crate::fd;
 
-// macOS puts the address family in front of every packet: docs/specs/macos.md
+// macOS puts the address family in front of every packet: docs/specs/SPEC-0004-macos.md
 const HEADER_SIZE: usize = if cfg!(target_os = "macos") { 4 } else { 0 };
 
 pub struct Tun {

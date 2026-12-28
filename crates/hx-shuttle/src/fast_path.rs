@@ -126,7 +126,7 @@ async fn keep_fast_path(
             tokio::time::sleep(RETRY_INTERVAL).await;
         }
     };
-    // The port is open for as long as this stream lasts: docs/adrs/0010-shuttle-server-helper-and-transport.md
+    // The port is open for as long as this stream lasts: docs/adrs/ADR-0010-shuttle-server-helper-and-transport.md
     tokio::select! {
         () = probing => {}
         _ = stream.read_u8() => {}
@@ -159,7 +159,7 @@ async fn measure_until_down(
     let mut ticks = tokio::time::interval(PING_INTERVAL);
     let mut sent: VecDeque<(u32, Instant)> = VecDeque::new();
     let mut number = 0_u32;
-    // Only pings prove that both directions work: docs/adrs/0010-shuttle-server-helper-and-transport.md
+    // Only pings prove that both directions work: docs/adrs/ADR-0010-shuttle-server-helper-and-transport.md
     let mut alive = Instant::now();
     loop {
         tokio::select! {

@@ -168,7 +168,7 @@ impl ClientCertVerifier for PinnedVerifier {
     }
 }
 
-// As strong as the key exchange of ssh: docs/adrs/0010-shuttle-server-helper-and-transport.md
+// As strong as the key exchange of ssh: docs/adrs/ADR-0010-shuttle-server-helper-and-transport.md
 fn crypto_provider() -> Arc<CryptoProvider> {
     Arc::new(CryptoProvider {
         kx_groups: vec![X25519MLKEM768],

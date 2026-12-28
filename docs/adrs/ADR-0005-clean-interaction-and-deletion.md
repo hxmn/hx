@@ -5,7 +5,7 @@
 
 ## Context
 
-US-01 asks that `hx clean` find regenerable directories, show their sizes and
+PLAN-0001 asks that `hx clean` find regenerable directories, show their sizes and
 when the project was last modified, ask before removing them, and support
 cleaning only stale projects. Several behaviours had more than one reasonable
 answer; this ADR records the ones chosen.

@@ -197,7 +197,7 @@ fn collect_last_words(stderr: Option<ChildStderr>) -> oneshot::Receiver<String> 
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let line = line.trim();
-                // The closing remark hides the reason: docs/specs/ssh.md
+                // The closing remark hides the reason: docs/specs/SPEC-0002-ssh.md
                 if !line.is_empty() && !line.starts_with("Connection closed by UNKNOWN") {
                     last = line.to_string();
                 }

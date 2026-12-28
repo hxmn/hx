@@ -66,7 +66,7 @@ fn walk_app_dir(dir: &Path, levels: usize, apps: &mut InstalledApps) {
     for entry in read.flatten() {
         let path = entry.path();
         if has_extension(&path, &["app"]) {
-            // Follows symlinks, because Safari is one: docs/specs/macos.md
+            // Follows symlinks, because Safari is one: docs/specs/SPEC-0004-macos.md
             if path.is_dir() {
                 record_bundle(&path, apps);
                 walk_bundle(&path, MAX_NESTED_DEPTH, apps);
@@ -109,7 +109,7 @@ fn record_bundle(bundle: &Path, apps: &mut InstalledApps) {
     }
 }
 
-// macOS and iOS layouts keep the file in different places: docs/specs/macos.md
+// macOS and iOS layouts keep the file in different places: docs/specs/SPEC-0004-macos.md
 fn read_bundle_id(bundle: &Path) -> Option<String> {
     ["Contents/Info.plist", "Info.plist"]
         .iter()

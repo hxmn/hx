@@ -65,7 +65,7 @@ impl Walker<'_> {
                 }
             };
             let name = entry.file_name().to_string_lossy().into_owned();
-            // Symlinks count as files, never as artifacts: docs/adrs/0004-clean-artifact-detection-and-safety.md
+            // Symlinks count as files, never as artifacts: docs/adrs/ADR-0004-clean-artifact-detection-and-safety.md
             let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
             if is_dir {
                 subdirs.push((name, entry.path()));

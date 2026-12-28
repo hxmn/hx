@@ -9,7 +9,7 @@ use yamux::{Config, Connection, Mode};
 
 use super::{MAX_STREAMS, Mux, Stream, closed_error};
 
-// yamux wants 256 KiB for each stream: docs/specs/shuttle-protocol.md
+// yamux wants 256 KiB for each stream: docs/specs/SPEC-0006-shuttle-protocol.md
 const MAX_RECEIVE_WINDOW: usize = 256 * 1024 * MAX_STREAMS;
 
 pub type YamuxStream = Compat<yamux::Stream>;
@@ -36,7 +36,7 @@ impl Opener {
 
 fn config() -> Config {
     let mut config = Config::default();
-    // yamux checks the window against the streams, so it goes first: docs/specs/shuttle-protocol.md
+    // yamux checks the window against the streams, so it goes first: docs/specs/SPEC-0006-shuttle-protocol.md
     config.set_max_connection_receive_window(Some(MAX_RECEIVE_WINDOW));
     config.set_max_num_streams(MAX_STREAMS);
     config

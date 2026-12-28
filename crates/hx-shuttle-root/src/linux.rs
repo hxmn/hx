@@ -55,7 +55,7 @@ pub fn read_strict_filters(system: &dyn System) -> Vec<Change> {
         let text = system.read(&rp_filter_path(name)).unwrap_or_default();
         text.trim().to_string()
     };
-    // The higher value of "all" and the interface counts: docs/specs/linux.md
+    // The higher value of "all" and the interface counts: docs/specs/SPEC-0005-linux.md
     let all = value("all");
     if all == "2" {
         return Vec::new();
@@ -91,12 +91,12 @@ fn rp_filter_path(interface: &str) -> String {
 pub fn undo(system: &mut dyn System, change: &Change) -> Result<(), String> {
     match change {
         Change::Filter => {
-            // Deleting a table that does not exist fails: docs/specs/linux.md
+            // Deleting a table that does not exist fails: docs/specs/SPEC-0005-linux.md
             let table = nft::TABLE;
             let input = format!("table inet {table}\ndelete table inet {table}\n");
             system.run("nft", &["-f", "-"], &input).map(|_| ())
         }
-        // Routes and DNS settings disappear with the device: docs/specs/linux.md
+        // Routes and DNS settings disappear with the device: docs/specs/SPEC-0005-linux.md
         Change::Tunnel(tun) if system.list(INTERFACES_DIR).contains(tun) => {
             system.run("ip", &["link", "del", tun], "").map(|_| ())
         }

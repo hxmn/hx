@@ -5,7 +5,7 @@
 
 ## Context
 
-US-02 asks that `hx mac-clean` scan macOS for typical leftovers and stale
+PLAN-0002 asks that `hx mac-clean` scan macOS for typical leftovers and stale
 files and folders, show them, and ask before removing them. ADR-0006 records
 how items are found. This ADR records what happens to them, where the command
 looks, how it behaves off macOS, and how it talks to the user.

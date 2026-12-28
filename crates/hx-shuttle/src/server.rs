@@ -32,7 +32,7 @@ pub fn resolvers(dns: Option<IpAddr>, resolv_conf: &str) -> Vec<SocketAddr> {
                     (words.next() == Some("nameserver")).then(|| words.next()?.parse().ok())?
                 })
                 .collect();
-            // Without an entry it is the local machine: docs/specs/linux.md
+            // Without an entry it is the local machine: docs/specs/SPEC-0005-linux.md
             if listed.is_empty() {
                 vec![Ipv4Addr::LOCALHOST.into()]
             } else {
@@ -89,7 +89,7 @@ async fn join_target(
     resolvers: &[SocketAddr],
 ) -> io::Result<()> {
     match target {
-        // Only the ssh connection is in charge: docs/adrs/0010-shuttle-server-helper-and-transport.md
+        // Only the ssh connection is in charge: docs/adrs/ADR-0010-shuttle-server-helper-and-transport.md
         Target::Control | Target::FastPath => Err(io::ErrorKind::InvalidInput.into()),
         Target::Tcp(address) => join_tcp(stream, &[address.into()]).await,
         Target::DnsTcp => join_tcp(stream, resolvers).await,
@@ -158,7 +158,7 @@ async fn ask_resolver(query: &[u8], resolver: SocketAddr) -> io::Result<Vec<u8>>
     let mut answer = vec![0; usize::from(u16::MAX)];
     loop {
         let len = socket.recv(&mut answer).await?;
-        // The first two bytes are the id of the query: docs/specs/ip.md
+        // The first two bytes are the id of the query: docs/specs/SPEC-0003-ip.md
         if len >= 2 && query.len() >= 2 && answer[..2] == query[..2] {
             answer.truncate(len);
             return Ok(answer);

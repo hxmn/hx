@@ -110,7 +110,7 @@ fn start_session(
     let ssh =
         preflight::read_ssh_config(&destination)?.unwrap_or_else(|message| usage_error(&message));
     policy.server = match pinned {
-        // Only the pinned address answers under the old lock: docs/adrs/0009-shuttle-tunnel-and-lock.md
+        // Only the pinned address answers under the old lock: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
         Some(server) => server,
         None => {
             let server = preflight::resolve_server(&ssh)?;

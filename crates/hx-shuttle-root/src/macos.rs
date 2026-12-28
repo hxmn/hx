@@ -118,7 +118,7 @@ pub fn undo(system: &mut dyn System, change: &Change) -> Result<(), String> {
             .map(|_| ()),
         Change::PfToken(token) => system.run("pfctl", &["-X", token], "").map(|_| ()),
         Change::Tunnel(tun) => {
-            // The routes may have disappeared with the device: docs/specs/macos.md
+            // The routes may have disappeared with the device: docs/specs/SPEC-0004-macos.md
             for command in routes(tun, "delete") {
                 let words: Vec<&str> = command.split(' ').collect();
                 let _ = system.run(words[0], &words[1..], "");

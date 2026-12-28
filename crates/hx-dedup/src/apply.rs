@@ -60,7 +60,7 @@ pub fn apply(mode: Mode, root: &Path, found: &Match) -> Result<(), ApplyError> {
     }
 }
 
-// The path of the duplicate never goes missing: docs/adrs/0008-dedup-matching-cache-and-replacement.md
+// The path of the duplicate never goes missing: docs/adrs/ADR-0008-dedup-matching-cache-and-replacement.md
 fn replace(path: &Path, create: impl FnOnce(&Path) -> io::Result<()>) -> Result<(), ApplyError> {
     let tmp = temporary_path(path).ok_or(ApplyError::NotAFile)?;
     create(&tmp).map_err(|err| ApplyError::Io(format!("cannot create the link: {err}")))?;

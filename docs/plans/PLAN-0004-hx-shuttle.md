@@ -1,4 +1,4 @@
-# US-04 `hx shuttle`: plan
+# PLAN-0004 `hx shuttle`: plan
 
 | | |
 |---|---|
@@ -13,7 +13,7 @@ the first review changed, and what was checked against what is only assumed.
 
 ## 1. Goal
 
-**US-04.** `hx shuttle [user@]host` sends all TCP and DNS of this computer
+**PLAN-0004.** `hx shuttle [user@]host` sends all TCP and DNS of this computer
 through an SSH server, like `sshuttle`, and makes every other way out
 impossible while it runs.
 

@@ -12,7 +12,7 @@ use cli::{Cli, Command};
 use meta::agents_help::Topic;
 
 fn main() -> ExitCode {
-    // Hidden subcommands never reach clap: docs/adrs/0009-shuttle-tunnel-and-lock.md
+    // Hidden subcommands never reach clap: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
     let result = match commands::shuttle::hidden::dispatch(std::env::args_os().skip(1)) {
         Some(result) => result.map(|()| ExitCode::SUCCESS),
         None => run(Cli::parse()),
@@ -54,7 +54,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         eprint!("{}", Cli::command().render_help());
         return Ok(ExitCode::from(2));
     };
-    // A broken config must not break the start of a shell: docs/adrs/0003-agent-help.md
+    // A broken config must not break the start of a shell: docs/adrs/ADR-0003-agent-help.md
     if let Command::Completion(args) = &command {
         clap_complete::generate(
             args.shell,

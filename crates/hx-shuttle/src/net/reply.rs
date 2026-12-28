@@ -12,7 +12,7 @@ use smoltcp::wire::{
 
 const HOP_LIMIT: u8 = 64;
 
-// Enough for the ports: docs/specs/ip.md
+// Enough for the ports: docs/specs/SPEC-0003-ip.md
 const MAX_QUOTED: usize = 64;
 
 /// The RST that refuses `packet`, a TCP segment over IPv4 or IPv6. `None`
@@ -33,7 +33,7 @@ pub fn tcp_reset(packet: &[u8]) -> Option<Vec<u8>> {
     if tcp.rst() {
         return None;
     }
-    // RFC 9293, 3.10.7.1: docs/specs/ip.md
+    // RFC 9293, 3.10.7.1: docs/specs/SPEC-0003-ip.md
     let (seq_number, ack_number) = if tcp.ack() {
         (tcp.ack_number(), None)
     } else {

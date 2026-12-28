@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::{fs, io};
 
-// PATH comes from the user and is never used: docs/adrs/0009-shuttle-tunnel-and-lock.md
+// PATH comes from the user and is never used: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
 const TOOL_DIRS: [&str; 4] = ["/usr/sbin", "/sbin", "/usr/bin", "/bin"];
 
 /// What a command printed.

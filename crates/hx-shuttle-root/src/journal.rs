@@ -1,5 +1,5 @@
 //! What the helper changed, so that it can be undone after a crash
-//! (`docs/specs/shuttle-root.md`).
+//! (`docs/specs/SPEC-0007-shuttle-root.md`).
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write};

@@ -1,4 +1,4 @@
-# US-03 `hx dedup`: plan
+# PLAN-0003 `hx dedup`: plan
 
 | | |
 |---|---|
@@ -6,11 +6,11 @@
 | Date | 2026-12-01 |
 | Delivers | hx 0.3.0: `hx dedup` |
 | Builds on | hx 0.2.0 at commit `de52278` (`release: hx 0.2.0`) |
-| Decisions | [ADR-0008](../adrs/0008-dedup-matching-cache-and-replacement.md); conventions of [ADR-0001](../adrs/0001-workspace-and-crate-boundaries.md), [ADR-0002](../adrs/0002-embedded-changelog-and-versioning.md), [ADR-0003](../adrs/0003-agent-help.md) |
+| Decisions | [ADR-0008](../adrs/ADR-0008-dedup-matching-cache-and-replacement.md); conventions of [ADR-0001](../adrs/ADR-0001-workspace-and-crate-boundaries.md), [ADR-0002](../adrs/ADR-0002-embedded-changelog-and-versioning.md), [ADR-0003](../adrs/ADR-0003-agent-help.md) |
 
 ## 1. Goal
 
-**US-03.** `hx dedup --duplicates DIR --originals DIR` hashes the files of
+**PLAN-0003.** `hx dedup --duplicates DIR --originals DIR` hashes the files of
 the originals, walks the duplicates, and deletes every file whose content is
 already present in the originals. Hashes are cached in the home directory.
 `--mode delete|symlink|hardlink` chooses between deleting a duplicate and

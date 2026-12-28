@@ -74,7 +74,7 @@ fn bind_to(socket: SockRef<'_>, interface: &str) -> io::Result<()> {
 #[cfg(target_os = "macos")]
 fn bind_to(socket: SockRef<'_>, interface: &str) -> io::Result<()> {
     use std::net::{SocketAddr, ToSocketAddrs};
-    // The scope of a link-local address is the interface's number: docs/specs/macos.md
+    // The scope of a link-local address is the interface's number: docs/specs/SPEC-0004-macos.md
     let scoped = (format!("fe80::1%{interface}"), 0)
         .to_socket_addrs()?
         .next();

@@ -35,7 +35,7 @@ mod tests {
     use crate::cli::Cli;
     use clap::CommandFactory;
 
-    // Built commands would repeat every global flag: docs/adrs/0003-agent-help.md
+    // Built commands would repeat every global flag: docs/adrs/ADR-0003-agent-help.md
 
     fn long_flags(command: &clap::Command) -> Vec<String> {
         command

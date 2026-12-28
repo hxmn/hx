@@ -46,7 +46,7 @@ pub fn is_under_sudo() -> bool {
 }
 
 fn is_alive(pid: i32) -> bool {
-    // The helper runs as root, so a signal to it is not permitted: docs/specs/shuttle-root.md
+    // The helper runs as root, so a signal to it is not permitted: docs/specs/SPEC-0007-shuttle-root.md
     Pid::from_raw(pid).is_some_and(|pid| test_kill_process(pid) != Err(rustix::io::Errno::SRCH))
 }
 
@@ -134,7 +134,7 @@ pub fn check_route(system: &mut dyn System, server: Ipv4Addr) -> Result<(), Stri
             let output = system.run("ip", &["-4", "route", "get", &server], "")?;
             let interface = word_after(&output.stdout, "dev");
             let path = format!("/sys/class/net/{interface}/type");
-            // 512 is PPP, 65534 a TUN device: docs/specs/linux.md
+            // 512 is PPP, 65534 a TUN device: docs/specs/SPEC-0005-linux.md
             let kind = system.read(&path).unwrap_or_default();
             let tunnel = matches!(kind.trim(), "512" | "65534");
             (interface, tunnel)

@@ -108,7 +108,7 @@ impl<S: System> Lock<S> {
         for command in self.os.route_commands(&self.device.name) {
             let v6 = command.contains("::");
             match self.run(&command) {
-                // The filter still drops IPv6 without this route: docs/adrs/0009-shuttle-tunnel-and-lock.md
+                // The filter still drops IPv6 without this route: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
                 Err(err) if v6 => notes.push(format!("IPv6 fails slowly: {err}")),
                 result => result?,
             }

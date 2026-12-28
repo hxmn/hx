@@ -1,15 +1,15 @@
-# US-05 `hx pull`: plan
+# PLAN-0005 `hx pull`: plan
 
 | | |
 |---|---|
 | Status | Implemented in the commits that follow this plan |
 | Date | 2026-12-22 |
 | Delivers | `hx pull`, in the next release |
-| Decisions | [ADR-0011](../adrs/0011-pull-fast-forward-only.md); conventions of [ADR-0001](../adrs/0001-workspace-and-crate-boundaries.md) and [ADR-0003](../adrs/0003-agent-help.md) |
+| Decisions | [ADR-0011](../adrs/ADR-0011-pull-fast-forward-only.md); conventions of [ADR-0001](../adrs/ADR-0001-workspace-and-crate-boundaries.md) and [ADR-0003](../adrs/ADR-0003-agent-help.md) |
 
 ## 1. Goal
 
-**US-05.** `hx pull` goes to the git repositories inside the current
+**PLAN-0005.** `hx pull` goes to the git repositories inside the current
 directory, fetches their changes and tries to pull them.
 
 ```

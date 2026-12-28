@@ -5,7 +5,7 @@
 
 ## Context
 
-US-03 asks for `hx dedup --duplicates DIR --originals DIR`: hash every file
+PLAN-0003 asks for `hx dedup --duplicates DIR --originals DIR`: hash every file
 in the originals, then walk the duplicates and remove every file whose
 content is already present in the originals. Hashes are cached in the home
 directory so that a second run over the same originals is fast. A

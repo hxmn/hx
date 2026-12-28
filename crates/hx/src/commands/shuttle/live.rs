@@ -62,7 +62,7 @@ pub async fn run_tunnel(options: SessionOptions, tui: bool) -> Result<ExitCode, 
         });
     }
     let result = session::run_session(options, events, wishes).await;
-    // A display without a terminal may never return: docs/adrs/0009-shuttle-tunnel-and-lock.md
+    // A display without a terminal may never return: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
     let _ = timeout(DISPLAY_TIMEOUT, all_shown).await;
     let quit_code = if interrupted.is_set() {
         ExitCode::from(130)

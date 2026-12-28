@@ -8,7 +8,7 @@ use crate::policy::Openings;
 pub const TABLE: &str = "hx_shuttle";
 
 /// The input for `nft -f -` that replaces the table.
-// The interface is final only in postrouting: docs/adrs/0009-shuttle-tunnel-and-lock.md
+// The interface is final only in postrouting: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
 pub fn rules(openings: &Openings, tun: &str, resolver: Ipv4Addr) -> String {
     let server = format!("{} . {}", openings.server.ip(), openings.server.port());
     let fast_path = openings.fast_path;
@@ -51,7 +51,7 @@ table inet {TABLE} {{
     )
 }
 
-// nft refuses an empty list of elements: docs/specs/linux.md
+// nft refuses an empty list of elements: docs/specs/SPEC-0005-linux.md
 fn set(name: &str, kind: &str, ranges: bool, entries: &[impl Display]) -> String {
     let flags = if ranges { " flags interval;" } else { "" };
     let elements = if entries.is_empty() {

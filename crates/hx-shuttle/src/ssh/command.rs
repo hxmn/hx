@@ -42,7 +42,7 @@ impl SshCommand<'_> {
             "PermitLocalCommand=no".into(),
             "RemoteCommand=none".into(),
             format!("ServerAliveInterval={ALIVE_INTERVAL}"),
-            // ssh must not give up before the watchdog: docs/adrs/0010-shuttle-server-helper-and-transport.md
+            // ssh must not give up before the watchdog: docs/adrs/ADR-0010-shuttle-server-helper-and-transport.md
             format!("ServerAliveCountMax={count}"),
         ];
         if self.batch {
@@ -64,7 +64,7 @@ impl SshCommand<'_> {
         Ok(arguments)
     }
 
-    // ssh expands % and hands the rest to a shell: docs/specs/ssh.md
+    // ssh expands % and hands the rest to a shell: docs/specs/SPEC-0002-ssh.md
     fn proxy_command(&self) -> Result<String, String> {
         let hx = self
             .hx

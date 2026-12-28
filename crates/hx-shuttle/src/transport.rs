@@ -23,7 +23,7 @@ const WINDOW_SPAN: Duration = Duration::from_secs(10);
 
 const MIN_ANSWERS: usize = 3;
 
-// Two margins, so that the choice does not flap: docs/adrs/0010-shuttle-server-helper-and-transport.md
+// Two margins, so that the choice does not flap: docs/adrs/ADR-0010-shuttle-server-helper-and-transport.md
 const LEAVE_MARGIN: Duration = Duration::from_millis(10);
 
 const RETURN_MARGIN: Duration = Duration::from_millis(5);

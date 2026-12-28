@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-// Set when hx runs from a git hook or alias: docs/specs/git.md
+// Set when hx runs from a git hook or alias: docs/specs/SPEC-0001-git.md
 const REPOSITORY_VARS: &[&str] = &[
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -18,7 +18,7 @@ const REPOSITORY_VARS: &[&str] = &[
 pub fn run_git(repository: &Path, args: &[&str]) -> Result<String, String> {
     let mut command = Command::new("git");
     command
-        // No question can be answered here: docs/adrs/0011-pull-fast-forward-only.md
+        // No question can be answered here: docs/adrs/ADR-0011-pull-fast-forward-only.md
         .args(["-c", "credential.interactive=false", "-C"])
         .arg(repository)
         .args(args)
@@ -27,7 +27,7 @@ pub fn run_git(repository: &Path, args: &[&str]) -> Result<String, String> {
         .env("SSH_ASKPASS", "false")
         .env("SSH_ASKPASS_REQUIRE", "force")
         .stdin(Stdio::null());
-    // Git skips a broken repository and uses the one around it: docs/specs/git.md
+    // Git skips a broken repository and uses the one around it: docs/specs/SPEC-0001-git.md
     if let Some(parent) = repository.parent() {
         command.env("GIT_CEILING_DIRECTORIES", parent);
     }

@@ -19,7 +19,7 @@ use tokio::sync::mpsc;
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(15);
 
-// A variable is ignored by a sudo that does not know it: docs/specs/ssh.md
+// A variable is ignored by a sudo that does not know it: docs/specs/SPEC-0002-ssh.md
 const SUDO_PROMPT: (&str, &str) = ("SUDO_PROMPT", "sudo password for this computer: ");
 
 pub struct RootHelper {

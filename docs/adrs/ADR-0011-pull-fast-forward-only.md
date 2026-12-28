@@ -5,7 +5,7 @@
 
 ## Context
 
-US-05 asks for `hx pull`: go to every git repository inside the current
+PLAN-0005 asks for `hx pull`: go to every git repository inside the current
 directory, fetch its changes and try to pull them. It works on many
 repositories at once, most of which the user is not thinking about, so
 nothing it does may need attention later or lose work.
