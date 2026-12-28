@@ -34,7 +34,7 @@ lint: ## Clippy on all targets, warnings are errors
 check: fmt-check lint test ## The commit gate: fmt-check, lint and test
 
 test-net: ## Leak tests of hx shuttle in Linux VMs (needs Lima and cargo-zigbuild)
-	./tests/net/run.sh
+	./scripts/test_net.py
 
 doc: ## Build API docs for the workspace crates
 	$(CARGO) doc --workspace --no-deps
