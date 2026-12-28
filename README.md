@@ -76,12 +76,14 @@ brew install hxmn/tap/hx
 | macOS Apple silicon | `hx-v<version>-aarch64-apple-darwin.tar.gz` |
 | macOS Intel | `hx-v<version>-x86_64-apple-darwin.tar.gz` |
 
-**From source**, with a stable Rust toolchain:
+**From source**, with a stable Rust toolchain and [uv](https://docs.astral.sh/uv/):
 
 ```bash
 git clone https://github.com/hxmn/hx.git && cd hx
-make install    # cargo install --locked --path crates/hx
+make install    # hx in ~/.cargo/bin and completions in ~/.local/share
 ```
+
+Without uv, `cargo install --locked --path crates/hx` installs hx alone.
 
 **Shell completions.** `hx completion <shell>` prints the script for bash,
 zsh, fish, elvish or PowerShell, for example:
@@ -451,8 +453,9 @@ Unknown keys are errors, so a typo never silently turns a safeguard off.
 
 ```bash
 make            # list every target
+make setup      # install what development needs, given rustup and uv
 make build      # debug build
-make check      # format check, clippy and tests: the gate for every commit
+make check      # format, lints, docs and tests: the gate for every commit
 make test-net   # leak tests of hx shuttle, in Linux VMs with Lima
 ```
 
@@ -461,7 +464,8 @@ releases. Commits follow [Conventional Commits](https://www.conventionalcommits.
 one logical change each. [`AGENTS.md`](AGENTS.md) has the conventions for
 people and coding agents alike, design decisions are recorded in
 [`docs/adrs/`](docs/adrs/), and each command's plan is in
-[`docs/plans/`](docs/plans/).
+[`docs/plans/`](docs/plans/). Open tasks are in
+[`docs/backlog/`](docs/backlog/).
 
 ## License
 

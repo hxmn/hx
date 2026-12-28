@@ -30,6 +30,7 @@ All notable changes to hx are documented in this file. The format follows
   QUIC off.
 - `hx shuttle --unlock` undoes what a crashed run left behind, and
   `--dry-run` prints the packet filter rules, routes and DNS changes.
+- `make install` also installs completions for bash, zsh and fish.
 
 ## [0.4.0] - 2026-12-01
 

@@ -22,8 +22,11 @@ More commands will follow, each built the same way.
 ## Commands
 
 ```bash
-make check                          # the gate: fmt-check, clippy -D warnings, tests
-make fmt                            # format before committing
+make setup                          # install what development needs, once
+make check                          # the gate: format, lints, docs, all tests
+make format                         # format before committing
+make test                           # unit tests only
+make e2e                            # end-to-end tests that need no VM
 make run ARGS="clean --dry-run"     # run the debug build
 make test-net                       # leak tests of hx shuttle in Linux VMs (Lima)
 make                                # list every target
@@ -58,10 +61,12 @@ crates/hx-shuttle/  domain logic of hx shuttle: ssh, QUIC, streams, netstack,
                     watchdog
 crates/hx-shuttle-root/ all of hx shuttle that runs as root: policy, packet
                     filter, routes, DNS, undoing them
-tests/net/          leak tests of hx shuttle, run in VMs by make test-net
+tests/net/          leak tests of hx shuttle, run in VMs by scripts/test_net.py
+scripts/            what the Makefile calls: uv scripts for Python 3.15
 docs/CONVENTIONS.md names, comments, git, the Makefile, where documents go
 docs/TERMS.md       the words hx uses, one for each thing
 docs/adrs/          architecture decision records
+docs/backlog/       tasks found on the way and not done yet
 docs/plans/         plans and handoffs, one per feature
 docs/scenarios/     what the end-to-end tests cover, one file per command
 docs/specs/         facts about git, ssh, macOS and Linux; formats and protocols
@@ -170,6 +175,7 @@ Every command must keep these; `hx --agents-help` promises them to users.
 ## Commits and releases
 
 - One logical change per commit, each passing `make check` on its own.
+- Keep history linear. Push after each milestone and when the work is done.
 - Conventional Commits: `feat(clean): …`, `fix(cli): …`, `docs: …`,
   `build: …`, `chore: …`. Scopes in use: `cli`, `core`, `clean`,
   `mac-clean`, `dedup`, `pull`, `shuttle`.

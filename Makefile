@@ -7,11 +7,15 @@ ARGS ?=
 PREFIX ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help build release test fmt fmt-check lint check test-net doc run install uninstall clean
+.PHONY: help setup build release format format-check lint clippy \
+	test test-all e2e e2e-all test-net check run install uninstall docs docs-build clean
 
 help: ## List the targets
-	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) \
-		| awk 'BEGIN {FS = ":.*## "} {printf "  %-10s %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) \
+		| awk 'BEGIN {FS = ":.*## "} {printf "  %-12s %s\n", $$1, $$2}'
+
+setup: ## Install what development needs (rustup and uv must be there)
+	./scripts/setup.py
 
 build: ## Debug build of the workspace
 	$(CARGO) build --workspace
@@ -19,34 +23,48 @@ build: ## Debug build of the workspace
 release: ## Optimised build; binary at target/release/hx
 	$(CARGO) build --release -p hx
 
-test: ## Run every test in the workspace
-	$(CARGO) test --workspace
-
-fmt: ## Format all code
+format: ## Format all code
 	$(CARGO) fmt --all
 
-fmt-check: ## Fail if any code is not formatted
+format-check: ## Fail if any code is not formatted
 	$(CARGO) fmt --all --check
 
-lint: ## Clippy on all targets, warnings are errors
+lint: clippy ## Every lint, warnings are errors
+
+clippy: ## Clippy on all targets
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
 
-check: fmt-check lint test ## The commit gate: fmt-check, lint and test
+test: ## Run the fast unit tests, which are all of them
+	$(CARGO) test --workspace --lib
+	$(CARGO) test --workspace --bins
+
+test-all: test ## Run every unit test and documentation test
+	$(CARGO) test --workspace --doc
+
+e2e: ## Run the end-to-end tests that need no VM
+	$(CARGO) test --workspace --test '*'
+
+e2e-all: e2e test-net ## Run every end-to-end test
 
 test-net: ## Leak tests of hx shuttle in Linux VMs (needs Lima and cargo-zigbuild)
 	./scripts/test_net.py
 
-doc: ## Build API docs for the workspace crates
-	$(CARGO) doc --workspace --no-deps
+check: format-check lint docs-build test-all e2e ## The commit gate: everything but the VMs
 
 run: ## Run hx with ARGS, e.g. make run ARGS="clean --dry-run"
 	$(CARGO) run -q -p hx -- $(ARGS)
 
-install: ## Install hx with cargo (PREFIX=dir to choose where)
-	$(CARGO) install --locked --path crates/hx $(if $(PREFIX),--root $(PREFIX))
+install: ## Install hx and its shell completions (PREFIX=dir to choose where)
+	./scripts/install.py $(if $(PREFIX),--prefix $(PREFIX))
 
-uninstall: ## Remove an hx installed by `make install`
-	$(CARGO) uninstall hx $(if $(PREFIX),--root $(PREFIX))
+uninstall: ## Remove what `make install` installed
+	./scripts/install.py --uninstall $(if $(PREFIX),--prefix $(PREFIX))
+
+docs: ## Build the API docs and open them in a browser
+	$(CARGO) doc --workspace --no-deps --open
+
+docs-build: ## Build the API docs, warnings are errors
+	RUSTDOCFLAGS="-D warnings" $(CARGO) doc --workspace --no-deps
 
 clean: ## Remove build output (target/)
 	$(CARGO) clean
