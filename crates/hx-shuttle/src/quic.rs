@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use quinn::crypto::rustls::{NoInitialCipherSuite, QuicClientConfig, QuicServerConfig};
+use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use quinn::{ClientConfig, Connection, Endpoint, EndpointConfig, ServerConfig, TransportConfig};
-use quinn::{ConnectError, ConnectionError, RecvStream, SendStream, VarInt};
+use quinn::{RecvStream, SendStream, VarInt};
 use rcgen::{CertificateParams, KeyPair};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::aws_lc_rs::{self, kx_group::X25519MLKEM768};
@@ -22,6 +22,10 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::mux::MAX_STREAMS;
 
+pub use error::QuicError;
+
+mod error;
+
 const CERTIFICATE_NAME: &str = "hx-shuttle";
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -30,29 +34,6 @@ const SOCKET_BUFFER: usize = 4 * 1024 * 1024;
 
 /// The BLAKE3 hash of a certificate.
 pub type Fingerprint = [u8; 32];
-
-/// Why there is no QUIC connection.
-#[derive(Debug, thiserror::Error)]
-pub enum QuicError {
-    /// hx cannot identify itself.
-    #[error("cannot make a certificate")]
-    Certificate(#[from] rcgen::Error),
-    /// TLS does not take the certificate or the settings.
-    #[error(transparent)]
-    Tls(#[from] Error),
-    /// TLS has no cipher for the first packet.
-    #[error(transparent)]
-    NoCipher(#[from] NoInitialCipherSuite),
-    /// The socket cannot be used.
-    #[error(transparent)]
-    Socket(#[from] io::Error),
-    /// The connection cannot be started.
-    #[error(transparent)]
-    Start(#[from] ConnectError),
-    /// The server did not accept the connection.
-    #[error(transparent)]
-    Refused(#[from] ConnectionError),
-}
 
 /// The certificate of one side, for one session.
 pub struct Identity {
