@@ -1,13 +1,8 @@
 use hx_core::human::format_size;
 use hx_mac_clean::Item;
 
+use crate::ui::listing::{Table, column_width};
 use crate::ui::text::{RenderContext, plural};
-
-pub struct Table {
-    pub header: String,
-    /// One row per item, in the same order.
-    pub rows: Vec<String>,
-}
 
 pub fn table(items: &[Item], cx: &RenderContext) -> Table {
     let cells: Vec<[String; 4]> = items
@@ -21,16 +16,8 @@ pub fn table(items: &[Item], cx: &RenderContext) -> Table {
             ]
         })
         .collect();
-    let width = |column: usize, header: &str| {
-        cells
-            .iter()
-            .map(|row| row[column].chars().count())
-            .chain([header.len()])
-            .max()
-            .unwrap_or(0)
-    };
-    let kw = width(1, "KIND");
-    let mw = width(2, "MODIFIED");
+    let kw = column_width("KIND", cells.iter().map(|[_, kind, ..]| kind));
+    let mw = column_width("MODIFIED", cells.iter().map(|[_, _, modified, _]| modified));
     let line = |size: &str, kind: &str, modified: &str, path: &str| {
         format!("{size:>10}  {kind:<kw$}  {modified:<mw$}  {path}")
     };

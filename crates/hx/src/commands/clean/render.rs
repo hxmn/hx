@@ -4,13 +4,8 @@ use std::path::Path;
 use hx_clean::Artifact;
 use hx_core::human::format_size;
 
+use crate::ui::listing::{Table, column_width};
 use crate::ui::text::{RenderContext, plural};
-
-pub struct Table {
-    pub header: String,
-    /// One row per artifact, in the same order.
-    pub rows: Vec<String>,
-}
 
 pub fn table(artifacts: &[Artifact], cx: &RenderContext) -> Table {
     let cells: Vec<[String; 4]> = artifacts
@@ -24,16 +19,8 @@ pub fn table(artifacts: &[Artifact], cx: &RenderContext) -> Table {
             ]
         })
         .collect();
-    let width = |column: usize, header: &str| {
-        cells
-            .iter()
-            .map(|row| row[column].chars().count())
-            .chain([header.len()])
-            .max()
-            .unwrap_or(0)
-    };
-    let aw = width(1, "ARTIFACT");
-    let mw = width(2, "MODIFIED");
+    let aw = column_width("ARTIFACT", cells.iter().map(|[_, dir, ..]| dir));
+    let mw = column_width("MODIFIED", cells.iter().map(|[_, _, modified, _]| modified));
     let line = |size: &str, dir: &str, modified: &str, project: &str| {
         format!("{size:>10}  {dir:<aw$}  {modified:<mw$}  {project}")
     };

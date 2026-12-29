@@ -1,6 +1,7 @@
 use hx_core::human::format_size;
 use hx_dedup::{Match, Mode};
 
+use crate::ui::listing::{Table, column_width};
 use crate::ui::prompt::Wording;
 use crate::ui::text::{RenderContext, plural};
 
@@ -19,12 +20,6 @@ pub fn wording(mode: Mode) -> Wording {
     }
 }
 
-pub struct Table {
-    pub header: String,
-    /// One row per match, in the same order.
-    pub rows: Vec<String>,
-}
-
 pub fn table(matches: &[Match], cx: &RenderContext) -> Table {
     let cells: Vec<[String; 3]> = matches
         .iter()
@@ -36,12 +31,7 @@ pub fn table(matches: &[Match], cx: &RenderContext) -> Table {
             ]
         })
         .collect();
-    let dw = cells
-        .iter()
-        .map(|row| row[1].chars().count())
-        .chain(["DUPLICATE".len()])
-        .max()
-        .unwrap_or(0);
+    let dw = column_width("DUPLICATE", cells.iter().map(|[_, duplicate, _]| duplicate));
     let line = |size: &str, duplicate: &str, original: &str| {
         format!("{size:>10}  {duplicate:<dw$}  {original}")
     };

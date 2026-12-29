@@ -1,6 +1,7 @@
 use hx_pull::{Outcome, PullStep, Repository, SkipReason};
 
 use super::report::{Summary, status_name};
+use crate::ui::listing::column_width;
 use crate::ui::text::{RenderContext, plural};
 
 /// The header and one line per repository, without those that were already
@@ -21,13 +22,9 @@ pub fn table(repositories: &[Repository], cx: &RenderContext) -> Vec<String> {
     if rows.len() == 1 {
         return Vec::new();
     }
-    let width = |column: usize| {
-        rows.iter()
-            .map(|row| row[column].chars().count())
-            .max()
-            .unwrap_or(0)
-    };
-    let (sw, bw, dw) = (width(0), width(1), width(2));
+    let sw = column_width("", rows.iter().map(|[status, ..]| status));
+    let bw = column_width("", rows.iter().map(|[_, branch, ..]| branch));
+    let dw = column_width("", rows.iter().map(|[_, _, details, _]| details));
     rows.iter()
         .map(|[status, branch, details, path]| {
             format!("{status:<sw$}  {branch:<bw$}  {details:<dw$}  {path}")

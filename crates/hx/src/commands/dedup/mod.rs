@@ -6,24 +6,25 @@ mod render;
 mod report;
 
 use std::env;
-use std::io::{self, IsTerminal, Write};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
 
-use anyhow::Context;
 use hx_dedup::{
-    CACHE_FILE_NAME, FindOptions, Found, HashCache, Mode, Progress, apply, find_matches,
+    CACHE_FILE_NAME, FindOptions, Found, HashCache, Match, Mode, Progress, apply, find_matches,
     remove_emptied_dirs,
 };
 
 use crate::cli::{DedupArgs, usage_error};
-use crate::ui::mode::{self, is_interactive, resolve_run_mode};
-use crate::ui::progress::start_spinner;
-use crate::ui::prompt::{self, Selection, TerminalPrompter};
+use crate::ui::listing::choose_rows;
+use crate::ui::mode::{RunMode, is_interactive, resolve_run_mode};
+use crate::ui::output::{Output, exit_code, print_json};
 use crate::ui::text::{RenderContext, error_chain, plural};
 use ask::{AskDir, DedupDirs, TerminalAsker};
 use report::{Outcome, Report, ReportInput, Summary};
+
+const NOTHING_CHANGED: &str = "Nothing changed.";
 
 pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
     let terminals = is_interactive();
@@ -33,69 +34,27 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
     let home = env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from);
-    let human = !args.json;
-    let show_progress = human && io::stderr().is_terminal();
+    let output = Output::new(args.json);
 
-    let mut asker = TerminalAsker { home: home.clone() };
-    let asker = (terminals && human).then_some(&mut asker as &mut dyn AskDir);
-    let (duplicates, originals) =
-        match ask::ask_missing_dirs(args.duplicates.clone(), args.originals.clone(), asker)? {
-            DedupDirs::Complete {
-                duplicates,
-                originals,
-            } => (duplicates, originals),
-            DedupDirs::Missing => usage_error(
-                "pass --duplicates <DIR> and --originals <DIR>, or run in a terminal to be asked",
-            ),
-            DedupDirs::Cancelled => {
-                println!("Nothing changed.");
-                return Ok(ExitCode::SUCCESS);
-            }
-            DedupDirs::Interrupted => return Ok(ExitCode::from(130)),
-        };
+    let can_ask = terminals && output.human;
+    let (duplicates, originals) = match complete_dirs(args, home.clone(), can_ask)? {
+        ControlFlow::Continue(dirs) => dirs,
+        ControlFlow::Break(code) => return Ok(code),
+    };
     let (duplicates, originals) = dirs::check_dirs(&duplicates, &originals, action)?;
 
-    let mut notes = Vec::new();
     let cache_path = hx_core::dirs::cache_dir(
         env::var_os("XDG_CACHE_HOME").as_deref(),
         home.as_deref().map(Path::as_os_str),
     )
     .map(|dir| dir.join(CACHE_FILE_NAME));
-    let mut cache = match &cache_path {
-        Some(path) => {
-            let (cache, problem) = HashCache::load(path.clone());
-            if let Some(problem) = problem {
-                notes.push(format!(
-                    "warning: ignored the hash cache: {}",
-                    error_chain(&problem)
-                ));
-            }
-            cache
-        }
-        None => HashCache::new(),
-    };
-
-    let progress = start_spinner(show_progress, "Scanning…".to_string());
     let options = FindOptions {
         duplicates: &duplicates,
         originals: &originals,
         hidden: args.hidden,
         min_size: args.min_size,
     };
-    let found = find_matches(&options, &mut cache, &|step| match step {
-        Progress::Hashing { done, total } => {
-            progress.set_message(format!("Hashing {done}/{total} files…"));
-        }
-    });
-    progress.finish_and_clear();
-    let saved = cache.save();
-    if let Some(err) = found.cache_error.as_ref().or(saved.as_ref().err()) {
-        notes.push(format!(
-            "warning: could not save the hash cache: {}",
-            error_chain(err)
-        ));
-    }
-    notes.splice(0..0, scan_notes(&found));
+    let (found, notes) = find_duplicates(&options, cache_path.as_deref(), output);
 
     let current_dir = env::current_dir().ok();
     let cx = RenderContext {
@@ -105,76 +64,30 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
     };
     let matches = &found.matches;
     let table = render::table(matches, &cx);
-    if human {
+    if output.human {
         if matches.is_empty() {
             println!("No duplicates found.");
             print_notes(&notes);
             return Ok(ExitCode::SUCCESS);
         }
-        println!("{}", table.header);
-        for row in &table.rows {
-            println!("{row}");
-        }
-        println!();
         let total: u64 = matches.iter().map(|m| m.size_bytes).sum();
-        println!("{}", render::found_line(matches.len(), total));
+        table.print(&render::found_line(matches.len(), total));
         print_notes(&notes);
     }
 
-    let selected: Vec<usize> = match run_mode {
-        mode::RunMode::DryRun => Vec::new(),
-        mode::RunMode::DeleteAll => (0..matches.len()).collect(),
-        mode::RunMode::Interactive => {
-            io::stdout().flush().context("cannot write to stdout")?;
-            let sizes: Vec<u64> = matches.iter().map(|m| m.size_bytes).collect();
-            let mut prompter = TerminalPrompter {
-                wording: render::wording(action),
-            };
-            match prompt::select_rows(&mut prompter, &sizes, &table.rows)? {
-                Selection::Delete(indices) => indices,
-                Selection::Cancelled => {
-                    println!("Nothing changed.");
-                    return Ok(ExitCode::SUCCESS);
-                }
-                Selection::Interrupted => return Ok(ExitCode::from(130)),
-            }
-        }
+    let sizes: Vec<u64> = matches.iter().map(|m| m.size_bytes).collect();
+    let wording = render::wording(action);
+    let selected = match choose_rows(&run_mode, wording, &sizes, &table.rows, NOTHING_CHANGED)? {
+        ControlFlow::Continue(selected) => selected,
+        ControlFlow::Break(code) => return Ok(code),
     };
-
-    let mut outcomes = vec![Outcome::Planned; matches.len()];
-    let mut deleted = Vec::new();
-    let (doing, verb) = match action {
-        Mode::Delete => ("Deleting", "delete"),
-        Mode::Symlink | Mode::Hardlink => ("Linking", "replace"),
-    };
-    let progress = start_spinner(show_progress, String::new());
-    for (n, &index) in selected.iter().enumerate() {
-        let m = &matches[index];
-        let shown = cx.path(&m.duplicate);
-        progress.set_message(format!("{doing} {}/{}: {shown}", n + 1, selected.len()));
-        outcomes[index] = match apply(action, &duplicates, m) {
-            Ok(()) => {
-                if action == Mode::Delete {
-                    deleted.push(m.duplicate.clone());
-                }
-                Outcome::Done
-            }
-            Err(err) => {
-                let reason = error_chain(&err);
-                if human {
-                    progress.suspend(|| eprintln!("error: cannot {verb} {shown}: {reason}"));
-                }
-                Outcome::Failed(reason)
-            }
-        };
-    }
-    progress.finish_and_clear();
-    let removed_dirs = remove_emptied_dirs(&duplicates, &deleted);
+    let outcomes = apply_selected(action, &duplicates, matches, &selected, output, &cx);
+    let removed_dirs = remove_emptied_dirs(&duplicates, &deleted_files(action, matches, &outcomes));
 
     let summary = Summary::new(matches, &outcomes);
-    if !human {
-        let report = Report::new(&ReportInput {
-            dry_run: run_mode == mode::RunMode::DryRun,
+    if !output.human {
+        print_json(&Report::new(&ReportInput {
+            dry_run: run_mode == RunMode::DryRun,
             mode: action,
             duplicates: &duplicates,
             originals: &originals,
@@ -182,12 +95,8 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
             found: &found,
             outcomes: &outcomes,
             removed_dirs,
-        });
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&report).context("cannot write the report")?
-        );
-    } else if run_mode == mode::RunMode::DryRun {
+        }))?;
+    } else if run_mode == RunMode::DryRun {
         println!("Dry run: nothing changed.");
     } else {
         println!(
@@ -201,11 +110,111 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
             )
         );
     }
-    Ok(if summary.failed == 0 {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(1)
-    })
+    Ok(exit_code(summary.failed))
+}
+
+fn complete_dirs(
+    args: &DedupArgs,
+    home: Option<PathBuf>,
+    can_ask: bool,
+) -> anyhow::Result<ControlFlow<ExitCode, (PathBuf, Vec<PathBuf>)>> {
+    let mut asker = TerminalAsker { home };
+    let asker = can_ask.then_some(&mut asker as &mut dyn AskDir);
+    Ok(
+        match ask::ask_missing_dirs(args.duplicates.clone(), args.originals.clone(), asker)? {
+            DedupDirs::Complete {
+                duplicates,
+                originals,
+            } => ControlFlow::Continue((duplicates, originals)),
+            DedupDirs::Missing => usage_error(
+                "pass --duplicates <DIR> and --originals <DIR>, or run in a terminal to be asked",
+            ),
+            DedupDirs::Cancelled => {
+                println!("{NOTHING_CHANGED}");
+                ControlFlow::Break(ExitCode::SUCCESS)
+            }
+            DedupDirs::Interrupted => ControlFlow::Break(ExitCode::from(130)),
+        },
+    )
+}
+
+fn find_duplicates(
+    options: &FindOptions,
+    cache_path: Option<&Path>,
+    output: Output,
+) -> (Found, Vec<String>) {
+    let (mut cache, load_error) = match cache_path {
+        Some(path) => HashCache::load(path.to_path_buf()),
+        None => (HashCache::new(), None),
+    };
+    let progress = output.start_spinner("Scanning…".to_string());
+    let found = find_matches(options, &mut cache, &|step| match step {
+        Progress::Hashing { done, total } => {
+            progress.set_message(format!("Hashing {done}/{total} files…"));
+        }
+    });
+    progress.finish_and_clear();
+    let save_error = cache.save().err();
+
+    let mut notes = scan_notes(&found);
+    if let Some(err) = &load_error {
+        notes.push(format!(
+            "warning: ignored the hash cache: {}",
+            error_chain(err)
+        ));
+    }
+    if let Some(err) = found.cache_error.as_ref().or(save_error.as_ref()) {
+        notes.push(format!(
+            "warning: could not save the hash cache: {}",
+            error_chain(err)
+        ));
+    }
+    (found, notes)
+}
+
+fn apply_selected(
+    action: Mode,
+    duplicates: &Path,
+    matches: &[Match],
+    selected: &[usize],
+    output: Output,
+    cx: &RenderContext,
+) -> Vec<Outcome> {
+    let (doing, verb) = match action {
+        Mode::Delete => ("Deleting", "delete"),
+        Mode::Symlink | Mode::Hardlink => ("Linking", "replace"),
+    };
+    let mut outcomes = vec![Outcome::Planned; matches.len()];
+    let progress = output.start_spinner(String::new());
+    for (n, &index) in selected.iter().enumerate() {
+        let (Some(m), Some(outcome)) = (matches.get(index), outcomes.get_mut(index)) else {
+            continue;
+        };
+        let shown = cx.path(&m.duplicate);
+        progress.set_message(format!("{doing} {}/{}: {shown}", n + 1, selected.len()));
+        *outcome = match apply(action, duplicates, m) {
+            Ok(()) => Outcome::Done,
+            Err(err) => {
+                let reason = error_chain(&err);
+                output.print_row_error(&progress, &format!("cannot {verb} {shown}: {reason}"));
+                Outcome::Failed(reason)
+            }
+        };
+    }
+    progress.finish_and_clear();
+    outcomes
+}
+
+fn deleted_files(action: Mode, matches: &[Match], outcomes: &[Outcome]) -> Vec<PathBuf> {
+    if action != Mode::Delete {
+        return Vec::new();
+    }
+    matches
+        .iter()
+        .zip(outcomes)
+        .filter(|(_, outcome)| **outcome == Outcome::Done)
+        .map(|(m, _)| m.duplicate.clone())
+        .collect()
 }
 
 fn scan_notes(found: &Found) -> Vec<String> {

@@ -6,19 +6,20 @@ mod render;
 mod report;
 
 use std::fs;
-use std::io::{self, IsTerminal, Write};
-use std::path::PathBuf;
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
-use hx_mac_clean::{ItemKind, Scan, ScanOptions, find_apps, scan};
+use hx_mac_clean::{Item, ItemKind, Scan, ScanOptions, find_apps, scan};
 
 use crate::cli::{MacCleanArgs, usage_error};
 use crate::config::Config;
+use crate::ui::listing::choose_rows;
 use crate::ui::mode::{RunMode, is_interactive, resolve_run_mode};
-use crate::ui::progress::start_spinner;
-use crate::ui::prompt::{self, Selection, TerminalPrompter, Wording};
+use crate::ui::output::{Output, exit_code, print_json};
+use crate::ui::prompt::Wording;
 use crate::ui::text::{RenderContext, error_chain, plural};
 use dirs::{DirInputs, MacCleanDirs};
 use report::{Outcome, Report, ReportInput};
@@ -41,25 +42,12 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
         config_app_dirs: &config.mac_clean.app_dirs,
     })
     .unwrap_or_else(|message| usage_error(message));
-    let human = !args.json;
-    let show_progress = human && io::stderr().is_terminal();
-
+    let output = Output::new(args.json);
     let kinds = searched_kinds(&args.kinds, config.mac_clean.enabled_kinds()?);
-    let home =
-        fs::canonicalize(&home).with_context(|| format!("cannot scan {}", home.display()))?;
-    if !home.join("Library").is_dir() {
-        anyhow::bail!(
-            "cannot scan {}: it has no Library directory, so it is not a macOS home directory",
-            home.display()
-        );
-    }
-    // A mistyped one would make installed apps look uninstalled: docs/adrs/ADR-0007-mac-clean-deletion-scope-and-interaction.md
-    for dir in &args.app_dirs {
-        fs::read_dir(dir)
-            .with_context(|| format!("cannot read app directory {}", dir.display()))?;
-    }
+    let home = check_home(&home)?;
+    check_app_dirs(&args.app_dirs)?;
 
-    let progress = start_spinner(show_progress, "Looking for installed apps…".to_string());
+    let progress = output.start_spinner("Looking for installed apps…".to_string());
     let apps = find_apps(&app_dirs);
     progress.set_message("Scanning the home directory…");
     let now = SystemTime::now();
@@ -86,64 +74,23 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
 
     let items = &found.items;
     let table = render::table(items, &cx);
-    if human {
+    if output.human {
         if items.is_empty() {
             println!("Nothing to clean.");
             print_notes(&notes);
             return Ok(ExitCode::SUCCESS);
         }
-        println!("{}", table.header);
-        for row in &table.rows {
-            println!("{row}");
-        }
-        println!();
         let total: u64 = items.iter().map(|item| item.size_bytes).sum();
-        println!("{}", render::found_line(items.len(), total));
+        table.print(&render::found_line(items.len(), total));
         print_notes(&notes);
     }
 
-    let selected: Vec<usize> = match mode {
-        RunMode::DryRun => Vec::new(),
-        RunMode::DeleteAll => (0..items.len()).collect(),
-        RunMode::Interactive => {
-            io::stdout().flush().context("cannot write to stdout")?;
-            let sizes: Vec<u64> = items.iter().map(|item| item.size_bytes).collect();
-            let mut prompter = TerminalPrompter { wording: WORDING };
-            match prompt::select_rows(&mut prompter, &sizes, &table.rows)? {
-                Selection::Delete(indices) => indices,
-                Selection::Cancelled => {
-                    println!("Nothing deleted.");
-                    return Ok(ExitCode::SUCCESS);
-                }
-                Selection::Interrupted => return Ok(ExitCode::from(130)),
-            }
-        }
+    let sizes: Vec<u64> = items.iter().map(|item| item.size_bytes).collect();
+    let selected = match choose_rows(&mode, WORDING, &sizes, &table.rows, "Nothing deleted.")? {
+        ControlFlow::Continue(selected) => selected,
+        ControlFlow::Break(code) => return Ok(code),
     };
-
-    let mut outcomes = vec![Outcome::WouldDelete; items.len()];
-    let progress = start_spinner(show_progress, String::new());
-    for (done, &index) in selected.iter().enumerate() {
-        let item = &items[index];
-        progress.set_message(format!(
-            "Deleting {}/{}: {}",
-            done + 1,
-            selected.len(),
-            cx.path(&item.path)
-        ));
-        outcomes[index] = match hx_mac_clean::delete(&home, &item.path) {
-            Ok(()) => Outcome::Deleted,
-            Err(err) => {
-                let reason = error_chain(&err);
-                if human {
-                    progress.suspend(|| {
-                        eprintln!("error: cannot delete {}: {reason}", cx.path(&item.path));
-                    });
-                }
-                Outcome::Failed(reason)
-            }
-        };
-    }
-    progress.finish_and_clear();
+    let outcomes = delete_selected(&home, items, &selected, output, &cx);
 
     let report = Report::new(&ReportInput {
         dry_run: mode == RunMode::DryRun,
@@ -159,11 +106,8 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
         now,
     });
     let summary = &report.summary;
-    if !human {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&report).context("cannot write the report")?
-        );
+    if !output.human {
+        print_json(&report)?;
     } else if mode == RunMode::DryRun {
         println!("Dry run: nothing deleted.");
     } else {
@@ -172,11 +116,55 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
             render::deleted_line(summary.deleted, summary.deleted_bytes, summary.failed)
         );
     }
-    Ok(if summary.failed == 0 {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(1)
-    })
+    Ok(exit_code(summary.failed))
+}
+
+fn check_home(home: &Path) -> anyhow::Result<PathBuf> {
+    let home = fs::canonicalize(home).with_context(|| format!("cannot scan {}", home.display()))?;
+    if !home.join("Library").is_dir() {
+        anyhow::bail!(
+            "cannot scan {}: it has no Library directory, so it is not a macOS home directory",
+            home.display()
+        );
+    }
+    Ok(home)
+}
+
+// A mistyped one would make installed apps look uninstalled: docs/adrs/ADR-0007-mac-clean-deletion-scope-and-interaction.md
+fn check_app_dirs(dirs: &[PathBuf]) -> anyhow::Result<()> {
+    for dir in dirs {
+        fs::read_dir(dir)
+            .with_context(|| format!("cannot read app directory {}", dir.display()))?;
+    }
+    Ok(())
+}
+
+fn delete_selected(
+    home: &Path,
+    items: &[Item],
+    selected: &[usize],
+    output: Output,
+    cx: &RenderContext,
+) -> Vec<Outcome> {
+    let mut outcomes = vec![Outcome::WouldDelete; items.len()];
+    let progress = output.start_spinner(String::new());
+    for (done, &index) in selected.iter().enumerate() {
+        let (Some(item), Some(outcome)) = (items.get(index), outcomes.get_mut(index)) else {
+            continue;
+        };
+        let shown = cx.path(&item.path);
+        progress.set_message(format!("Deleting {}/{}: {shown}", done + 1, selected.len()));
+        *outcome = match hx_mac_clean::delete(home, &item.path) {
+            Ok(()) => Outcome::Deleted,
+            Err(err) => {
+                let reason = error_chain(&err);
+                output.print_row_error(&progress, &format!("cannot delete {shown}: {reason}"));
+                Outcome::Failed(reason)
+            }
+        };
+    }
+    progress.finish_and_clear();
+    outcomes
 }
 
 fn searched_kinds(named: &[ItemKind], enabled: Vec<ItemKind>) -> Vec<ItemKind> {
@@ -233,7 +221,6 @@ fn print_notes(notes: &[String]) {
 mod tests {
     use super::*;
     use hx_mac_clean::Warning;
-    use std::path::Path;
 
     #[test]
     fn named_kinds_replace_the_enabled_ones() {
