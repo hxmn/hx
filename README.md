@@ -459,8 +459,8 @@ make check      # format, lints, docs and tests: the gate for every commit
 make test-net   # leak tests of hx shuttle, in Linux VMs with Lima
 ```
 
-`make check` is the whole CI and runs locally; GitHub Actions only builds
-releases. Commits follow [Conventional Commits](https://www.conventionalcommits.org/),
+GitHub Actions runs the same checks for every pull request, the tests on Linux
+and macOS. Commits follow [Conventional Commits](https://www.conventionalcommits.org/),
 one logical change each. [`AGENTS.md`](AGENTS.md) has the conventions for
 people and coding agents alike, design decisions are recorded in
 [`docs/adrs/`](docs/adrs/), and each command's plan is in
