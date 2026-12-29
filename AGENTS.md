@@ -63,10 +63,11 @@ crates/hx-shuttle-root/ all of hx shuttle that runs as root: policy, packet
                     filter, routes, DNS, undoing them
 tests/net/          leak tests of hx shuttle, run in VMs by scripts/test_net.py
 scripts/            what the Makefile calls: uv scripts for Python 3.15
-docs/CONVENTIONS.md names, comments, git, the Makefile, where documents go
+docs/CONVENTIONS.md the engineering rules, copied from hxmn/conventions
 docs/TERMS.md       the words hx uses, one for each thing
 docs/adrs/          architecture decision records
 docs/backlog/       tasks found on the way and not done yet
+docs/choices/       questions answered without the owner; apply the changed ones first
 docs/plans/         plans and handoffs, one per feature
 docs/scenarios/     what the end-to-end tests cover, one file per command
 docs/specs/         facts about git, ssh, macOS and Linux; formats and protocols
@@ -137,7 +138,7 @@ Every command must keep these; `hx --agents-help` promises them to users.
 4. Add the end-to-end tests to `docs/scenarios/SCENARIO-<number>-<command>.md`.
 5. Write an ADR in `docs/adrs/` for any decision with real alternatives, and
    a plan in `docs/plans/` for a new feature. `docs/CONVENTIONS.md`, rules 30
-   to 38, says how documents are named and numbered.
+   to 39, says how documents are named and numbered.
 
 ## Testing
 

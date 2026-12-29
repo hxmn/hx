@@ -26,9 +26,10 @@ SUFFIXES = "mut ref unchecked".split()
 MAX_WORDS = 4
 REASON = re.compile(r": (docs/(adrs|specs)/[\w.-]+\.md|https://\S+)$")
 DOCUMENTS = {
-    "adrs": "ADR", "backlog": "BACKLOG", "plans": "PLAN",
+    "adrs": "ADR", "backlog": "BACKLOG", "choices": "CHOICE", "plans": "PLAN",
     "scenarios": "SCENARIO", "specs": "SPEC",
 }  # fmt: skip
+ARCHIVES = {"done", "obsolete", "rejected"}
 SCRIPT_HEAD = "#!/usr/bin/env -S uv run --script\n# /// script\n"
 
 
@@ -100,7 +101,7 @@ def rust_problems(file, parser):
 def document_problems(files):
     numbers = Counter()
     for file in files:
-        parts = Path(file).parts
+        parts = [part for part in Path(file).parts if part not in ARCHIVES]
         if parts[0] != "docs" or len(parts) < 3 or parts[1] not in DOCUMENTS:
             continue
         prefix = DOCUMENTS[parts[1]]
@@ -115,7 +116,7 @@ def document_problems(files):
 
 
 def link_problems(file, text):
-    for path in re.findall(r"docs/(?:adrs|specs)/[A-Z]+-\d{4}-[\w-]+\.md", text):
+    for path in re.findall(r"docs/(?:adrs|specs)/(?:obsolete/)?[A-Z]+-\d{4}-[\w-]+\.md", text):
         if not (REPOSITORY / path).exists():
             yield file, 7, f"{path} does not exist"
     if file.endswith(".md"):
