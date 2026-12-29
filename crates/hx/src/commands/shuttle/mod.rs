@@ -27,6 +27,7 @@ use hx_shuttle_root::lock::{Os, TunDevice, describe};
 use hx_shuttle_root::network::{connected_networks, free_tunnel_network, read_network};
 use hx_shuttle_root::policy::{Openings, Policy, networks_kept_closed};
 use hx_shuttle_root::system::RealSystem;
+use ipnet::Ipv4Net;
 use tokio::runtime::Runtime;
 
 use crate::cli::{ShuttleArgs, TransportArg, usage_error};
@@ -87,25 +88,8 @@ fn start_session(
 
     let mut pinned = None;
     if !args.dry_run {
-        let session = env::var("SSH_CONNECTION").ok();
-        preflight::check_ssh_session(session.as_deref(), &policy, &networks).unwrap_or_else(
-            |cut| {
-                let args: Vec<String> = env::args_os()
-                    .skip(1)
-                    .map(|arg| arg.to_string_lossy().into_owned())
-                    .collect();
-                usage_error(&refusal::refusal_text(&cut, &args, &destination))
-            },
-        );
-        let previous = preflight::read_previous_run(&Journal::default(), &destination.to_string());
-        match previous.context(PREVIOUS_RUN_UNREADABLE)? {
-            PreviousRun::Nothing => {}
-            PreviousRun::Resume(server) => pinned = Some(server),
-            PreviousRun::Other(host) => usage_error(&format!(
-                "a crashed run left this machine locked for {host}: run hx shuttle --unlock first"
-            )),
-            PreviousRun::Running => anyhow::bail!("hx shuttle is already running"),
-        }
+        check_ssh_session(&policy, &networks, &destination);
+        pinned = read_pinned_server(&destination)?;
         require_sudo(runtime, interactive);
     }
 
@@ -132,21 +116,9 @@ fn start_session(
         }
     }
     if args.dry_run {
-        let net = free_tunnel_network(&addresses, &routes)
+        let tunnel = free_tunnel_network(&addresses, &routes)
             .context("no address for the tunnel is free")?;
-        let resolver = net.hosts().nth(1).unwrap_or(net.addr());
-        let tunnel = TunDevice {
-            name: SAMPLE_NAME.into(),
-            resolver,
-        };
-        print!("{}", describe(Os::CURRENT, &openings, &tunnel));
-        if args.transport == TransportArg::Auto {
-            let port = args
-                .udp_port
-                .map_or("one port".into(), |port| format!("port {port}"));
-            let server = openings.server.ip();
-            println!("\n# Later, if QUIC is available: UDP to {server}, {port}");
-        }
+        print_changes(args, &openings, tunnel);
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -187,6 +159,44 @@ fn start_session(
         counters: Arc::default(),
     };
     runtime.block_on(live::run_tunnel(options, tui))
+}
+
+fn check_ssh_session(policy: &Policy, networks: &[Ipv4Net], destination: &Destination) {
+    let session = env::var("SSH_CONNECTION").ok();
+    if let Err(cut) = preflight::check_ssh_session(session.as_deref(), policy, networks) {
+        let args: Vec<String> = env::args_os()
+            .skip(1)
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        usage_error(&refusal::refusal_text(&cut, &args, destination));
+    }
+}
+
+fn read_pinned_server(destination: &Destination) -> anyhow::Result<Option<SocketAddrV4>> {
+    let previous = preflight::read_previous_run(&Journal::default(), &destination.to_string());
+    match previous.context(PREVIOUS_RUN_UNREADABLE)? {
+        PreviousRun::Nothing => Ok(None),
+        PreviousRun::Resume(server) => Ok(Some(server)),
+        PreviousRun::Other(host) => usage_error(&format!(
+            "a crashed run left this machine locked for {host}: run hx shuttle --unlock first"
+        )),
+        PreviousRun::Running => anyhow::bail!("hx shuttle is already running"),
+    }
+}
+
+fn print_changes(args: &ShuttleArgs, openings: &Openings, tunnel: Ipv4Net) {
+    let device = TunDevice {
+        name: SAMPLE_NAME.into(),
+        resolver: tunnel.hosts().nth(1).unwrap_or(tunnel.addr()),
+    };
+    print!("{}", describe(Os::CURRENT, openings, &device));
+    if args.transport == TransportArg::Auto {
+        let port = args
+            .udp_port
+            .map_or("one port".into(), |port| format!("port {port}"));
+        let server = openings.server.ip();
+        println!("\n# Later, if QUIC is available: UDP to {server}, {port}");
+    }
 }
 
 fn destination(args: &ShuttleArgs, config: &ShuttleConfig) -> anyhow::Result<Destination> {

@@ -213,20 +213,26 @@ pub async fn run_session(
         link,
         ..
     } = session;
+    drop(link);
+    report.ssh_latency = latency;
+    report.quic_latency = fast_latency;
+    report.outages = outages;
+    report.ending = end_session(end, around, options.policy.restore).await;
+    report.duration = start.elapsed();
+    Ok(report)
+}
+
+async fn end_session(reason: StopReason, surroundings: Surroundings, restore: bool) -> Ending {
     let Surroundings {
         root,
         stack,
         events,
         ..
-    } = around;
-    drop(link);
-    report.ssh_latency = latency;
-    report.quic_latency = fast_latency;
-    report.outages = outages;
-    report.ending = match end {
+    } = surroundings;
+    match reason {
         // Without a goodbye the helper keeps the lock or restores: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
         StopReason::DeviceFailed(why) => {
-            let state = if options.policy.restore {
+            let state = if restore {
                 "the network is restored"
             } else {
                 "the machine stays locked: run hx shuttle --unlock"
@@ -248,9 +254,7 @@ pub async fn run_session(
             }
             Err(why) => Ending::Broken(why.to_string()),
         },
-    };
-    report.duration = start.elapsed();
-    Ok(report)
+    }
 }
 
 async fn wait_for_quit(commands: &mut mpsc::UnboundedReceiver<SessionCommand>) {
