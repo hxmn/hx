@@ -2,7 +2,9 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use anyhow::Context;
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
+use hx_core::human::{parse_age, parse_size};
 use hx_dedup::Mode;
 use hx_mac_clean::ItemKind;
 use hx_shuttle::config::{parse_dead_after, parse_network};
@@ -74,7 +76,7 @@ pub struct CleanArgs {
     pub paths: Vec<PathBuf>,
 
     /// Only projects not modified for at least AGE: a number and d, w, m or y (30d, 8w, 6m, 1y)
-    #[arg(long, value_name = "AGE", value_parser = parse_age_arg)]
+    #[arg(long, value_name = "AGE", value_parser = parse_age)]
     pub older_than: Option<Duration>,
 
     /// List what would be deleted and delete nothing
@@ -108,15 +110,15 @@ files in Downloads). Leftovers are found by a rule of thumb: read the list
 before you confirm. Deletion is permanent.")]
 pub struct MacCleanArgs {
     /// Only these kinds, separated by commas: leftover, cache, log, xcode, installer [default: all]
-    #[arg(long = "kind", value_name = "KIND", value_delimiter = ',', value_parser = parse_kind_arg)]
+    #[arg(long = "kind", value_name = "KIND", value_delimiter = ',', value_parser = parse_kind)]
     pub kinds: Vec<ItemKind>,
 
     /// Only items not modified for at least AGE: a number and d, w, m or y (30d, 8w, 6m, 1y)
-    #[arg(long, value_name = "AGE", default_value = "30d", value_parser = parse_age_arg)]
+    #[arg(long, value_name = "AGE", default_value = "30d", value_parser = parse_age)]
     pub older_than: Duration,
 
     /// Smallest cache, log, Xcode or installer item to list: bytes, or a number and K, M or G
-    #[arg(long, value_name = "SIZE", default_value = "1M", value_parser = parse_size_arg)]
+    #[arg(long, value_name = "SIZE", default_value = "1M", value_parser = parse_size)]
     pub min_size: u64,
 
     /// Scan DIR instead of your home directory (needs --apps)
@@ -162,11 +164,11 @@ pub struct DedupArgs {
     pub originals: Vec<PathBuf>,
 
     /// What happens to a duplicate: delete, symlink or hardlink (a link to its original)
-    #[arg(long, value_name = "MODE", default_value = "delete", value_parser = parse_mode_arg)]
+    #[arg(long, value_name = "MODE", default_value = "delete", value_parser = parse_mode)]
     pub mode: Mode,
 
     /// Smallest file to compare: bytes, or a number and K, M or G
-    #[arg(long, value_name = "SIZE", default_value = "1", value_parser = parse_size_arg)]
+    #[arg(long, value_name = "SIZE", default_value = "1", value_parser = parse_size)]
     pub min_size: u64,
 
     /// Also compare hidden files and files in hidden directories (names starting with a dot)
@@ -302,26 +304,16 @@ pub struct CompletionArgs {
     pub shell: clap_complete::Shell,
 }
 
-fn parse_age_arg(text: &str) -> Result<Duration, String> {
-    hx_core::human::parse_age(text).map_err(|err| err.to_string())
+fn parse_kind(text: &str) -> anyhow::Result<ItemKind> {
+    let names = ItemKind::names();
+    ItemKind::from_name(text)
+        .with_context(|| format!("unknown kind \"{text}\": expected one of {names}"))
 }
 
-fn parse_size_arg(text: &str) -> Result<u64, String> {
-    hx_core::human::parse_size(text).map_err(|err| err.to_string())
-}
-
-fn parse_kind_arg(text: &str) -> Result<ItemKind, String> {
-    ItemKind::from_name(text).ok_or_else(|| {
-        format!(
-            "unknown kind \"{text}\": expected one of {}",
-            ItemKind::names()
-        )
-    })
-}
-
-fn parse_mode_arg(text: &str) -> Result<Mode, String> {
+fn parse_mode(text: &str) -> anyhow::Result<Mode> {
+    let names = Mode::names();
     Mode::from_name(text)
-        .ok_or_else(|| format!("unknown mode \"{text}\": expected one of {}", Mode::names()))
+        .with_context(|| format!("unknown mode \"{text}\": expected one of {names}"))
 }
 
 /// Reports an invalid combination of arguments the way clap does and exits
