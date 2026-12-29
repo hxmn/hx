@@ -21,8 +21,9 @@ const GRAPH_ROWS: u16 = 4;
 
 pub fn draw(frame: &mut Frame, app: &App, now: Duration) {
     let warnings = warning_lines(app);
+    let warning_rows = u16::try_from(warnings.len()).unwrap_or(u16::MAX);
     let (graph, rest) = if app.details.is_some() {
-        let fixed = FIXED_ROWS + warnings.len() as u16;
+        let fixed = warning_rows.saturating_add(FIXED_ROWS);
         let room = frame.area().height.saturating_sub(fixed);
         let graph = Constraint::Length((room / 3).max(GRAPH_ROWS));
         (graph, Constraint::Fill(1))
@@ -31,7 +32,7 @@ pub fn draw(frame: &mut Frame, app: &App, now: Duration) {
     };
     let [head, alarm, title, graph, traffic, counts, rest, keys] = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Length(warnings.len() as u16),
+        Constraint::Length(warning_rows),
         Constraint::Length(1),
         graph,
         Constraint::Length(1),
@@ -73,7 +74,8 @@ pub fn draw(frame: &mut Frame, app: &App, now: Duration) {
 }
 
 fn area_after(area: Rect, line: &Line) -> Rect {
-    let taken = (line.width() as u16 + 2).min(area.width);
+    let width = u16::try_from(line.width()).unwrap_or(u16::MAX);
+    let taken = width.saturating_add(2).min(area.width);
     Rect {
         x: area.x + taken,
         width: area.width - taken,
@@ -275,7 +277,7 @@ mod tests {
             via: Transport::Quic,
             why: "measured".into(),
         };
-        app.on_event(Duration::from_secs(2520), &using);
+        app.on_event(Duration::from_mins(42), &using);
         let latency = Duration::from_millis(120);
         app.on_event(
             Duration::from_secs(2529),

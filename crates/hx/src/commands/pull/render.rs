@@ -169,7 +169,7 @@ mod tests {
             home: None,
         };
         let repos = [repo("/a", Some("main"), Outcome::UpToDate { ahead: 0 })];
-        assert!(table(&repos, &cx).is_empty());
+        assert_eq!(table(&repos, &cx), Vec::<String>::new());
         assert_eq!(
             summary_line(&Summary::new(&repos)),
             "1 repository: 1 up to date."

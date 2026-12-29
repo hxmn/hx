@@ -17,6 +17,7 @@ pub struct Walk {
 /// Lists every regular file below `root`. Symlinks are neither followed nor
 /// listed; nor are sockets, FIFOs and devices. Entries whose name starts
 /// with a dot, and everything below them, are skipped unless `hidden`.
+#[must_use]
 pub fn walk(root: &Path, hidden: bool) -> Walk {
     let mut found = Walk::default();
     let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
@@ -101,7 +102,7 @@ mod tests {
         let found = walk(root, false);
         assert_eq!(names(&found, root), ["a/deep/y.txt", "a/z.txt", "b.txt"]);
         assert_eq!(found.files[0].size, 3);
-        assert!(found.warnings.is_empty());
+        assert_eq!(found.warnings, []);
     }
 
     #[test]
@@ -135,7 +136,7 @@ mod tests {
     fn missing_root_is_a_warning() {
         let tmp = tempfile::tempdir().unwrap();
         let found = walk(&tmp.path().join("missing"), false);
-        assert!(found.files.is_empty());
+        assert_eq!(found.files, []);
         assert_eq!(found.warnings.len(), 1);
     }
 }

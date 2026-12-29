@@ -47,22 +47,41 @@ fn package_hint(tool: &str) -> &'static str {
 /// What a command printed.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Output {
+    /// What it wrote to stdout.
     pub stdout: String,
+    /// What it wrote to stderr.
     pub stderr: String,
 }
 
+/// Runs tools and touches files. Tests use another one than the lock.
 pub trait System {
     /// Runs a tool with `input` on stdin. A tool that is missing or fails is
     /// an error that names it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the tool is missing, cannot be started or ends with an error.
     fn run(&mut self, tool: &str, args: &[&str], input: &str) -> Result<Output, ToolError>;
+    /// Whether the tool is installed.
     fn has_tool(&self, tool: &str) -> bool;
+    /// The text of a file.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file cannot be read.
     fn read(&self, path: &str) -> io::Result<String>;
+    /// Replaces the text of a file.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file cannot be written.
     fn write(&mut self, path: &str, text: &str) -> io::Result<()>;
     /// The names in a directory; empty when it cannot be read.
     fn list(&self, dir: &str) -> Vec<String>;
 }
 
 /// The absolute path of a system tool.
+#[must_use]
 pub fn find_tool(tool: &str) -> Option<PathBuf> {
     TOOL_DIRS
         .iter()
@@ -71,6 +90,10 @@ pub fn find_tool(tool: &str) -> Option<PathBuf> {
 }
 
 /// A system tool with a clean environment, out of reach of Ctrl-C.
+///
+/// # Errors
+///
+/// Fails when the tool is not installed.
 pub fn tool_command(tool: &str) -> Result<Command, ToolError> {
     let path = find_tool(tool).ok_or_else(|| ToolError::Missing {
         tool: tool.to_string(),
@@ -86,6 +109,10 @@ pub fn tool_command(tool: &str) -> Result<Command, ToolError> {
 }
 
 /// Runs a command line whose words are separated by single spaces.
+///
+/// # Errors
+///
+/// Fails when the tool is missing, cannot be started or ends with an error.
 pub fn run_line(system: &mut dyn System, line: &str) -> Result<(), ToolError> {
     let mut words = line.split(' ');
     let tool = words.next().unwrap_or_default();
@@ -93,6 +120,7 @@ pub fn run_line(system: &mut dyn System, line: &str) -> Result<(), ToolError> {
     system.run(tool, &args, "").map(drop)
 }
 
+/// The machine that hx runs on.
 pub struct RealSystem;
 
 impl System for RealSystem {
@@ -150,7 +178,7 @@ impl System for RealSystem {
 }
 
 #[cfg(test)]
-pub mod fake {
+pub(crate) mod fake {
     use super::*;
     use std::collections::HashMap;
 
@@ -198,7 +226,7 @@ pub mod fake {
                 .answers
                 .iter()
                 .find(|(start, _)| line.starts_with(start));
-            Ok(known.map(|(_, output)| output.clone()).unwrap_or_default())
+            Ok(known.map_or_default(|(_, output)| output.clone()))
         }
 
         fn has_tool(&self, tool: &str) -> bool {

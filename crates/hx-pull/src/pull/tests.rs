@@ -192,7 +192,7 @@ fn a_failure_does_not_stop_the_others() {
     let repos = f.pull_with(&["a/broken", "lost", "a"], false);
     let failed_at = |repo: &Repository| match &repo.outcome {
         Outcome::Failed { step, message } => {
-            assert!(!message.is_empty());
+            assert_ne!(message, "");
             Some(*step)
         }
         _ => None,

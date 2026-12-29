@@ -1,3 +1,5 @@
+//! The `hx` command line program.
+
 mod cli;
 mod commands;
 mod config;

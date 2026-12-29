@@ -10,6 +10,7 @@ use crate::fd;
 // macOS puts the address family in front of every packet: docs/specs/SPEC-0004-macos.md
 const HEADER_SIZE: usize = if cfg!(target_os = "macos") { 4 } else { 0 };
 
+/// The TUN device, as packets.
 pub struct Tun {
     from_programs: Receiver,
     to_programs: Sender,
@@ -17,6 +18,10 @@ pub struct Tun {
 
 impl Tun {
     /// Must be called inside a tokio runtime.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `fd` cannot be watched for packets.
     pub fn new(fd: OwnedFd) -> io::Result<Self> {
         Ok(Self {
             to_programs: fd::into_writer(fd.try_clone()?)?,
@@ -25,6 +30,10 @@ impl Tun {
     }
 
     /// Reads one packet and returns its length.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the device is gone.
     pub async fn read(&self, packet: &mut [u8]) -> io::Result<usize> {
         let mut header = [0; HEADER_SIZE];
         loop {
@@ -40,6 +49,11 @@ impl Tun {
         }
     }
 
+    /// Hands one packet to the programs of this machine.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the device is gone or refuses the packet.
     pub async fn write(&self, packet: &[u8]) -> io::Result<()> {
         let header = family_header(packet);
         let buffers = [IoSlice::new(&header), IoSlice::new(packet)];

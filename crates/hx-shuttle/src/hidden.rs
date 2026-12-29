@@ -10,6 +10,10 @@ use crate::dial::{self, DialError};
 use crate::{fd, server};
 
 /// `hx __shuttle-server [DNS]`
+///
+/// # Errors
+///
+/// Fails when stdin or stdout cannot be used, and when the connection breaks.
 pub fn run_server(dns: Option<IpAddr>) -> io::Result<()> {
     let resolv_conf = std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default();
     let resolvers = server::resolvers(dns, &resolv_conf);
@@ -17,6 +21,10 @@ pub fn run_server(dns: Option<IpAddr>) -> io::Result<()> {
 }
 
 /// `hx __shuttle-dial <IP> <PORT> <TUN>`
+///
+/// # Errors
+///
+/// Fails when [`dial::run`] does.
 pub fn run_dial(server: SocketAddrV4, tun: &str) -> Result<(), DialError> {
     Runtime::new()?.block_on(dial::run(server, tun))
 }

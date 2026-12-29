@@ -12,6 +12,10 @@ pub enum RunMode {
 
 /// The run mode that the flags of a destructive command ask for. `Err` is a
 /// usage error message.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "each is a flag of its own"
+)]
 pub fn resolve_run_mode(
     dry_run: bool,
     yes: bool,

@@ -19,6 +19,7 @@ pub enum ItemKind {
 }
 
 impl ItemKind {
+    /// Every kind, in the order help and errors list them.
     pub const ALL: [ItemKind; 5] = [
         ItemKind::Leftover,
         ItemKind::Cache,
@@ -28,6 +29,7 @@ impl ItemKind {
     ];
 
     /// The name used on the command line, in the config file and in reports.
+    #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             ItemKind::Leftover => "leftover",
@@ -38,6 +40,8 @@ impl ItemKind {
         }
     }
 
+    /// The kind called `name`, in exactly that spelling.
+    #[must_use]
     pub fn from_name(name: &str) -> Option<ItemKind> {
         ItemKind::ALL.into_iter().find(|kind| kind.name() == name)
     }
@@ -53,6 +57,7 @@ impl ItemKind {
 pub struct Item {
     /// Absolute path.
     pub path: PathBuf,
+    /// Why it is offered.
     pub kind: ItemKind,
     /// For a leftover: the bundle identifier in its name, as written.
     pub bundle_id: Option<String>,
@@ -66,7 +71,9 @@ pub struct Item {
 /// Something that could not be read during the scan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Warning {
+    /// The file or directory.
     pub path: PathBuf,
+    /// Why it could not be read.
     pub message: String,
 }
 

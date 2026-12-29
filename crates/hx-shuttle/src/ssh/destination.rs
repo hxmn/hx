@@ -20,10 +20,12 @@ pub enum ParseDestinationError {
     User,
 }
 
+/// An SSH server, and who to be there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Destination {
     /// `user@host` or `host`, as ssh takes it.
     pub target: String,
+    /// The port, when it was given.
     pub port: Option<u16>,
 }
 

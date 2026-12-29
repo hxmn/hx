@@ -8,6 +8,7 @@ const PULL: &str = include_str!("../../agents-help/pull.md");
 const SHUTTLE: &str = include_str!("../../agents-help/shuttle.md");
 
 /// Which part of the reference to print.
+#[derive(Clone, Copy)]
 pub enum Topic {
     /// The overview followed by every command section.
     Overview,

@@ -25,9 +25,13 @@ enum Piece {
 /// Everything a connection needs besides its own packets.
 #[derive(Clone)]
 pub struct FlowContext {
+    /// Where to open the stream.
     pub mux: Mux,
+    /// Takes the packets for the program.
     pub to_tun: mpsc::Sender<Vec<u8>>,
+    /// The totals of the session.
     pub counters: Arc<Counters>,
+    /// Where this connection is shown.
     pub connection: Arc<Connection>,
 }
 

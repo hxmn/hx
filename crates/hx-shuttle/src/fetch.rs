@@ -59,6 +59,7 @@ pub enum DownloadError {
 /// Where the binary comes from.
 #[derive(Debug, Clone)]
 pub struct BinarySource {
+    /// The version of hx to get.
     pub version: String,
     /// `--server-binary`
     pub given: Option<PathBuf>,
@@ -91,6 +92,11 @@ fn portable_target() -> Option<&'static str> {
 
 impl BinarySource {
     /// Finds the binary for the server. Blocks, and may download.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no hx runs on the server, when the binary cannot be read, and
+    /// when the release cannot be downloaded or is damaged.
     pub fn find_binary(&self, system: &ServerSystem) -> Result<Binary, FetchError> {
         if let Some(path) = &self.given {
             return self.read_binary(path);

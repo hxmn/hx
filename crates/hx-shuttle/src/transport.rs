@@ -4,9 +4,12 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::time::Duration;
 
+/// A way to the server helper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transport {
+    /// Inside the ssh connection.
     Ssh,
+    /// Straight over UDP.
     Quic,
 }
 
@@ -28,6 +31,7 @@ const LEAVE_MARGIN: Duration = Duration::from_millis(10);
 
 const RETURN_MARGIN: Duration = Duration::from_millis(5);
 
+/// Decides which way new connections take.
 #[derive(Debug)]
 pub struct TransportChoice {
     ssh: LatencyWindow,

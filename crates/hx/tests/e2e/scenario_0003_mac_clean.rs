@@ -588,7 +588,7 @@ fn json_lists_what_a_dry_run_would_delete() {
         .iter()
         .map(|item| item["kind"].as_str().unwrap())
         .collect();
-    kinds.sort();
+    kinds.sort_unstable();
     assert_eq!(
         kinds,
         [

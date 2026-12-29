@@ -36,17 +36,29 @@ pub enum Target {
 /// server answers with port 0 when it cannot offer one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Offer {
+    /// The UDP port, or 0 for any or none.
     pub port: u16,
+    /// The hash of the sender's certificate.
     pub fingerprint: [u8; 32],
 }
 
 impl Offer {
+    /// Sends it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the stream does.
     pub async fn write(self, stream: &mut (impl AsyncWrite + Unpin)) -> io::Result<()> {
         stream.write_u16(self.port).await?;
         stream.write_all(&self.fingerprint).await?;
         stream.flush().await
     }
 
+    /// Receives one.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the stream does or ends early.
     pub async fn read(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<Offer> {
         let port = stream.read_u16().await?;
         let mut fingerprint = [0; 32];
@@ -90,11 +102,22 @@ impl Target {
         }
     }
 
+    /// Sends it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the stream does.
     pub async fn write(self, stream: &mut (impl AsyncWrite + Unpin)) -> io::Result<()> {
         stream.write_all(&self.encode()).await?;
         stream.flush().await
     }
 
+    /// Receives one.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the stream does or ends early, and when it names no known
+    /// target.
     pub async fn read(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<Target> {
         let mut bytes = [0; Target::LEN];
         stream.read_exact(&mut bytes).await?;
@@ -105,13 +128,17 @@ impl Target {
 /// How the server's attempt to connect ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectResult {
+    /// The target took the connection.
     Connected,
+    /// The target refused the connection.
     Refused,
     /// No route, no answer, or not permitted.
     Unreachable,
 }
 
 impl ConnectResult {
+    /// The byte that stands for it.
+    #[must_use]
     pub fn to_byte(self) -> u8 {
         match self {
             ConnectResult::Connected => 0,
@@ -120,6 +147,11 @@ impl ConnectResult {
         }
     }
 
+    /// What a byte stands for.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the byte stands for nothing.
     pub fn from_byte(byte: u8) -> io::Result<ConnectResult> {
         match byte {
             0 => Ok(ConnectResult::Connected),
@@ -131,6 +163,10 @@ impl ConnectResult {
 }
 
 /// Reads the server's [`ACCEPTED`].
+///
+/// # Errors
+///
+/// Fails when the stream does, and when anything else comes.
 pub async fn read_accepted(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<()> {
     match stream.read_u8().await? {
         ACCEPTED => Ok(()),
@@ -140,6 +176,11 @@ pub async fn read_accepted(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<
 
 /// Reads one frame into `buffer`. `None` is the regular end of the data; a
 /// stream that ends without it is an error of kind `UnexpectedEof`.
+///
+/// # Errors
+///
+/// Fails when the stream does or ends without the mark, and when the frame is
+/// longer than [`MAX_FRAME`].
 pub async fn read_frame(
     stream: &mut (impl AsyncRead + Unpin),
     buffer: &mut Vec<u8>,
@@ -173,6 +214,10 @@ pub fn seal_frame(frame: &mut [u8]) -> io::Result<()> {
 }
 
 /// Marks the regular end of the data.
+///
+/// # Errors
+///
+/// Fails when the stream does.
 pub async fn write_end(stream: &mut (impl AsyncWrite + Unpin)) -> io::Result<()> {
     stream.write_all(&[0; FRAME_HEADER]).await?;
     stream.flush().await
@@ -233,7 +278,7 @@ mod tests {
             assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof, "cut at {cut}");
         }
         assert!(seal_frame(&mut [0; FRAME_HEADER]).is_err());
-        assert!(seal_frame(&mut [0; FRAME_HEADER + MAX_FRAME + 1]).is_err());
+        assert!(seal_frame(&mut vec![0; FRAME_HEADER + MAX_FRAME + 1]).is_err());
         let mut long = &[0xff, 0xff, 0][..];
         assert!(read_frame(&mut long, &mut buffer).await.is_err());
     }

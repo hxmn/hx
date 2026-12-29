@@ -17,7 +17,9 @@ pub enum SshConfigError {
 /// The part of ssh's configuration that hx needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SshConfig {
+    /// Where ssh would connect to.
     pub hostname: String,
+    /// The port of the SSH server.
     pub port: u16,
     /// Options that this ssh knows, among those that newer ones added.
     pub known_options: Vec<&'static str>,
@@ -28,6 +30,11 @@ pub struct SshConfig {
 pub const NEWER_OPTIONS: [&str; 2] = ["ForkAfterAuthentication=no", "StdinNull=no"];
 
 /// Reads the output of `ssh -G`.
+///
+/// # Errors
+///
+/// Fails when the host is reached through another one, and when `text` names no
+/// host or port.
 pub fn parse(text: &str) -> Result<SshConfig, SshConfigError> {
     let value = |wanted: &str| {
         text.lines().find_map(|line| {

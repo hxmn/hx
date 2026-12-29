@@ -20,7 +20,9 @@ const BATCH_SIZE: usize = 256;
 /// What to compare. Both kinds of directory must be canonical and must not
 /// overlap (see [`overlapping_dir`]).
 pub struct FindOptions<'a> {
+    /// Where the files to remove are.
     pub duplicates: &'a Path,
+    /// Where the files to keep are.
     pub originals: &'a [PathBuf],
     /// Also look at hidden files and inside hidden directories.
     pub hidden: bool,
@@ -32,9 +34,15 @@ pub struct FindOptions<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Progress {
     /// The walks are done; this many files need to be read.
-    Hashing { done: usize, total: usize },
+    Hashing {
+        /// Files read so far.
+        done: usize,
+        /// Files to read in all.
+        total: usize,
+    },
 }
 
+/// The duplicates, and how they were found.
 #[derive(Debug, Default)]
 pub struct Found {
     /// Sorted by duplicate path.
@@ -57,6 +65,7 @@ pub struct Found {
 
 /// The first originals directory that is equal to, inside or around the
 /// duplicates directory.
+#[must_use]
 pub fn overlapping_dir<'a>(duplicates: &Path, originals: &'a [PathBuf]) -> Option<&'a PathBuf> {
     originals
         .iter()
@@ -284,7 +293,7 @@ mod tests {
         assert_eq!(found.duplicate_files, 4);
         assert_eq!(found.original_files, 2);
         assert_eq!(found.hashed, 5);
-        assert!(found.warnings.is_empty());
+        assert_eq!(found.warnings, []);
     }
 
     #[test]
@@ -303,7 +312,7 @@ mod tests {
         write(&t.duplicates, "a", "twin");
         write(&t.duplicates, "b", "twin");
         let found = run(&t, &mut HashCache::new());
-        assert!(found.matches.is_empty());
+        assert_eq!(found.matches, []);
         assert_eq!(found.hashed, 0);
     }
 
@@ -315,7 +324,7 @@ mod tests {
         write(&t.originals, ".hidden", "h");
         write(&t.duplicates, ".hidden", "h");
         let found = run(&t, &mut HashCache::new());
-        assert!(found.matches.is_empty());
+        assert_eq!(found.matches, []);
         let originals = [t.originals.clone()];
         let options = FindOptions {
             duplicates: &t.duplicates,
@@ -333,7 +342,7 @@ mod tests {
         write(&t.originals, "a", "linked");
         fs::hard_link(t.originals.join("a"), t.duplicates.join("a")).unwrap();
         let found = run(&t, &mut HashCache::new());
-        assert!(found.matches.is_empty());
+        assert_eq!(found.matches, []);
         assert_eq!(found.already_linked, 1);
     }
 
@@ -366,7 +375,7 @@ mod tests {
             min_size: 1,
         };
         find_matches(&options, &mut HashCache::new(), &|p| {
-            seen.lock().unwrap().push(p)
+            seen.lock().unwrap().push(p);
         });
         let seen = seen.into_inner().unwrap();
         assert_eq!(seen[0], Progress::Hashing { done: 0, total: 2 });

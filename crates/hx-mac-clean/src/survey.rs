@@ -25,6 +25,7 @@ impl Survey {
 }
 
 /// Measures `path` and everything below it. Symlinks are not followed.
+#[must_use]
 pub fn survey(path: &Path) -> Survey {
     let mut out = Survey::default();
     match fs::symlink_metadata(path) {
@@ -70,6 +71,7 @@ fn disk_usage(metadata: &fs::Metadata) -> u64 {
 
 /// True when `last_modified` is at least `min_age` before `now`. An unknown time and
 /// a time in the future are never old enough.
+#[must_use]
 pub fn is_older_than(
     last_modified: Option<SystemTime>,
     now: SystemTime,
@@ -85,7 +87,7 @@ pub fn is_older_than(
 pub(crate) mod tests {
     use super::*;
 
-    pub(crate) const DAY: Duration = Duration::from_secs(86_400);
+    pub(crate) const DAY: Duration = Duration::from_hours(24);
 
     /// Sets the modification time of `path` and of everything below it to
     /// `days` days ago. Call it after the tree is complete: creating an
@@ -205,7 +207,7 @@ pub(crate) mod tests {
 
     #[test]
     fn unknown_and_future_times_are_never_old_enough() {
-        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let now = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
         assert!(is_older_than(Some(now - 30 * DAY), now, 30 * DAY));
         assert!(!is_older_than(
             Some(now - 30 * DAY + Duration::from_secs(1)),

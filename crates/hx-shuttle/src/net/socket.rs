@@ -76,6 +76,10 @@ pub struct Flow {
 
 impl Flow {
     /// Starts with `syn` received and no answer sent yet.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `syn` does not open a connection to the target of `key`.
     pub fn new(key: FlowKey, syn: Vec<u8>, seed: u64) -> io::Result<Flow> {
         let mut queue = PacketQueue::default();
         let mut config = Config::new(HardwareAddress::Ip);
@@ -108,11 +112,13 @@ impl Flow {
         Ok(flow)
     }
 
+    /// Lets the TCP stack do what is due.
     pub fn poll(&mut self) {
         self.interface
             .poll(Instant::now(), &mut self.queue, &mut self.sockets);
     }
 
+    /// The socket of the connection.
     pub fn socket(&mut self) -> &mut Socket<'static> {
         self.sockets.get_mut(self.handle)
     }
@@ -124,6 +130,7 @@ impl Flow {
             .map_or(Duration::from_secs(3600), Into::into)
     }
 
+    /// Hands the waiting packets to the TUN device.
     pub async fn send_packets(&mut self, to_tun: &mpsc::Sender<Vec<u8>>) {
         for packet in self.queue.to_program.drain(..) {
             let _ = to_tun.send(packet).await;

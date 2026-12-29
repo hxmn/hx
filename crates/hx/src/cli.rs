@@ -31,6 +31,7 @@ pub struct Cli {
     pub agents_help: bool,
 
     /// Config file [default: $XDG_CONFIG_HOME/hx/config.toml or ~/.config/hx/config.toml]
+    #[expect(clippy::doc_markdown, reason = "clap prints this text as it is")]
     #[arg(long, global = true, env = "HX_CONFIG", value_name = "FILE")]
     pub config: Option<PathBuf>,
 
@@ -66,6 +67,7 @@ Examples:
 A directory is offered only if a marker file confirms what it is (for
 example Cargo.toml next to target) and git tracks nothing inside it.
 Deletion is permanent.")]
+#[expect(clippy::struct_excessive_bools, reason = "each is a flag of its own")]
 pub struct CleanArgs {
     /// Directories to scan [default: current directory]
     #[arg(value_name = "PATH")]
@@ -149,6 +151,7 @@ A file below --duplicates is a duplicate when a file with exactly the same
 content exists anywhere below --originals; names do not matter. Every file
 is compared byte for byte right before it is changed. Hashes are cached in
 $XDG_CACHE_HOME/hx or ~/.cache/hx. Deletion is permanent.")]
+#[expect(clippy::struct_excessive_bools, reason = "each is a flag of its own")]
 pub struct DedupArgs {
     /// Directory to remove duplicates from [asked for when missing]
     #[arg(long, value_name = "DIR")]
@@ -223,6 +226,7 @@ Examples:
 Do not use sudo: hx asks for it when it needs it. UDP other than DNS, ICMP
 and IPv6 are blocked. When the connection is lost, nothing is opened: the
 machine stays offline until hx has reconnected or you quit it.")]
+#[expect(clippy::struct_excessive_bools, reason = "each is a flag of its own")]
 pub struct ShuttleArgs {
     /// SSH server, as for ssh, with an optional port [default: host in the config file]
     #[arg(value_name = "[USER@]HOST[:PORT]")]

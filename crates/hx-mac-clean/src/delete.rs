@@ -33,6 +33,11 @@ pub enum DeleteError {
 /// Refuses a path that is not directly inside one of the locations below
 /// `home`, that has a protected or hidden name, or that is a symlink. `home`
 /// must be the path the items were found under.
+///
+/// # Errors
+///
+/// Fails when one of those checks does, or when something cannot be removed. In
+/// the second case part of a directory may already be gone.
 pub fn delete(home: &Path, path: &Path) -> Result<(), DeleteError> {
     let name = entry_name(home, path).ok_or_else(|| DeleteError::OutsideLocations {
         path: path.to_path_buf(),

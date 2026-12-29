@@ -233,7 +233,7 @@ mod tests {
             ),
             [ItemKind::Log, ItemKind::Installer]
         );
-        assert!(searched_kinds(&[], Vec::new()).is_empty());
+        assert_eq!(searched_kinds(&[], Vec::new()), []);
     }
 
     fn context(home: &Path) -> RenderContext<'_> {
@@ -251,10 +251,16 @@ mod tests {
             ..Default::default()
         };
         let cx = context(Path::new("/Users/u"));
-        let day = Duration::from_secs(86_400);
-        assert!(scan_notes(&found, true, &[], 30 * day, &cx).is_empty());
+        let day = Duration::from_hours(24);
+        assert_eq!(
+            scan_notes(&found, true, &[], 30 * day, &cx),
+            Vec::<String>::new()
+        );
         let found = Scan::default();
-        assert!(scan_notes(&found, false, &[], 30 * day, &cx).is_empty());
+        assert_eq!(
+            scan_notes(&found, false, &[], 30 * day, &cx),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -273,13 +279,7 @@ mod tests {
             PathBuf::from("/Users/u/Applications"),
         ];
         let cx = context(Path::new("/Users/u"));
-        let lines = scan_notes(
-            &found,
-            true,
-            &app_dirs,
-            Duration::from_secs(14 * 86_400),
-            &cx,
-        );
+        let lines = scan_notes(&found, true, &app_dirs, Duration::from_hours(14 * 24), &cx);
         assert_eq!(
             lines,
             [

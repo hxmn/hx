@@ -7,6 +7,7 @@ use std::time::SystemTime;
 use crate::model::{Artifact, Warning};
 use crate::rules::{RuleSet, VCS_DIRS};
 
+/// How to walk the roots.
 #[derive(Debug, Default)]
 pub struct ScanOptions {
     /// Also enter hidden directories.
@@ -15,11 +16,14 @@ pub struct ScanOptions {
     pub exclude: Vec<PathBuf>,
 }
 
+/// What a walk of the roots found.
 #[derive(Debug, Default)]
 pub struct Scan {
     /// Canonical roots that were walked, with nested roots removed.
     pub roots: Vec<PathBuf>,
+    /// The directories to offer, not yet measured or checked against git.
     pub artifacts: Vec<Artifact>,
+    /// Directories that could not be read.
     pub warnings: Vec<Warning>,
 }
 
@@ -74,7 +78,7 @@ impl Walker<'_> {
             };
             let name = entry.file_name().to_string_lossy().into_owned();
             // Symlinks count as files, never as artifacts: docs/adrs/ADR-0004-clean-artifact-detection-and-safety.md
-            let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
             if is_dir {
                 subdirs.push((name, entry.path()));
             } else {
@@ -134,6 +138,10 @@ impl Walker<'_> {
 
 /// Finds the artifacts below `roots`. A root that does not exist or is not a
 /// directory is an error; unreadable directories below a root become warnings.
+///
+/// # Errors
+///
+/// Fails when a root does not exist or is not a directory.
 pub fn scan(roots: &[PathBuf], rules: &RuleSet, options: &ScanOptions) -> Result<Scan, ScanError> {
     let mut canonical: Vec<PathBuf> = Vec::new();
     for root in roots {
@@ -173,7 +181,7 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     fn rule(name: &str, dirs: &[&str], markers: &[&str], inner: &[&str]) -> Rule {
-        let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect();
+        let v = |x: &[&str]| x.iter().map(ToString::to_string).collect();
         Rule {
             name: name.into(),
             dirs: v(dirs),

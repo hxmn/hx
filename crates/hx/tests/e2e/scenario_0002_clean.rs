@@ -52,7 +52,7 @@ fn fixture() -> Result<TempDir> {
     let r = tmp.path();
     write(&r.join("fresh/Cargo.toml"), b"[package]\n", 0)?;
     write(&r.join("fresh/src/main.rs"), b"fn main() {}\n", 0)?;
-    write(&r.join("fresh/target/debug/app"), &[7u8; 64 * 1024], 0)?;
+    write(&r.join("fresh/target/debug/app"), &vec![7u8; 64 * 1024], 0)?;
     write(&r.join("stale/package.json"), b"{}\n", 400)?;
     write(&r.join("stale/node_modules/m/index.js"), b"x\n", 0)?;
     write(&r.join("py/.venv/pyvenv.cfg"), b"home = /usr\n", 0)?;
@@ -354,7 +354,7 @@ fn json_lists_what_a_dry_run_would_delete() {
         .iter()
         .map(|a| a["rule"].as_str().unwrap())
         .collect();
-    rules.sort();
+    rules.sort_unstable();
     assert_eq!(rules, ["node", "python-venv", "rust"]);
     assert_eq!(report["summary"]["found"], 3);
     let venv = artifacts

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+/// The hidden subcommand that runs on the server.
 pub const SERVER_SUBCOMMAND: &str = "__shuttle-server";
 
 // Login scripts may print anything before it: docs/specs/SPEC-0002-ssh.md
@@ -60,23 +61,30 @@ pub struct UnsupportedServer {
 }
 
 /// What ssh is told to run.
+#[must_use]
 pub fn remote_command(dns: Option<IpAddr>) -> String {
-    let mut arguments = SERVER_SUBCOMMAND.to_string();
-    if let Some(dns) = dns {
-        arguments += &format!(" {dns}");
-    }
+    let arguments = dns.map_or_else(
+        || SERVER_SUBCOMMAND.to_string(),
+        |dns| format!("{SERVER_SUBCOMMAND} {dns}"),
+    );
     format!("exec sh -c '{}'", SCRIPT.replace("ARGS", &arguments))
 }
 
 /// The system of the server, as `uname` names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerSystem {
+    /// What `uname -s` printed.
     pub os: String,
+    /// What `uname -m` printed.
     pub machine: String,
 }
 
 impl ServerSystem {
     /// The release of hx that runs there.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no release of hx runs there.
     pub fn release_target(&self) -> Result<&'static str, UnsupportedServer> {
         match (self.os.as_str(), self.machine.as_str()) {
             ("Linux", "x86_64" | "amd64") => Ok("x86_64-unknown-linux-musl"),
@@ -96,10 +104,15 @@ impl ServerSystem {
 pub struct Binary {
     /// Its directory on the server: version and hash.
     pub key: String,
+    /// The program.
     pub bytes: Arc<[u8]>,
 }
 
 /// Waits for the server to name its system.
+///
+/// # Errors
+///
+/// Fails when the connection breaks or something else answers.
 pub async fn read_system(
     from: &mut (impl AsyncBufRead + Unpin),
 ) -> Result<ServerSystem, BootstrapError> {
@@ -116,6 +129,11 @@ pub async fn read_system(
 
 /// Sends `binary` if the server does not have it. Afterwards the server
 /// helper is at the other end.
+///
+/// # Errors
+///
+/// Fails when the connection breaks, and when the server cannot keep or run the
+/// binary.
 pub async fn start_server(
     from: &mut (impl AsyncBufRead + Unpin),
     to: &mut (impl AsyncWrite + Unpin),

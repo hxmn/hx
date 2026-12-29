@@ -28,6 +28,7 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 
 const SOCKET_BUFFER: usize = 4 * 1024 * 1024;
 
+/// The BLAKE3 hash of a certificate.
 pub type Fingerprint = [u8; 32];
 
 /// Why there is no QUIC connection.
@@ -60,6 +61,11 @@ pub struct Identity {
 }
 
 impl Identity {
+    /// Makes a new key and a certificate for it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the system has no randomness for a key.
     pub fn new() -> Result<Self, QuicError> {
         let key = KeyPair::generate()?;
         let certificate =
@@ -70,6 +76,8 @@ impl Identity {
         })
     }
 
+    /// What the other side has to expect.
+    #[must_use]
     pub fn fingerprint(&self) -> Fingerprint {
         fingerprint(&self.certificate)
     }
@@ -198,6 +206,10 @@ fn crypto_provider() -> Arc<CryptoProvider> {
 
 /// Accepts connections of the client with this fingerprint on `socket`.
 /// Must be called inside a tokio runtime.
+///
+/// # Errors
+///
+/// Fails when the certificate or the socket cannot be used.
 pub fn listen(
     socket: UdpSocket,
     identity: &Identity,
@@ -217,11 +229,16 @@ pub fn listen(
         )?;
     let crypto = QuicServerConfig::try_from(tls)?;
     let mut config = ServerConfig::with_crypto(Arc::new(crypto));
-    config.transport_config(transport_config(MAX_STREAMS as u32));
+    let streams = u32::try_from(MAX_STREAMS).unwrap_or(u32::MAX);
+    config.transport_config(transport_config(streams));
     Ok(open_endpoint(socket, Some(config))?)
 }
 
 /// Connects through `socket` to the server with this fingerprint.
+///
+/// # Errors
+///
+/// Fails when nothing answers, or something with another certificate does.
 pub async fn connect(
     socket: UdpSocket,
     server: SocketAddrV4,
@@ -267,6 +284,10 @@ fn open_endpoint(socket: UdpSocket, server: Option<ServerConfig>) -> io::Result<
 
 /// A socket on every address of the server, on the first of `ports` that is
 /// free.
+///
+/// # Errors
+///
+/// Fails when none of `ports` is free.
 pub fn bind_first_free(ports: impl IntoIterator<Item = u16>) -> io::Result<UdpSocket> {
     let mut last = io::Error::from(io::ErrorKind::AddrInUse);
     for port in ports {

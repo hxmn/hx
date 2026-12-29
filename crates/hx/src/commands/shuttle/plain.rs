@@ -28,7 +28,8 @@ pub fn event_line(event: &SessionEvent) -> Option<String> {
         SessionEvent::Locked { local, notes } => {
             let mut text = format!("up: only the tunnel is open; {}", network_list(local));
             for note in notes {
-                text += &format!("\nnote: {note}");
+                text += "\nnote: ";
+                text += note;
             }
             text
         }
@@ -111,6 +112,7 @@ mod tests {
     use super::*;
     use hx_shuttle::session::Ending;
     use hx_shuttle::transport::Transport;
+    use std::sync::Arc;
 
     #[test]
     fn each_event_has_its_line() {
@@ -147,7 +149,7 @@ mod tests {
         let report = SessionReport {
             ending: Ending::Quit,
             duration: Duration::from_secs(2530),
-            counters: Default::default(),
+            counters: Arc::default(),
             ssh_latency: latency,
             quic_latency: LatencyTotals::default(),
             outages: 2,

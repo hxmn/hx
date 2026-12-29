@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn a_clean_scan_has_no_notes() {
-        assert!(scan_notes(&Found::default()).is_empty());
+        assert_eq!(scan_notes(&Found::default()), Vec::<String>::new());
     }
 
     #[test]

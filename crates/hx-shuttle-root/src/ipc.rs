@@ -26,7 +26,12 @@ const MAX_LINE: usize = 64 * 1024;
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Request {
     /// Take the lock. The first message, sent once.
-    Start { host: String, policy: Policy },
+    Start {
+        /// The server as the user typed it.
+        host: String,
+        /// What may leave the machine.
+        policy: Policy,
+    },
     /// Let UDP to this port of the server through, and to no other one; or
     /// none at all.
     FastPath(Option<u16>),
@@ -40,9 +45,13 @@ pub enum Request {
 pub enum Notice {
     /// Everything is in place. The TUN device comes with this message.
     Locked {
+        /// The name of the TUN device.
         tun: String,
+        /// The address of the resolver behind it.
         resolver: Ipv4Addr,
+        /// The local networks that stay reachable.
         local: Vec<Ipv4Net>,
+        /// What does not work, though the lock is on.
         notes: Vec<String>,
     },
     /// Nothing is locked: the start failed and was undone.
@@ -69,6 +78,10 @@ pub fn error_text(error: &(dyn Error + 'static)) -> String {
 }
 
 /// Sends a message, together with a descriptor if there is one.
+///
+/// # Errors
+///
+/// Fails when the other side is gone.
 pub fn send(
     mut stream: &UnixStream,
     message: &impl Serialize,
@@ -103,6 +116,8 @@ pub struct Reader {
 }
 
 impl Reader {
+    /// Reads from this end of the socket.
+    #[must_use]
     pub fn new(stream: UnixStream) -> Self {
         Self {
             stream,
@@ -112,6 +127,10 @@ impl Reader {
     }
 
     /// Waits for the next message. `None` when the other side has closed.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the socket does, and when a line is too long or is not a `T`.
     pub fn receive<T: DeserializeOwned>(&mut self) -> io::Result<Option<T>> {
         loop {
             if let Some(end) = self.buffer.iter().position(|byte| *byte == b'\n') {

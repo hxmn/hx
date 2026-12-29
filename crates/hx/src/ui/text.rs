@@ -66,7 +66,7 @@ mod tests {
             current_dir: None,
             home: None,
         };
-        let day = Duration::from_secs(86_400);
+        let day = Duration::from_hours(24);
         assert_eq!(cx.age(None), "unknown");
         assert_eq!(cx.age(Some(now - 3 * day)), "3 days ago");
         assert_eq!(cx.age(Some(now + day)), "today");

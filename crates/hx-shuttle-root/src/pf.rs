@@ -12,14 +12,10 @@ pub const ANCHOR: &str = "com.apple/000.hx-shuttle";
 pub const PARENT_ANCHOR: &str = "anchor \"com.apple/*\"";
 
 /// The rules of the anchor, for `pfctl -a ANCHOR -f -`.
+#[must_use]
 pub fn rules(openings: &Openings, tun: &str) -> String {
     let server = openings.server.ip();
     let port = openings.server.port();
-    let mut text = String::new();
-    text += &table("hx_server", &[server]);
-    text += &table("hx_local", &openings.local);
-    text += &table("hx_bcast", &openings.broadcast);
-    text += &table("hx_dhcp", &openings.dhcp);
     // pf refuses an empty list of ports: docs/specs/SPEC-0004-macos.md
     let fast_path = |rule: &dyn Fn(u16) -> String| openings.fast_path.map_or(String::new(), rule);
     let fast_out = fast_path(&|port| {
@@ -29,7 +25,7 @@ pub fn rules(openings: &Openings, tun: &str) -> String {
         format!("pass in quick inet proto udp from <hx_server> port {port} to any no state\n")
     });
     // A state would let its connection skip changed rules: docs/specs/SPEC-0004-macos.md
-    text += &format!(
+    let outgoing = format!(
         "\
 pass quick on lo0 all no state
 pass quick on {tun} all no state
@@ -43,7 +39,7 @@ block drop out quick all
 "
     );
     // Another anchor's states could let answers out: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
-    text += &format!(
+    let incoming = format!(
         "\
 pass in quick inet proto udp from any port 67 to any port 68 no state
 pass in quick inet proto tcp from <hx_server> port {port} to any no state
@@ -53,7 +49,15 @@ block drop in quick inet from ! <hx_local> to any
 block drop in quick inet6 all
 "
     );
-    text
+    [
+        table("hx_server", &[server]),
+        table("hx_local", &openings.local),
+        table("hx_bcast", &openings.broadcast),
+        table("hx_dhcp", &openings.dhcp),
+        outgoing,
+        incoming,
+    ]
+    .concat()
 }
 
 // pf refuses an empty list: docs/specs/SPEC-0004-macos.md

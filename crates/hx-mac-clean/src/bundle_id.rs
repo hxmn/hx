@@ -12,6 +12,7 @@ impl BundleId {
     /// Accepts three or more labels separated by dots. A label is one or
     /// more ASCII letters, digits, `-` or `_`; the first label is at least
     /// two letters and nothing else.
+    #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         let labels: Vec<&str> = text.split('.').collect();
         let [first, _, _, ..] = labels.as_slice() else {
@@ -37,16 +38,19 @@ impl BundleId {
     }
 
     /// The identifier as written.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.text
     }
 
     /// The identifier in lower case, for comparing.
+    #[must_use]
     pub fn key(&self) -> &str {
         &self.key
     }
 
     /// The first two labels in lower case: `com.example`.
+    #[must_use]
     pub fn vendor(&self) -> &str {
         &self.vendor
     }
@@ -54,6 +58,7 @@ impl BundleId {
 
 /// The vendor of any identifier, in lower case: its first two labels, or the
 /// whole identifier when it has fewer than three.
+#[must_use]
 pub fn vendor_of(id: &str) -> String {
     let lower = id.to_ascii_lowercase();
     lower.split('.').take(2).collect::<Vec<_>>().join(".")

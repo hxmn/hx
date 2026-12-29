@@ -63,6 +63,10 @@ where
 
 /// The side that accepts streams: hands each one to `accept` until the
 /// connection ends.
+///
+/// # Errors
+///
+/// Fails when `io` does, or when the other side breaks the protocol.
 pub async fn serve<T>(io: T, mut accept: impl FnMut(Stream)) -> io::Result<()>
 where
     T: AsyncRead + AsyncWrite + Unpin,
@@ -100,7 +104,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Driver<T> {
             if let Some(request) = self.waiting.take() {
                 match self.connection.poll_new_outbound(cx) {
                     Poll::Ready(result) => {
-                        let result = result.map(|s| s.compat()).map_err(io::Error::other);
+                        let result = result
+                            .map(FuturesAsyncReadCompatExt::compat)
+                            .map_err(io::Error::other);
                         let _ = request.send(result);
                         continue;
                     }

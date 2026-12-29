@@ -170,7 +170,7 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    const DAY: Duration = Duration::from_secs(86_400);
+    const DAY: Duration = Duration::from_hours(24);
 
     fn artifact(path: &str, rule: &str, size: u64, modified: Option<SystemTime>) -> Artifact {
         let path = PathBuf::from(path);
@@ -186,7 +186,7 @@ mod tests {
 
     #[test]
     fn the_report_has_the_documented_keys() {
-        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let now = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
         let artifacts = [
             artifact("/s/foo/target", "rust", 300, Some(now - 371 * DAY)),
             artifact("/s/web/node_modules", "node", 200, None),

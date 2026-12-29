@@ -14,6 +14,11 @@ const SIZE_SUFFIXES: [(char, u64); 3] = [('K', 1 << 10), ('M', 1 << 20), ('G', 1
 const AGE_SUFFIXES: [(char, u64); 4] = [('d', 1), ('w', 7), ('m', 30), ('y', 365)];
 
 /// Formats a byte count with binary units: `512 B`, `1.5 KiB`, `12.4 GiB`.
+#[must_use]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "the result is rounded to one decimal"
+)]
 pub fn format_size(bytes: u64) -> String {
     match SIZE_UNITS.iter().find(|(_, divisor)| bytes >= *divisor) {
         Some((unit, divisor)) => format!("{:.1} {unit}", bytes as f64 / *divisor as f64),
@@ -22,6 +27,7 @@ pub fn format_size(bytes: u64) -> String {
 }
 
 /// Formats an age as `today`, `N days ago`, `N months ago` or `N years ago`.
+#[must_use]
 pub fn format_age(age: Duration) -> String {
     let days = age.as_secs() / SECONDS_PER_DAY;
     let (count, unit) = match days {
@@ -46,6 +52,10 @@ pub fn format_age(age: Duration) -> String {
 pub struct ParseAgeError(pub String);
 
 /// Parses `30d`, `8w`, `6m` (30 days each) or `1y` (365 days).
+///
+/// # Errors
+///
+/// Fails when `text` has another form or the age is too large to represent.
 pub fn parse_age(text: &str) -> Result<Duration, ParseAgeError> {
     let error = || ParseAgeError(text.to_string());
     let (number, days_per_unit) = split_suffix(text, &AGE_SUFFIXES).ok_or_else(error)?;
@@ -71,6 +81,10 @@ pub fn parse_age(text: &str) -> Result<Duration, ParseAgeError> {
 pub struct ParseSizeError(pub String);
 
 /// Parses `4096` (bytes), `500K` (KiB), `1M` (MiB) or `2G` (GiB).
+///
+/// # Errors
+///
+/// Fails when `text` has another form or the size does not fit in a `u64`.
 pub fn parse_size(text: &str) -> Result<u64, ParseSizeError> {
     let error = || ParseSizeError(text.to_string());
     let (number, multiplier) = split_suffix(text, &SIZE_SUFFIXES).unwrap_or((text, 1));
@@ -92,6 +106,7 @@ fn split_suffix<'a>(text: &'a str, suffixes: &[(char, u64)]) -> Option<(&'a str,
 
 /// Shows `path` relative to `cwd` when it lies inside it, else with the home
 /// directory shortened to `~`, else as is.
+#[must_use]
 pub fn display_path(path: &Path, current_dir: Option<&Path>, home: Option<&Path>) -> String {
     if let Some(cwd) = current_dir {
         if path == cwd {

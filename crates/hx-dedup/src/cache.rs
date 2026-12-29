@@ -86,6 +86,7 @@ impl Default for HashCache {
 
 impl HashCache {
     /// A cache that remembers within one run and is never saved.
+    #[must_use]
     pub fn new() -> Self {
         Self::with_path(None)
     }
@@ -102,6 +103,7 @@ impl HashCache {
     /// Loads the cache at `path`. A missing file is an empty cache. A file
     /// that cannot be read or understood also gives an empty cache, which
     /// replaces it on save, and the error says why.
+    #[must_use]
     pub fn load(path: PathBuf) -> (Self, Option<CacheError>) {
         let (files, problem) = match read_files(&path) {
             Ok(files) => (files, None),
@@ -113,19 +115,25 @@ impl HashCache {
     }
 
     /// Where the cache is saved; `None` when it is not.
+    #[must_use]
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }
 
+    /// How many files the cache knows.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.files.len()
     }
 
+    /// Whether the cache knows no file.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
     }
 
     /// The cached hash of `file`, if the file has not changed since.
+    #[must_use]
     pub fn cached_hash(&self, file: &ScannedFile) -> Option<Hash> {
         let entry = self.files.get(file.path.to_str()?)?;
         let unchanged = entry.size == file.size
@@ -168,6 +176,10 @@ impl HashCache {
 
     /// Saves when something changed and the last save is at least
     /// `interval` ago.
+    ///
+    /// # Errors
+    ///
+    /// Fails when [`HashCache::save`] does.
     pub fn save_if_due(&mut self, interval: Duration) -> Result<(), CacheError> {
         if self.last_save.elapsed() >= interval {
             self.save()
@@ -178,6 +190,11 @@ impl HashCache {
 
     /// Writes the cache, if it has a path and something changed. Readers never
     /// see half of it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file or its directory cannot be written. The old file
+    /// then stays as it was.
     pub fn save(&mut self) -> Result<(), CacheError> {
         let Some(path) = self.path.clone() else {
             return Ok(());

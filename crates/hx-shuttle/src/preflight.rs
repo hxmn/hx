@@ -59,6 +59,7 @@ pub enum PreflightError {
 /// What an earlier run left behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreviousRun {
+    /// The lock is off.
     Nothing,
     /// The same server: connect to this address under the old lock.
     Resume(SocketAddrV4),
@@ -68,6 +69,11 @@ pub enum PreviousRun {
     Running,
 }
 
+/// Reads what the last run wrote about itself.
+///
+/// # Errors
+///
+/// Fails when there is a state file that cannot be read.
 pub fn read_previous_run(journal: &Journal, host: &str) -> io::Result<PreviousRun> {
     let Some(state) = journal.read()? else {
         return Ok(PreviousRun::Nothing);
@@ -82,6 +88,7 @@ pub fn read_previous_run(journal: &Journal, host: &str) -> io::Result<PreviousRu
 }
 
 /// Whether the user wrote `sudo hx shuttle`.
+#[must_use]
 pub fn is_under_sudo() -> bool {
     rustix::process::geteuid().is_root()
         && std::env::var_os("SUDO_UID").is_some_and(|uid| uid != "0")
@@ -104,6 +111,10 @@ pub struct CutSession {
 /// Refuses to cut the SSH session that hx was started from. After a crash
 /// nobody could reach the machine to unlock it. `connected` are the networks
 /// of this machine.
+///
+/// # Errors
+///
+/// Fails when no opening of `policy` covers the client of the session.
 pub fn check_ssh_session(
     ssh_connection: Option<&str>,
     policy: &Policy,
@@ -136,6 +147,11 @@ pub fn check_ssh_session(
 }
 
 /// Reads ssh's configuration of the destination.
+///
+/// # Errors
+///
+/// Fails when ssh is missing or refuses the destination, and when hx cannot
+/// work with the configuration.
 pub fn read_ssh_config(destination: &Destination) -> Result<SshConfig, PreflightError> {
     let mut command = Command::new("ssh");
     command.arg("-G");
@@ -154,6 +170,10 @@ pub fn read_ssh_config(destination: &Destination) -> Result<SshConfig, Preflight
 }
 
 /// The IPv4 address that is pinned: while disconnected there is no DNS.
+///
+/// # Errors
+///
+/// Fails when the name has no IPv4 address.
 pub fn resolve_server(config: &SshConfig) -> Result<SocketAddrV4, PreflightError> {
     let host = &config.hostname;
     let addresses = (host.as_str(), config.port)
@@ -171,6 +191,11 @@ pub fn resolve_server(config: &SshConfig) -> Result<SocketAddrV4, PreflightError
 
 /// Refuses a server that is reached through another VPN: the lock would cut
 /// that VPN, and the server with it.
+///
+/// # Errors
+///
+/// Fails when the server is this machine or behind another VPN, and when the
+/// route cannot be read.
 pub fn check_route(system: &mut dyn System, server: Ipv4Addr) -> Result<(), PreflightError> {
     let address = server.to_string();
     let (interface, tunnel) = match Os::CURRENT {
@@ -271,7 +296,7 @@ mod tests {
         let mut state = LockState {
             host: "me@vps".into(),
             server: "203.0.113.1:22".parse().unwrap(),
-            pid: std::process::id() as i32,
+            pid: rustix::process::getpid().as_raw_nonzero().get(),
             orphaned: true,
             changes: vec![],
         };

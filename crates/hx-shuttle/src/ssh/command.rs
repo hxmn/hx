@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use super::Destination;
 
+/// The hidden subcommand that connects ssh to the server.
 pub const DIAL_SUBCOMMAND: &str = "__shuttle-dial";
 
 const ALIVE_INTERVAL: u64 = 5;
@@ -18,13 +19,16 @@ pub struct UnusablePathError(pub PathBuf);
 /// Everything that decides about ssh's arguments.
 #[derive(Debug, Clone)]
 pub struct SshCommand<'a> {
+    /// The server as the user typed it.
     pub destination: &'a Destination,
     /// The pinned address. ssh does not connect itself: `hx __shuttle-dial`
     /// does, past the tunnel and without DNS.
     pub server: SocketAddrV4,
+    /// This program.
     pub hx: &'a Path,
     /// The TUN device, once there is one.
     pub tun: Option<&'a str>,
+    /// When ssh may give up on a silent server.
     pub dead_after: Duration,
     /// Never ask for a password or anything else.
     pub batch: bool,
@@ -35,6 +39,12 @@ pub struct SshCommand<'a> {
 }
 
 impl SshCommand<'_> {
+    /// The arguments for ssh.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the path of hx has characters that ssh or a shell would
+    /// change.
     pub fn arguments(&self) -> Result<Vec<String>, UnusablePathError> {
         let count = self.dead_after.as_secs().div_ceil(ALIVE_INTERVAL).max(1);
         let mut options = vec![

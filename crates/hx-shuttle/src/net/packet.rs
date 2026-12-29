@@ -9,7 +9,9 @@ const DNS_PORT: u16 = 53;
 /// A TCP connection as the packets of the program show it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FlowKey {
+    /// The end on this machine.
     pub program: SocketAddrV4,
+    /// The end it talks to.
     pub target: SocketAddrV4,
 }
 
@@ -17,13 +19,21 @@ pub struct FlowKey {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Verdict<'a> {
     /// A segment of a TCP connection. `opens` is set on the first one.
-    Tcp { key: FlowKey, opens: bool },
+    Tcp {
+        /// Which connection it belongs to.
+        key: FlowKey,
+        /// Whether it opens one.
+        opens: bool,
+    },
     /// Answer with a RST.
     ResetTcp,
     /// A DNS query, to whatever address.
     Dns {
+        /// Who asks.
         program: SocketAddrV4,
+        /// Who is asked.
         resolver: SocketAddrV4,
+        /// The question, as DNS writes it.
         query: &'a [u8],
     },
     /// Count it and answer that the port is unreachable.
@@ -38,6 +48,7 @@ pub enum Verdict<'a> {
 
 /// Decides about one IP packet. `server` is the endpoint of the SSH
 /// connection, which must never be carried by itself.
+#[must_use]
 pub fn classify(packet: &[u8], server: SocketAddrV4) -> Verdict<'_> {
     if packet.is_empty() {
         return Verdict::Drop;
@@ -112,7 +123,7 @@ fn classify_v6(packet: &[u8]) -> Verdict<'_> {
 }
 
 #[cfg(test)]
-pub mod samples {
+pub(crate) mod samples {
     //! Packets for the tests of this module and its neighbours.
 
     use std::net::{Ipv6Addr, SocketAddrV4};

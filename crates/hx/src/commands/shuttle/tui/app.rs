@@ -77,7 +77,7 @@ impl App {
                 self.local.clone_from(local);
             }
             SessionEvent::Reconnected | SessionEvent::Health(Health::Good) => {
-                self.status = TunnelStatus::Up
+                self.status = TunnelStatus::Up;
             }
             SessionEvent::Health(Health::Degraded) => self.status = TunnelStatus::Silent,
             SessionEvent::Health(Health::Dead)
@@ -179,7 +179,7 @@ impl LatencyHistory {
             );
             match lines.last_mut() {
                 Some(line) if previous.is_some_and(|before| *at < before + MIN_GAP) => {
-                    line.push(point)
+                    line.push(point);
                 }
                 _ => lines.push(vec![point]),
             }
@@ -206,11 +206,12 @@ impl Rates {
         let (Some(first), Some(last)) = (self.0.front(), self.0.back()) else {
             return (0, 0);
         };
-        let seconds = last.0.saturating_sub(first.0).as_secs_f64();
-        if seconds == 0.0 {
-            return (0, 0);
-        }
-        let rate = |from: u64, to: u64| (to.saturating_sub(from) as f64 / seconds) as u64;
+        let nanos = last.0.saturating_sub(first.0).as_nanos();
+        let rate = |from: u64, to: u64| {
+            let bytes = u128::from(to.saturating_sub(from));
+            let rate = (bytes * 1_000_000_000).checked_div(nanos).unwrap_or(0);
+            u64::try_from(rate).unwrap_or(u64::MAX)
+        };
         (rate(first.1, last.1), rate(first.2, last.2))
     }
 }

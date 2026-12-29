@@ -22,9 +22,11 @@ use crate::quic::{self, Identity, QuicError};
 /// Which UDP port of the server to use, if any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FastPathPort {
+    /// None at all.
     Off,
     /// One that the server finds free.
     AnyPort,
+    /// This one.
     Port(u16),
 }
 
@@ -64,13 +66,16 @@ pub enum FastPathError {
     NoAnswer(u16),
 }
 
+/// What happens on the fast path.
 pub enum FastEvent {
     /// The packet filter must let UDP to this port of the server through.
     /// The answer says whether it does.
     Open(u16, oneshot::Sender<bool>),
     /// Streams can be opened. Whether to use them is another question.
     Up(Mux),
+    /// The answer to a ping took this long.
     Latency(Duration),
+    /// A ping got no answer.
     PingLost,
     /// It worked, and is dead now.
     Down(String),
@@ -86,6 +91,7 @@ pub struct FastPath {
 
 impl FastPath {
     /// `ssh` carries the arrangements, and `tun` is the interface to avoid.
+    #[must_use]
     pub fn start(ssh: Mux, server: Ipv4Addr, tun: String, port: u16) -> Self {
         let (sender, events) = mpsc::unbounded_channel();
         let task = tokio::spawn(async move {

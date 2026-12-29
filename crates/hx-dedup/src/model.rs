@@ -17,8 +17,11 @@ pub enum Mode {
 }
 
 impl Mode {
+    /// Every mode, in the order help and errors list them.
     pub const ALL: [Mode; 3] = [Mode::Delete, Mode::Symlink, Mode::Hardlink];
 
+    /// The name used on the command line and in reports.
+    #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Mode::Delete => "delete",
@@ -27,6 +30,8 @@ impl Mode {
         }
     }
 
+    /// The mode called `name`, in exactly that spelling.
+    #[must_use]
     pub fn from_name(name: &str) -> Option<Mode> {
         Mode::ALL.into_iter().find(|mode| mode.name() == name)
     }
@@ -40,16 +45,20 @@ impl Mode {
 /// A regular file seen by the walk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScannedFile {
+    /// Path of the file, below the directory that was walked.
     pub path: PathBuf,
+    /// Length in bytes.
     pub size: u64,
     /// Nanoseconds since the Unix epoch; `None` when unknown or earlier.
     pub modified_nanos: Option<u64>,
-    /// Device and inode; both 0 where the platform has none.
+    /// The file's device; 0 where the platform has none.
     pub device: u64,
+    /// The file's inode; 0 where the platform has none.
     pub inode: u64,
 }
 
 impl ScannedFile {
+    /// Takes what hx needs from the metadata of the file at `path`.
     pub fn new(path: PathBuf, metadata: &Metadata) -> Self {
         let (device, inode) = device_and_inode(metadata);
         Self {
@@ -62,12 +71,14 @@ impl ScannedFile {
     }
 
     /// Whether both are the same file on disk.
+    #[must_use]
     pub fn is_same_file(&self, other: &ScannedFile) -> bool {
         self.inode != 0 && self.device == other.device && self.inode == other.inode
     }
 }
 
 /// Device and inode of a file; `(0, 0)` where the platform has none.
+#[must_use]
 pub fn device_and_inode(metadata: &Metadata) -> (u64, u64) {
     #[cfg(unix)]
     {
@@ -89,15 +100,20 @@ fn unix_nanos(time: SystemTime) -> Option<u64> {
 /// A duplicate and the original it matches.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Match {
+    /// The file to remove or replace.
     pub duplicate: PathBuf,
+    /// The file with the same content that stays.
     pub original: PathBuf,
+    /// Length of either file.
     pub size_bytes: u64,
 }
 
 /// Something that could not be read; it is left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Warning {
+    /// The file or directory.
     pub path: PathBuf,
+    /// Why it could not be read.
     pub message: String,
 }
 

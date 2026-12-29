@@ -29,9 +29,15 @@ pub enum Change {
     /// The system's resolver.
     Dns,
     /// The reverse path filter of an interface, and what it was.
-    RpFilter { interface: String, was: String },
+    RpFilter {
+        /// The name of the interface.
+        interface: String,
+        /// The value to set again.
+        was: String,
+    },
 }
 
+/// The contents of the state file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockState {
     /// The server as the user typed it.
@@ -42,6 +48,7 @@ pub struct LockState {
     pub pid: i32,
     /// hx is gone, and the lock stays.
     pub orphaned: bool,
+    /// What to undo, oldest first.
     pub changes: Vec<Change>,
 }
 
@@ -61,16 +68,22 @@ impl LockState {
     }
 }
 
+/// The directory with the state file and the lock file.
 pub struct Journal {
     dir: PathBuf,
 }
 
 impl Journal {
+    /// Keeps both files in `dir`.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self { dir: dir.into() }
     }
 
     /// The state another run left behind. Any user may read it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is a file that cannot be read or understood.
     pub fn read(&self) -> io::Result<Option<LockState>> {
         match fs::read(self.dir.join(STATE_FILE)) {
             Ok(text) => serde_json::from_slice(&text).map(Some).map_err(Into::into),
@@ -79,6 +92,11 @@ impl Journal {
         }
     }
 
+    /// Replaces the state file.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the directory or the file cannot be written.
     pub fn write(&self, state: &LockState) -> io::Result<()> {
         self.create_dir()?;
         let new = self.dir.join("state.new");
@@ -92,6 +110,11 @@ impl Journal {
         fs::rename(new, self.dir.join(STATE_FILE))
     }
 
+    /// Removes the state file, if there is one.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file cannot be removed.
     pub fn remove(&self) -> io::Result<()> {
         match fs::remove_file(self.dir.join(STATE_FILE)) {
             Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
@@ -101,6 +124,10 @@ impl Journal {
 
     /// Takes the lock that allows one helper at a time. `None` when another
     /// one holds it. It is released when the file is dropped.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the directory or the lock file cannot be used.
     pub fn try_lock(&self) -> io::Result<Option<File>> {
         self.create_dir()?;
         let file = OpenOptions::new()

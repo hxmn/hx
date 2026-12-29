@@ -172,7 +172,7 @@ mod tests {
     ) -> ConnectionSnapshot {
         ConnectionSnapshot {
             id,
-            port: 40000 + id as u16,
+            port: 40000 + u16::try_from(id).unwrap(),
             target: format!("192.0.2.{id}:443").parse().unwrap(),
             name: name.map(String::from),
             via: Transport::Quic,

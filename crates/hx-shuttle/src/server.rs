@@ -21,29 +21,33 @@ const DNS_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_CLIENT_SILENCE: Duration = Duration::from_secs(120);
 
 /// The resolvers the server asks: `dns`, or those of `resolv.conf`.
+#[must_use]
 pub fn resolvers(dns: Option<IpAddr>, resolv_conf: &str) -> Vec<SocketAddr> {
-    let addresses: Vec<IpAddr> = match dns {
-        Some(address) => vec![address],
-        None => {
-            let listed: Vec<IpAddr> = resolv_conf
-                .lines()
-                .filter_map(|line| {
-                    let mut words = line.split_whitespace();
-                    (words.next() == Some("nameserver")).then(|| words.next()?.parse().ok())?
-                })
-                .collect();
-            // Without an entry it is the local machine: docs/specs/SPEC-0005-linux.md
-            if listed.is_empty() {
-                vec![Ipv4Addr::LOCALHOST.into()]
-            } else {
-                listed
-            }
+    let addresses: Vec<IpAddr> = if let Some(address) = dns {
+        vec![address]
+    } else {
+        let listed: Vec<IpAddr> = resolv_conf
+            .lines()
+            .filter_map(|line| {
+                let mut words = line.split_whitespace();
+                (words.next() == Some("nameserver")).then(|| words.next()?.parse().ok())?
+            })
+            .collect();
+        // Without an entry it is the local machine: docs/specs/SPEC-0005-linux.md
+        if listed.is_empty() {
+            vec![Ipv4Addr::LOCALHOST.into()]
+        } else {
+            listed
         }
     };
     addresses.into_iter().map(|ip| (ip, 53).into()).collect()
 }
 
 /// Serves one client until the connection ends.
+///
+/// # Errors
+///
+/// Fails when `io` does. The end of `io` is no error.
 pub async fn serve<T>(io: T, resolvers: Vec<SocketAddr>) -> io::Result<()>
 where
     T: AsyncRead + AsyncWrite + Unpin,
@@ -98,7 +102,8 @@ async fn join_target(
             let mut query = vec![0; len.into()];
             stream.read_exact(&mut query).await?;
             let answer = ask_resolvers(&query, resolvers).await.unwrap_or_default();
-            stream.write_u16(answer.len() as u16).await?;
+            let len = u16::try_from(answer.len()).map_err(io::Error::other)?;
+            stream.write_u16(len).await?;
             stream.write_all(&answer).await?;
             stream.shutdown().await
         }

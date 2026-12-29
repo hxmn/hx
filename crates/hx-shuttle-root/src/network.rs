@@ -10,13 +10,16 @@ use crate::system::{System, ToolError};
 /// An IPv4 address of an interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Address {
+    /// The name of the interface.
     pub interface: String,
+    /// The address with the size of its network.
     pub network: Ipv4Net,
     /// The other end of a tunnel, not a network.
     pub point_to_point: bool,
 }
 
 /// Reads `ip -o -4 addr show`.
+#[must_use]
 pub fn parse_ip_addr(text: &str) -> Vec<Address> {
     let line = |line: &str| {
         let mut words = line.split_whitespace().skip(1);
@@ -76,6 +79,7 @@ pub fn parse_ifconfig(text: &str) -> Vec<Address> {
 
 /// The networks this machine is connected to. Loopback and tunnels are not
 /// among them.
+#[must_use]
 pub fn connected_networks(addresses: &[Address]) -> Vec<Ipv4Net> {
     addresses
         .iter()
@@ -88,13 +92,16 @@ pub fn connected_networks(addresses: &[Address]) -> Vec<Ipv4Net> {
 /// A route to a network through an interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
+    /// Where the route leads to.
     pub network: Ipv4Net,
+    /// The interface it goes through.
     pub interface: String,
     /// Lower wins among routes to the same network.
     pub metric: u32,
 }
 
 /// Reads `ip -4 route show`.
+#[must_use]
 pub fn parse_ip_route(text: &str) -> Vec<Route> {
     let line = |line: &str| {
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -124,6 +131,7 @@ pub fn parse_ip_route(text: &str) -> Vec<Route> {
 }
 
 /// Reads `netstat -rn -f inet` of macOS.
+#[must_use]
 pub fn parse_netstat(text: &str) -> Vec<Route> {
     let line = |line: &str| {
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -151,16 +159,17 @@ fn parse_short_network(text: &str) -> Option<Ipv4Net> {
         None => (text, None),
     };
     let mut octets = [0; 4];
-    let mut count = 0;
+    let mut count: u8 = 0;
     for part in address.split('.') {
-        *octets.get_mut(count)? = part.parse().ok()?;
+        *octets.get_mut(usize::from(count))? = part.parse().ok()?;
         count += 1;
     }
-    Ipv4Net::new(octets.into(), prefix.unwrap_or(count as u8 * 8)).ok()
+    Ipv4Net::new(octets.into(), prefix.unwrap_or(count * 8)).ok()
 }
 
 /// The interface that leads to `address`, without the routes through the
 /// interface `except`.
+#[must_use]
 pub fn interface_for<'a>(
     routes: &'a [Route],
     address: Ipv4Addr,
@@ -175,6 +184,10 @@ pub fn interface_for<'a>(
 }
 
 /// The addresses and routes of this machine. Needs no root.
+///
+/// # Errors
+///
+/// Fails when a tool is missing or fails.
 pub fn read_network(system: &mut dyn System) -> Result<(Vec<Address>, Vec<Route>), ToolError> {
     match Os::CURRENT {
         Os::Linux => {
@@ -198,6 +211,7 @@ pub fn read_network(system: &mut dyn System) -> Result<(Vec<Address>, Vec<Route>
 
 /// The first pair of tunnel addresses that nothing on this machine uses: the
 /// machine's own and the resolver's.
+#[must_use]
 pub fn free_tunnel_network(addresses: &[Address], routes: &[Route]) -> Option<Ipv4Net> {
     let taken = |candidate: &Ipv4Net| {
         let overlaps = |net: &Ipv4Net| net.contains(candidate) || candidate.contains(net);

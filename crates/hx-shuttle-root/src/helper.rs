@@ -1,5 +1,6 @@
 //! `hx __shuttle-root`: the process that runs as root (ADR-0009).
 
+use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -10,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
-use std::{env, process};
 
 use rustix::process::{Pid, Signal, geteuid, kill_process, setsid};
 use tun_rs::SyncDevice;
@@ -24,7 +24,9 @@ use crate::policy::{Openings, Policy, PolicyError};
 use crate::system::{RealSystem, ToolError};
 use crate::watch::watch;
 
+/// The hidden subcommand that hx starts with sudo.
 pub const SUBCOMMAND: &str = "__shuttle-root";
+/// Its argument that undoes what a crashed run left behind.
 pub const UNLOCK: &str = "--unlock";
 const DETACHED: &str = "--detached";
 
@@ -115,6 +117,11 @@ pub enum StartError {
 }
 
 /// Runs `hx __shuttle-root <args>`.
+///
+/// # Errors
+///
+/// Fails when it was not started by hx through sudo, and with `--unlock` when
+/// something could not be undone.
 pub fn run(args: &[OsString]) -> Result<(), HelperError> {
     if !geteuid().is_root() {
         return Err(HelperError::NotRoot);
@@ -258,7 +265,7 @@ fn start_lock(host: String, policy: &Policy) -> Result<Started, StartError> {
     let state = LockState {
         host,
         server: policy.server,
-        pid: process::id() as i32,
+        pid: rustix::process::getpid().as_raw_nonzero().get(),
         orphaned: false,
         changes,
     };

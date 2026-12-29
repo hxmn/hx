@@ -53,6 +53,11 @@ pub enum DialError {
 
 /// Copies between stdin, stdout and `server`. `tun` is the interface to
 /// avoid.
+///
+/// # Errors
+///
+/// Fails when no network leads to the server, when it does not answer, and when
+/// the connection breaks.
 pub async fn run(server: SocketAddrV4, tun: &str) -> Result<(), DialError> {
     let interface = &find_interface(*server.ip(), tun)?;
     let mut socket = timeout(CONNECT_TIMEOUT, connect(server, interface))
@@ -85,31 +90,40 @@ fn find_interface(server: Ipv4Addr, tun: &str) -> Result<String, DialError> {
 }
 
 /// A UDP socket that reaches `server` past the tunnel.
+///
+/// # Errors
+///
+/// Fails when no network leads to the server, or its interface cannot be used.
 pub fn open_udp_socket(server: Ipv4Addr, tun: &str) -> Result<UdpSocket, DialError> {
     let interface = find_interface(server, tun)?;
     let bound = || {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-        bind_to(SockRef::from(&socket), &interface)?;
+        bind_to(&SockRef::from(&socket), &interface)?;
         Ok(socket)
     };
     bound().map_err(|source| DialError::Interface { interface, source })
 }
 
+/// Connects to `server` through `interface`, whatever the routes say.
+///
+/// # Errors
+///
+/// Fails when the interface does not exist or the server does not answer.
 pub async fn connect(server: SocketAddrV4, interface: &str) -> io::Result<TcpStream> {
     let socket = TcpSocket::new_v4()?;
-    bind_to(SockRef::from(&socket), interface)?;
+    bind_to(&SockRef::from(&socket), interface)?;
     let stream = socket.connect(server.into()).await?;
     stream.set_nodelay(true)?;
     Ok(stream)
 }
 
 #[cfg(target_os = "linux")]
-fn bind_to(socket: SockRef<'_>, interface: &str) -> io::Result<()> {
+fn bind_to(socket: &SockRef<'_>, interface: &str) -> io::Result<()> {
     socket.bind_device(Some(interface.as_bytes()))
 }
 
 #[cfg(target_os = "macos")]
-fn bind_to(socket: SockRef<'_>, interface: &str) -> io::Result<()> {
+fn bind_to(socket: &SockRef<'_>, interface: &str) -> io::Result<()> {
     use std::net::{SocketAddr, ToSocketAddrs};
     // The scope of a link-local address is the interface's number: docs/specs/SPEC-0004-macos.md
     let scoped = (format!("fe80::1%{interface}"), 0)
@@ -136,12 +150,12 @@ mod tests {
             "lo"
         };
         let sender = UdpSocket::bind("0.0.0.0:0").unwrap();
-        bind_to(SockRef::from(&sender), loopback).unwrap();
+        bind_to(&SockRef::from(&sender), loopback).unwrap();
         sender
             .send_to(b"x", receiver.local_addr().unwrap())
             .unwrap();
         assert_eq!(receiver.recv(&mut [0; 8]).unwrap(), 1);
-        assert!(bind_to(SockRef::from(&sender), "hx-none0").is_err());
+        assert!(bind_to(&SockRef::from(&sender), "hx-none0").is_err());
     }
 
     #[tokio::test]

@@ -7,17 +7,23 @@ use hx_shuttle_root::policy::{PolicyError, check_private};
 use ipnet::Ipv4Net;
 use serde::{Deserialize, Deserializer, de};
 
+/// How long the server may be silent when nothing says otherwise.
 pub const DEFAULT_DEAD_AFTER: Duration = Duration::from_secs(15);
 
 /// Whatever weakens the lock is a flag only, and not in here.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ShuttleConfig {
+    /// The server to use when the command names none.
     pub host: Option<String>,
+    /// Keep connected private networks reachable.
     pub lan: bool,
+    /// Private networks to keep reachable.
     #[serde(deserialize_with = "deserialize_networks")]
     pub exclude: Vec<Ipv4Net>,
+    /// The resolver that the server asks.
     pub dns: Option<IpAddr>,
+    /// How long the server may be silent.
     #[serde(deserialize_with = "deserialize_dead_after")]
     pub dead_after: Option<Duration>,
 }
@@ -45,6 +51,10 @@ pub enum ParseDeadAfterError {
 }
 
 /// A private network, for `--exclude`.
+///
+/// # Errors
+///
+/// Fails when `text` is no network, or one with public addresses.
 pub fn parse_network(text: &str) -> Result<Ipv4Net, ParseNetworkError> {
     let net: Ipv4Net = text
         .parse()
@@ -54,6 +64,11 @@ pub fn parse_network(text: &str) -> Result<Ipv4Net, ParseNetworkError> {
 }
 
 /// A number of seconds or minutes: `15s`, `2m`.
+///
+/// # Errors
+///
+/// Fails when `text` has another form, or names less than 3 seconds or more
+/// than an hour.
 pub fn parse_dead_after(text: &str) -> Result<Duration, ParseDeadAfterError> {
     let seconds = [('s', 1), ('m', 60)]
         .into_iter()

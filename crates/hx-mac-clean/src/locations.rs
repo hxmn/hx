@@ -7,6 +7,7 @@ use crate::model::ItemKind;
 /// app that owns them.
 #[derive(Debug)]
 pub struct LeftoverLocation {
+    /// Path relative to the home directory.
     pub dir: &'static str,
     /// What follows the identifier in an entry name. The empty suffix means
     /// the whole name is the identifier.
@@ -18,6 +19,7 @@ pub struct LeftoverLocation {
 
 impl LeftoverLocation {
     /// The identifier in `name`, if `name` has the shape this location uses.
+    #[must_use]
     pub fn bundle_id(&self, name: &str) -> Option<BundleId> {
         self.suffixes
             .iter()
@@ -25,6 +27,7 @@ impl LeftoverLocation {
     }
 }
 
+/// Every directory searched for leftovers.
 pub const LEFTOVER_LOCATIONS: &[LeftoverLocation] = &[
     LeftoverLocation {
         dir: "Library/Preferences",
@@ -77,7 +80,9 @@ pub const LEFTOVER_LOCATIONS: &[LeftoverLocation] = &[
 /// for a while.
 #[derive(Debug)]
 pub struct StaleLocation {
+    /// The kind its entries are listed as.
     pub kind: ItemKind,
+    /// Path relative to the home directory.
     pub dir: &'static str,
     /// Empty: every entry, file or directory. Otherwise: only regular files
     /// with one of these extensions, compared without regard to case.
@@ -85,6 +90,8 @@ pub struct StaleLocation {
 }
 
 impl StaleLocation {
+    /// Whether an entry called `name` is of the sort this location offers.
+    #[must_use]
     pub fn accepts(&self, name: &str, is_dir: bool) -> bool {
         if self.extensions.is_empty() {
             return true;
@@ -105,6 +112,7 @@ impl StaleLocation {
     }
 }
 
+/// Every directory searched for stale entries.
 pub const STALE_LOCATIONS: &[StaleLocation] = &[
     StaleLocation {
         kind: ItemKind::Cache,
@@ -159,6 +167,8 @@ pub const PROTECTED_PREFIXES: &[&str] = &[
     "com.oracle.",
 ];
 
+/// Whether `name` starts with one of [`PROTECTED_PREFIXES`].
+#[must_use]
 pub fn is_protected(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     PROTECTED_PREFIXES

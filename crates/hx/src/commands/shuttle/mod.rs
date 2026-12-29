@@ -97,14 +97,13 @@ fn start_session(
         Err(PreflightError::Config(err)) => usage_error(&err.to_string()),
         result => result?,
     };
-    policy.server = match pinned {
+    policy.server = if let Some(server) = pinned {
         // Only the pinned address answers under the old lock: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
-        Some(server) => server,
-        None => {
-            let server = preflight::resolve_server(&ssh)?;
-            preflight::check_route(&mut RealSystem, *server.ip())?;
-            server
-        }
+        server
+    } else {
+        let server = preflight::resolve_server(&ssh)?;
+        preflight::check_route(&mut RealSystem, *server.ip())?;
+        server
     };
     policy
         .check()

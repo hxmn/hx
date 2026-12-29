@@ -55,7 +55,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, SystemTime};
 
-    const DAY: Duration = Duration::from_secs(86_400);
+    const DAY: Duration = Duration::from_hours(24);
 
     fn item(path: &str, kind: ItemKind, size: u64, modified: Option<SystemTime>) -> Item {
         Item {
@@ -111,7 +111,7 @@ mod tests {
         };
         let table = table(&[], &cx);
         assert_eq!(table.header, "      SIZE  KIND  MODIFIED  PATH");
-        assert!(table.rows.is_empty());
+        assert_eq!(table.rows, Vec::<String>::new());
     }
 
     #[test]

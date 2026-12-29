@@ -45,7 +45,9 @@ pub enum SessionError {
 #[error("cannot run sh")]
 pub struct CommandError(#[from] io::Error);
 
+/// What a session needs to know.
 pub struct SessionOptions {
+    /// How to reach the server.
     pub server: LinkSettings,
     /// Decides what may leave, and whether a dead connection restores the
     /// network.
@@ -65,6 +67,7 @@ pub struct SessionOptions {
 /// What the user can ask for while the session runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionCommand {
+    /// End the session.
     Quit,
     /// Connect again at once, with an ssh that may ask for a password.
     Login,
@@ -73,19 +76,28 @@ pub enum SessionCommand {
 /// What happens, as it happens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionEvent {
+    /// Trying to reach the server for the first time.
     Connecting,
+    /// The server helper runs.
     Connected,
+    /// The lock is on.
     Locked {
+        /// The local networks that stay reachable.
         local: Vec<Ipv4Net>,
+        /// What does not work, though the lock is on.
         notes: Vec<String>,
     },
+    /// How well the server answers has changed.
     Health(Health),
+    /// A ping took this long on this way.
     Latency(Transport, Duration),
     /// A ping over QUIC got no answer.
     PingLost,
     /// New connections go this way from now on.
     Using {
+        /// The way that new connections take.
         via: Transport,
+        /// Why it is this one now.
         why: String,
     },
     /// There is no fast path. Said once.
@@ -94,10 +106,13 @@ pub enum SessionEvent {
     Lost(String),
     /// The next attempt starts after this pause.
     Retrying(Duration),
+    /// The server was not reached; the text says why.
     AttemptFailed(String),
     /// ssh may ask now, until `AttemptFailed` or `Reconnected`.
     LoggingIn,
+    /// The tunnel works again.
     Reconnected,
+    /// Other local networks are reachable now.
     LocalNetworks(Vec<Ipv4Net>),
     /// The filter was gone and is back.
     Relocked(String),
@@ -109,9 +124,11 @@ pub enum SessionEvent {
     Quitting,
     /// Everything is undone.
     Restored,
+    /// The command of `--exec` could not be started; the text says why.
     CommandFailed(String),
 }
 
+/// How a session ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ending {
     /// Asked to stop; the network is as before.
@@ -122,19 +139,29 @@ pub enum Ending {
     Broken(String),
 }
 
+/// The session as a whole.
 #[derive(Debug)]
 pub struct SessionReport {
+    /// How it ended.
     pub ending: Ending,
+    /// How long it lasted.
     pub duration: Duration,
+    /// What went through it.
     pub counters: Arc<Counters>,
+    /// Over ssh.
     pub ssh_latency: LatencyTotals,
     /// Over the fast path.
     pub quic_latency: LatencyTotals,
+    /// How often the connection died.
     pub outages: u32,
 }
 
 /// Runs until told to quit, or until the connection is given up. An error
 /// means that nothing was locked.
+///
+/// # Errors
+///
+/// Fails when the server cannot be reached or the lock cannot be taken.
 pub async fn run_session(
     mut options: SessionOptions,
     events: mpsc::UnboundedSender<SessionEvent>,
@@ -263,10 +290,14 @@ async fn wait_for_quit(commands: &mut mpsc::UnboundedReceiver<SessionCommand>) {
             return;
         }
     }
-    std::future::pending().await
+    std::future::pending::<()>().await;
 }
 
 /// Starts the command of `--exec` as the user. It does not wait for its end.
+///
+/// # Errors
+///
+/// Fails when there is no `sh`.
 pub fn start_command(
     command: &str,
     host: &Destination,

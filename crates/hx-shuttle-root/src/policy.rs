@@ -60,6 +60,10 @@ pub struct Policy {
 
 impl Policy {
     /// Why this policy is refused, if it is.
+    ///
+    /// # Errors
+    ///
+    /// Fails when it would open more than hx may open.
     pub fn check(&self) -> Result<(), PolicyError> {
         let ip = self.server.ip();
         if ip.is_loopback()
@@ -80,6 +84,10 @@ impl Policy {
 }
 
 /// Refuses a UDP port for the fast path that would open something else.
+///
+/// # Errors
+///
+/// Fails when `port` is one of the well-known ones.
 pub fn check_fast_path(port: u16) -> Result<(), PolicyError> {
     // Lower ports, DNS among them, stay closed: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
     if port >= 1024 {
@@ -90,6 +98,10 @@ pub fn check_fast_path(port: u16) -> Result<(), PolicyError> {
 }
 
 /// Refuses a network that is not completely inside a private range.
+///
+/// # Errors
+///
+/// Fails when any address of `network` is a public one.
 pub fn check_private(network: Ipv4Net) -> Result<(), PolicyError> {
     if PRIVATE_RANGES.iter().any(|range| range.contains(&network)) {
         Ok(())
@@ -101,9 +113,11 @@ pub fn check_private(network: Ipv4Net) -> Result<(), PolicyError> {
 /// The addresses the packet filter lets through.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Openings {
+    /// The pinned address of the SSH server.
     pub server: SocketAddrV4,
     /// A UDP port of the server, once hx and the server have agreed on one.
     pub fast_path: Option<u16>,
+    /// Networks that are reachable past the tunnel.
     pub local: Vec<Ipv4Net>,
     /// Broadcast addresses inside `local`; they stay blocked.
     pub broadcast: Vec<Ipv4Addr>,
@@ -112,6 +126,8 @@ pub struct Openings {
 }
 
 impl Openings {
+    /// What `policy` opens on a machine with these networks.
+    #[must_use]
     pub fn new(policy: &Policy, connected: &[Ipv4Net]) -> Openings {
         let private: Vec<Ipv4Net> = connected
             .iter()
@@ -150,6 +166,7 @@ impl Openings {
     }
 
     /// Whether traffic to `address` may use the local network.
+    #[must_use]
     pub fn allows_local(&self, address: Ipv4Addr) -> bool {
         self.local.iter().any(|net| net.contains(&address))
     }
@@ -177,7 +194,7 @@ fn intersection(first: Ipv4Net, second: Ipv4Net) -> Option<Ipv4Net> {
 }
 
 #[cfg(test)]
-pub mod samples {
+pub(crate) mod samples {
     use super::*;
 
     pub fn networks(texts: &[&str]) -> Vec<Ipv4Net> {
@@ -206,8 +223,8 @@ mod tests {
     #[test]
     fn nothing_is_local_by_default() {
         let openings = Openings::new(&policy(false, &[]), &networks(&["192.168.1.62/24"]));
-        assert!(openings.local.is_empty());
-        assert!(openings.broadcast.is_empty());
+        assert_eq!(openings.local, []);
+        assert_eq!(openings.broadcast, Vec::<Ipv4Addr>::new());
         assert_eq!(
             openings.dhcp,
             networks(&["255.255.255.255/32", "192.168.1.0/24"])
@@ -258,7 +275,7 @@ mod tests {
             local(&policy(false, &["10.1.7.0/24"]), &connected),
             networks(&["10.1.7.0/24"])
         );
-        assert!(local(&policy(false, &["172.16.0.0/12"]), &connected).is_empty());
+        assert_eq!(local(&policy(false, &["172.16.0.0/12"]), &connected), []);
     }
 
     #[test]
@@ -273,7 +290,7 @@ mod tests {
         assert!(one.broadcast.is_empty(), "a single address is no broadcast");
         let part = policy(false, &["192.168.1.7/32"]);
         let openings = Openings::new(&part, &networks(&["192.168.1.62/24"]));
-        assert!(openings.broadcast.is_empty());
+        assert_eq!(openings.broadcast, Vec::<Ipv4Addr>::new());
     }
 
     #[test]

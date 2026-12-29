@@ -115,12 +115,11 @@ impl Display {
                 std::thread::sleep(POLL_INTERVAL);
                 continue;
             }
-            let open = match &mut screen {
-                Some(screen) => screen,
-                None => {
-                    drawn = None;
-                    screen.insert(Screen::open()?)
-                }
+            let open = if let Some(screen) = &mut screen {
+                screen
+            } else {
+                drawn = None;
+                screen.insert(Screen::open()?)
             };
             if drawn.is_none_or(|at| at.elapsed() >= DRAW_INTERVAL) {
                 let now = self.start.elapsed();

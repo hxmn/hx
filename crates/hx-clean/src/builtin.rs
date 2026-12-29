@@ -157,7 +157,7 @@ const BUILTIN: &[Builtin] = &[
 ];
 
 fn strings(items: &[&str]) -> Vec<String> {
-    items.iter().map(|s| s.to_string()).collect()
+    items.iter().map(ToString::to_string).collect()
 }
 
 pub(crate) fn rules() -> Vec<Rule> {

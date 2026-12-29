@@ -6,6 +6,7 @@ use serde::Deserialize;
 
 use crate::model::ItemKind;
 
+/// The `[mac-clean]` section of the config file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MacCleanConfig {
@@ -20,12 +21,21 @@ pub struct MacCleanConfig {
     pub app_dirs: Vec<PathBuf>,
 }
 
+/// What is wrong with the `[mac-clean]` section.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigError {
+    /// `disable` names a kind that does not exist.
     #[error("unknown kind \"{name}\" in mac-clean.disable; valid kinds: {valid}")]
-    UnknownKind { name: String, valid: String },
+    UnknownKind {
+        /// The unknown name.
+        name: String,
+        /// The names that exist, joined by commas.
+        valid: String,
+    },
+    /// An `ignore` entry is empty or contains a slash.
     #[error("invalid entry \"{0}\" in mac-clean.ignore: expected a file name without \"/\"")]
     InvalidIgnore(String),
+    /// An `app_dirs` entry is not absolute.
     #[error("mac-clean.app_dirs entry \"{}\" is not an absolute path", .0.display())]
     RelativeAppDir(PathBuf),
 }
@@ -34,6 +44,10 @@ impl MacCleanConfig {
     /// The kinds that are searched when `--kind` is not given: all of them,
     /// in the order of [`ItemKind::ALL`], without those in `disable`. Also
     /// checks `ignore` and `app_dirs`, so call it before anything is scanned.
+    ///
+    /// # Errors
+    ///
+    /// Fails on the first mistake in the section.
     pub fn enabled_kinds(&self) -> Result<Vec<ItemKind>, ConfigError> {
         let mut disabled = Vec::new();
         for name in &self.disable {

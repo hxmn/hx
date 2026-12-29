@@ -80,6 +80,7 @@ pub enum UnlockError {
     NotUndone,
 }
 
+/// hx's end of the socket to the helper.
 pub struct RootHelper {
     stream: UnixStream,
     notices: mpsc::UnboundedReceiver<Notice>,
@@ -87,9 +88,13 @@ pub struct RootHelper {
 
 /// What the helper has set up.
 pub struct Locked {
+    /// The TUN device.
     pub device: OwnedFd,
+    /// Its name.
     pub tun: String,
+    /// The local networks that stay reachable.
     pub local: Vec<ipnet::Ipv4Net>,
+    /// What does not work, though the lock is on.
     pub notes: Vec<String>,
 }
 
@@ -115,6 +120,10 @@ pub async fn is_sudo_free() -> bool {
 }
 
 /// Takes the lock. An error means that nothing is locked.
+///
+/// # Errors
+///
+/// Fails when sudo refuses, and when the helper cannot take the lock.
 pub async fn lock(
     hx: &Path,
     host: String,
@@ -191,11 +200,20 @@ impl RootHelper {
 
     /// Asks for this UDP port of the server to be opened. The answer is a
     /// notice. An error means that the helper is gone.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the helper is gone.
     pub fn request_fast_path(&self, port: Option<u16>) -> io::Result<()> {
         ipc::send(&self.stream, &Request::FastPath(port), None)
     }
 
     /// Undoes the lock. An error means that something is left behind.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the helper is gone, does not answer in time, or could not
+    /// undo everything.
     pub async fn stop(mut self) -> Result<(), StopError> {
         ipc::send(&self.stream, &Request::Stop, None).map_err(|_| StopError::HelperGone)?;
         let stopped = async {
@@ -216,6 +234,10 @@ impl RootHelper {
 }
 
 /// Runs the helper once more to undo what a crashed run left behind.
+///
+/// # Errors
+///
+/// Fails when sudo does, or when something could not be undone.
 pub async fn unlock(hx: &Path, ask: bool) -> Result<(), UnlockError> {
     let status = sudo_command(ask)
         .arg("--")

@@ -7,12 +7,18 @@ use rayon::prelude::*;
 
 use crate::model::{Artifact, SkipReason, Skipped};
 
+/// What git knows about a directory.
 #[derive(Debug, PartialEq, Eq)]
 pub enum GitStatus {
+    /// No directory above it is a repository.
     NotARepository,
+    /// It is in a repository, and git tracks no file in it.
     Untracked,
+    /// Git tracks at least one file in it.
     Tracked,
+    /// There is no git on this machine.
     GitMissing,
+    /// Git could not answer; the text says why.
     Failed(String),
 }
 
@@ -26,6 +32,7 @@ pub fn find_repository_root(project: &Path) -> Option<PathBuf> {
 }
 
 /// Asks git whether it tracks any file inside `project/dir_name`.
+#[must_use]
 pub fn read_git_status(project: &Path, dir_name: &str) -> GitStatus {
     if find_repository_root(project).is_none() {
         return GitStatus::NotARepository;
@@ -54,9 +61,12 @@ pub fn read_git_status(project: &Path, dir_name: &str) -> GitStatus {
     }
 }
 
+/// The artifacts, split by whether they are safe to offer.
 #[derive(Debug, Default)]
 pub struct GitCheck {
+    /// Safe to offer.
     pub kept: Vec<Artifact>,
+    /// Held back, each with the reason.
     pub skipped: Vec<Skipped>,
     /// The `git` binary could not be started, so kept artifacts inside
     /// repositories were not checked.
@@ -65,6 +75,7 @@ pub struct GitCheck {
 
 /// Splits `artifacts` into those safe to offer and those git tracks files
 /// in. The input order is kept in both lists.
+#[must_use]
 pub fn check_git(artifacts: Vec<Artifact>) -> GitCheck {
     let statuses: Vec<(Artifact, GitStatus)> = artifacts
         .into_par_iter()

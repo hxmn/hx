@@ -37,6 +37,10 @@ pub async fn relay(mut socket: TcpStream, stream: Stream) {
 }
 
 /// Sends the payload that starts at [`FRAME_HEADER`].
+///
+/// # Errors
+///
+/// Fails when the stream does, and when [`seal_frame`] refuses the frame.
 pub async fn write_frame(
     stream: &mut (impl AsyncWrite + Unpin),
     frame: &mut [u8],

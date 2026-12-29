@@ -8,6 +8,7 @@ use std::time::SystemTime;
 pub struct Artifact {
     /// Absolute path of the directory.
     pub path: PathBuf,
+    /// The directory's own name, such as `target`.
     pub dir_name: String,
     /// Name of the rule that matched.
     pub rule: String,
@@ -22,19 +23,26 @@ pub struct Artifact {
 /// Why a candidate was not offered for deletion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkipReason {
+    /// Git tracks at least one file in it.
     GitTracked,
+    /// Git could not say whether it tracks files in it; the text says why.
     GitCheckFailed(String),
 }
 
+/// An artifact that is not offered.
 #[derive(Debug, Clone)]
 pub struct Skipped {
+    /// The artifact.
     pub artifact: Artifact,
+    /// Why it is not offered.
     pub reason: SkipReason,
 }
 
 /// A directory that could not be read during the scan.
 #[derive(Debug, Clone)]
 pub struct Warning {
+    /// The directory.
     pub path: PathBuf,
+    /// Why it could not be read.
     pub message: String,
 }

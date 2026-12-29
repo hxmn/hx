@@ -17,6 +17,7 @@ const MAX_QUOTED: usize = 64;
 
 /// The RST that refuses `packet`, a TCP segment over IPv4 or IPv6. `None`
 /// for a RST, which must not be answered, and for anything broken.
+#[must_use]
 pub fn tcp_reset(packet: &[u8]) -> Option<Vec<u8>> {
     let (source, target, body): (IpAddress, IpAddress, &[u8]) = match IpVersion::of_packet(packet) {
         Ok(IpVersion::Ipv4) => {
@@ -72,11 +73,13 @@ pub fn tcp_reset(packet: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// "Port unreachable" for a UDP packet over IPv4.
+#[must_use]
 pub fn port_unreachable(packet: &[u8]) -> Option<Vec<u8>> {
     icmpv4_error(packet, Icmpv4DstUnreachable::PortUnreachable)
 }
 
 /// "Host unreachable" for a packet over IPv4.
+#[must_use]
 pub fn host_unreachable(packet: &[u8]) -> Option<Vec<u8>> {
     icmpv4_error(packet, Icmpv4DstUnreachable::HostUnreachable)
 }
@@ -109,6 +112,7 @@ fn icmpv4_error(packet: &[u8], reason: Icmpv4DstUnreachable) -> Option<Vec<u8>> 
 }
 
 /// "No route" for a packet over IPv6.
+#[must_use]
 pub fn v6_unreachable(packet: &[u8]) -> Option<Vec<u8>> {
     let ip = Ipv6Packet::new_checked(packet).ok()?;
     let body = ip.payload();
@@ -139,6 +143,7 @@ pub fn v6_unreachable(packet: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// A UDP packet over IPv4, for DNS answers.
+#[must_use]
 pub fn udp_packet(from: SocketAddrV4, to: SocketAddrV4, payload: &[u8]) -> Vec<u8> {
     let repr = UdpRepr {
         src_port: from.port(),

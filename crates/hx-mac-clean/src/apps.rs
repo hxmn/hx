@@ -18,6 +18,7 @@ pub struct InstalledApps {
 }
 
 impl InstalledApps {
+    /// The apps with these bundle identifiers.
     pub fn from_ids<I, S>(ids: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -36,15 +37,19 @@ impl InstalledApps {
     }
 
     /// `vendor` must be in lower case, as [`crate::BundleId::vendor`] is.
+    #[must_use]
     pub fn has_vendor(&self, vendor: &str) -> bool {
         self.vendors.contains(vendor)
     }
 
     /// How many bundles with an identifier were found.
+    #[must_use]
     pub fn bundle_count(&self) -> usize {
         self.bundle_count
     }
 
+    /// Whether no app is known.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.bundle_count == 0
     }
@@ -53,6 +58,7 @@ impl InstalledApps {
 /// Reads the identifier of every app under `dirs`, and of the helper apps,
 /// extensions and services nested in those apps. Directories that are
 /// missing or unreadable are passed over.
+#[must_use]
 pub fn find_apps(dirs: &[PathBuf]) -> InstalledApps {
     let mut apps = InstalledApps::default();
     for dir in dirs {
@@ -94,7 +100,7 @@ fn walk_bundle(dir: &Path, levels: usize, apps: &mut InstalledApps) {
 }
 
 fn is_real_dir(entry: &fs::DirEntry) -> bool {
-    entry.file_type().map(|t| t.is_dir()).unwrap_or(false)
+    entry.file_type().is_ok_and(|t| t.is_dir())
 }
 
 fn has_extension(path: &Path, extensions: &[&str]) -> bool {

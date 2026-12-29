@@ -82,7 +82,7 @@ struct Machine {
     wire: Wire,
     interface: Interface,
     sockets: SocketSet<'static>,
-    _arrangement: Option<(Mux, Stream)>,
+    arrangement: Option<(Mux, Stream)>,
 }
 
 const BOTH: [Transport; 2] = [Transport::Ssh, Transport::Quic];
@@ -115,7 +115,7 @@ impl Machine {
             wire,
             interface,
             sockets: SocketSet::new(vec![]),
-            _arrangement: None,
+            arrangement: None,
         })
     }
 
@@ -137,7 +137,7 @@ impl Machine {
             let connection = quic::connect(socket, server, &identity, offer.fingerprint);
             let mux = Mux::Quic(connection.await?);
             machine.link.send_replace(Some(mux));
-            machine._arrangement = Some((ssh, stream));
+            machine.arrangement = Some((ssh, stream));
         }
         Ok(machine)
     }
@@ -237,7 +237,7 @@ async fn data_and_half_closed_connections_get_through() {
         let answer = machine.exchange(handle, &bytes).await.unwrap();
         assert!(answer == bytes, "{} of {} bytes", answer.len(), bytes.len());
         let count = |counter: &std::sync::atomic::AtomicU64| {
-            counter.load(std::sync::atomic::Ordering::Relaxed) as usize
+            usize::try_from(counter.load(std::sync::atomic::Ordering::Relaxed)).unwrap()
         };
         assert_eq!(count(&machine.counters.up), bytes.len());
         assert_eq!(count(&machine.counters.down), bytes.len());
@@ -441,7 +441,7 @@ async fn the_fast_path_ends_with_the_connection_that_arranged_it() {
         .unwrap();
     let open = machine.connect(target, 40000).unwrap();
     machine.state(open, State::Established).await;
-    machine._arrangement = None;
+    machine.arrangement = None;
     machine.state(open, State::Closed).await;
     drop(listener);
 }

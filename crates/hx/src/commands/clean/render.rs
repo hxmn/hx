@@ -63,7 +63,7 @@ mod tests {
     use std::path::PathBuf;
     use std::time::{Duration, SystemTime};
 
-    const DAY: Duration = Duration::from_secs(86_400);
+    const DAY: Duration = Duration::from_hours(24);
 
     fn artifact(project: &Path, dir: &str, size: u64, modified: Option<SystemTime>) -> Artifact {
         Artifact {

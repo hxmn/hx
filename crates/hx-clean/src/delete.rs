@@ -18,6 +18,11 @@ pub enum DeleteError {
 
 /// Removes the artifact directory recursively, after checking once more that
 /// it is a real directory and not a symlink.
+///
+/// # Errors
+///
+/// Fails when the path is not a directory any more, or when something in it
+/// cannot be removed. In the second case part of it may already be gone.
 pub fn delete(artifact: &Artifact) -> Result<(), DeleteError> {
     let meta = fs::symlink_metadata(&artifact.path)?;
     if !meta.is_dir() {

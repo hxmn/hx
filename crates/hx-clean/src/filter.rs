@@ -6,6 +6,7 @@ use crate::model::Artifact;
 
 /// True when `last_modified` is at least `min_age` before `now`.
 /// Unknown times and times in the future are never old enough.
+#[must_use]
 pub fn is_older_than(
     last_modified: Option<SystemTime>,
     now: SystemTime,
@@ -27,10 +28,10 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    const DAY: Duration = Duration::from_secs(86_400);
+    const DAY: Duration = Duration::from_hours(24);
 
     fn now() -> SystemTime {
-        SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000)
+        SystemTime::UNIX_EPOCH + Duration::from_hours(500_000)
     }
 
     #[test]

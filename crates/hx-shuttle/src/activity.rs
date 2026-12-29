@@ -18,13 +18,18 @@ const MAX_LOOKUPS: usize = 100;
 
 const MAX_NAMES: usize = 10_000;
 
+/// What became of a connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionState {
     /// The server has not reached the target yet.
     Connecting,
+    /// Both sides may send.
     Open,
+    /// The target did not take it.
     Refused,
+    /// Nothing answered at the other end.
     Unreachable,
+    /// Both sides are done.
     Closed,
 }
 
@@ -37,11 +42,14 @@ pub struct Connection {
     via: Transport,
     start: Instant,
     state: Mutex<ConnectionState>,
+    /// Bytes from the program.
     pub up: AtomicU64,
+    /// Bytes to the program.
     pub down: AtomicU64,
 }
 
 impl Connection {
+    /// Changes the state, unless the connection is closed already.
     pub fn set_state(&self, state: ConnectionState) {
         *lock(&self.state) = state;
     }
@@ -68,12 +76,16 @@ pub struct ConnectionSnapshot {
     pub id: u64,
     /// The port of the program.
     pub port: u16,
+    /// Where the program connects to.
     pub target: SocketAddrV4,
     /// The name last looked up that led to the address. Another name may
     /// share the address, so this is a good guess.
     pub name: Option<String>,
+    /// The way it took.
     pub via: Transport,
+    /// What became of it.
     pub state: ConnectionState,
+    /// How long ago it was opened.
     pub age: Duration,
     /// Payload bytes from the program.
     pub up: u64,
@@ -81,11 +93,14 @@ pub struct ConnectionSnapshot {
     pub down: u64,
 }
 
+/// What a lookup brought.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DnsAnswer {
+    /// The addresses of the name.
     Addresses(Vec<IpAddr>),
     /// Records without an address, and how many. There may be none.
     Records(u16),
+    /// There is no such name.
     NoSuchName,
     /// The resolver answered with this error code.
     Error(u8),
@@ -96,10 +111,13 @@ pub enum DnsAnswer {
 /// A DNS query over UDP that is over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lookup {
+    /// The name that was looked up.
     pub name: String,
     /// The type of record, such as `AAAA`.
     pub record_type: String,
+    /// What came back.
     pub answer: DnsAnswer,
+    /// How long it took.
     pub took: Duration,
     /// When it was over.
     pub end: Instant,
@@ -108,10 +126,13 @@ pub struct Lookup {
 /// Everything there is to show, the oldest first.
 #[derive(Debug, Default)]
 pub struct Snapshot {
+    /// Sorted by when they were opened.
     pub connections: Vec<ConnectionSnapshot>,
+    /// Sorted by when they were over.
     pub lookups: Vec<Lookup>,
 }
 
+/// The connections and lookups of a session.
 #[derive(Debug, Default)]
 pub struct Activity(Mutex<Records>);
 
@@ -125,6 +146,7 @@ struct Records {
 }
 
 impl Activity {
+    /// Adds a connection that a program has opened.
     pub fn open(&self, key: FlowKey, via: Transport) -> Arc<Connection> {
         let mut book = lock(&self.0);
         let connection = Arc::new(Connection {
@@ -143,6 +165,7 @@ impl Activity {
         connection
     }
 
+    /// Marks a connection as closed.
     pub fn close(&self, connection: &Connection) {
         {
             let mut state = lock(&connection.state);
@@ -159,6 +182,7 @@ impl Activity {
         }
     }
 
+    /// Adds a lookup, and drops the oldest when there are too many.
     pub fn add_lookup(&self, lookup: Lookup) {
         let mut book = lock(&self.0);
         if let DnsAnswer::Addresses(addresses) = &lookup.answer {
@@ -177,6 +201,7 @@ impl Activity {
         }
     }
 
+    /// A copy of everything, to show.
     pub fn snapshot(&self) -> Snapshot {
         let mut book = lock(&self.0);
         book.ended.retain(|(end, _)| end.elapsed() < MAX_ENDED_AGE);
@@ -266,7 +291,7 @@ mod tests {
     #[test]
     fn old_connections_and_lookups_are_forgotten() {
         let activity = Activity::default();
-        for n in 0..(MAX_NAMES as u32 + 10) {
+        for n in 0..u32::try_from(MAX_NAMES).unwrap() + 10 {
             let connection = activity.open(key("192.0.2.1:443"), Transport::Ssh);
             activity.close(&connection);
             let address = Ipv4Addr::from(n).to_string();

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::model::Warning;
 
+/// How to search.
 #[derive(Debug, Default)]
 pub struct ScanOptions {
     /// Also enter hidden directories.
@@ -15,12 +16,14 @@ pub struct ScanOptions {
     pub exclude: Vec<PathBuf>,
 }
 
+/// What a search found.
 #[derive(Debug, Default)]
 pub struct Scan {
     /// The canonical roots, in the order given.
     pub roots: Vec<PathBuf>,
     /// Directories with a `.git` entry, sorted, each once.
     pub repositories: Vec<PathBuf>,
+    /// Directories that could not be read.
     pub warnings: Vec<Warning>,
 }
 
@@ -55,6 +58,10 @@ const NEVER_ENTER: &[&str] = &[
 /// Finds the repositories in `roots`. The search does not go on inside a
 /// repository it found, except when that is one of the roots. Symlinks are
 /// not followed.
+///
+/// # Errors
+///
+/// Fails when a root does not exist or is not a directory.
 pub fn scan(roots: &[PathBuf], options: &ScanOptions) -> Result<Scan, ScanError> {
     let mut found = Scan::default();
     for root in roots {

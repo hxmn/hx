@@ -73,6 +73,7 @@ docs/plans/         plans and handoffs, one per feature
 docs/scenarios/     what the end-to-end tests cover, one file per command
 docs/specs/         facts about git, ssh, macOS and Linux; formats and protocols
 CHANGELOG.md        Keep a Changelog; embedded in the binary
+clippy.toml         where clippy allows unwrap and panic: in tests
 deny.toml           what make lint allows as a dependency (ADR-0013)
 LICENSE-MIT, LICENSE-APACHE   dual license (MIT OR Apache-2.0)
 .github/workflows/release.yml builds and publishes a release for a pushed tag
@@ -90,6 +91,9 @@ short:
 - No comments that explain code, in tests neither. Doc comments only on `pub`
   items. A reason goes to an ADR and a fact about another program to
   `docs/specs`; the code may link to it in one line.
+- Every `pub` item has a doc comment, and a fallible function an `# Errors`
+  section. The lints are in `[workspace.lints]`; suppress one only with
+  `#[expect(..., reason = "...")]` on the smallest item.
 - Pin names that others read (`#[serde(rename = "...")]`,
   `#[arg(long = "...")]`) when the Rust name changes.
 

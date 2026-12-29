@@ -13,6 +13,7 @@ use crate::locations::{LEFTOVER_LOCATIONS, STALE_LOCATIONS, is_protected};
 use crate::model::{Item, ItemKind, Warning};
 use crate::survey::{Survey, is_older_than, survey};
 
+/// What to look for.
 #[derive(Debug, Clone, Copy)]
 pub struct ScanOptions<'a> {
     /// The kinds to look for.
@@ -22,15 +23,18 @@ pub struct ScanOptions<'a> {
     /// Smallest cache, log, Xcode or installer item to list, in bytes.
     /// Leftovers are listed whatever their size.
     pub min_size: u64,
+    /// The time ages are measured against.
     pub now: SystemTime,
     /// Entry names that are never offered (see [`is_ignored`]).
     pub ignore: &'a [String],
 }
 
+/// What a scan of the home directory found.
 #[derive(Debug, Default)]
 pub struct Scan {
     /// Largest first; ties by path.
     pub items: Vec<Item>,
+    /// What could not be read.
     pub warnings: Vec<Warning>,
     /// Leftovers held back because something of the same vendor changed
     /// within `min_age`.
@@ -43,6 +47,7 @@ pub struct Scan {
 /// True when `name` is one of `ignore`, or starts with one of them followed
 /// by a dot. Letter case does not matter. So `com.example.tool` also covers
 /// `com.example.tool.plist` and `com.example.tool.helper`.
+#[must_use]
 pub fn is_ignored(name: &str, ignore: &[String]) -> bool {
     let name = name.to_ascii_lowercase();
     ignore.iter().any(|ignored| {
@@ -389,7 +394,7 @@ mod tests {
         for item in &result.items {
             match item.kind {
                 ItemKind::Leftover => {
-                    assert_eq!(item.bundle_id.as_deref(), Some("com.gone.editor"))
+                    assert_eq!(item.bundle_id.as_deref(), Some("com.gone.editor"));
                 }
                 _ => assert_eq!(item.bundle_id, None, "{item:?}"),
             }

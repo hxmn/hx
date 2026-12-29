@@ -330,7 +330,7 @@ fn json_lists_what_a_dry_run_would_delete() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert!(output.stderr.is_empty());
+    assert_eq!(output.stderr, b"");
     let report = json(&output.stdout);
     assert_eq!(report["schema_version"], 1);
     assert_eq!(report["dry_run"], true);

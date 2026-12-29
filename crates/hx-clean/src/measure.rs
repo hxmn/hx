@@ -9,10 +9,9 @@ use crate::model::Artifact;
 
 /// Disk usage of `path` and everything below it. Symlinks are not followed.
 /// Unreadable entries count as zero.
+#[must_use]
 pub fn measure_dir(path: &Path) -> u64 {
-    let own = fs::symlink_metadata(path)
-        .map(|m| disk_usage(&m))
-        .unwrap_or(0);
+    let own = fs::symlink_metadata(path).map_or(0, |m| disk_usage(&m));
     own + measure_children(path)
 }
 

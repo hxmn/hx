@@ -24,6 +24,8 @@ const TUN_QUEUE: usize = 1024;
 
 const MAX_QUERIES: usize = 512;
 
+/// Sorts the packets of programs: to a connection, to DNS, or back with a
+/// refusal.
 pub struct Stack {
     server: SocketAddrV4,
     link: watch::Receiver<Option<Mux>>,
@@ -158,6 +160,10 @@ impl Stack {
 }
 
 /// Serves the TUN device until it fails.
+///
+/// # Errors
+///
+/// Fails when the device does. That is the only way it ends.
 pub async fn run_stack(
     tun: Tun,
     server: SocketAddrV4,

@@ -13,6 +13,7 @@ use crate::model::{Outcome, PullStep, Repository, SkipReason};
 // sshd drops logins beyond ten at a time by default: docs/specs/SPEC-0002-ssh.md
 pub const PARALLEL: usize = 8;
 
+/// How far to go.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PullOptions {
     /// Fetch, and leave the branches where they are.
@@ -33,6 +34,11 @@ pub enum PullError {
 /// Pulls every repository in `paths` and returns them in the same order. A
 /// repository that fails does not stop the others. `on_done` is called after
 /// each one, from any thread.
+///
+/// # Errors
+///
+/// Fails when git cannot be started or the system gives no threads. A
+/// repository that git refuses to pull is an [`Outcome`], not an error.
 pub fn pull_all(
     paths: &[PathBuf],
     options: PullOptions,

@@ -23,12 +23,18 @@ pub const MAX_STREAMS: usize = MAX_CONNECTIONS + 1024;
 /// Opens streams to the other side.
 #[derive(Clone)]
 pub enum Mux {
+    /// Inside the ssh connection.
     Ssh(yamux::Opener),
+    /// Over the fast path.
     Quic(quinn::Connection),
 }
 
 impl Mux {
     /// Opens a stream to `target` and waits until the server has seen it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the connection is gone, or the server refuses the target.
     pub async fn open(&self, target: Target) -> io::Result<Stream> {
         let mut stream = match self {
             Mux::Ssh(opener) => Stream::Ssh(opener.open().await?),
@@ -45,6 +51,8 @@ impl Mux {
         Ok(stream)
     }
 
+    /// The way its streams take.
+    #[must_use]
     pub fn transport(&self) -> Transport {
         match self {
             Mux::Ssh(_) => Transport::Ssh,
@@ -71,7 +79,9 @@ fn closed_error() -> io::Error {
 /// like one that is finished; the frames of [`crate::protocol`] tell the
 /// difference.
 pub enum Stream {
+    /// Inside the ssh connection.
     Ssh(yamux::YamuxStream),
+    /// Over the fast path.
     Quic(QuicStream),
 }
 

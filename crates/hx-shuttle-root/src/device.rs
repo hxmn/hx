@@ -21,6 +21,11 @@ pub const SAMPLE_NAME: &str = if cfg!(target_os = "macos") {
 
 /// Opens the device with the first address of `net`; the second one is the
 /// resolver's. The device lasts as long as its descriptor.
+///
+/// # Errors
+///
+/// Fails when the system gives no device, or `network` has fewer than two
+/// addresses.
 pub fn open(network: Ipv4Net) -> io::Result<(SyncDevice, TunDevice)> {
     let mut hosts = network.hosts();
     let (Some(own), Some(resolver)) = (hosts.next(), hosts.next()) else {

@@ -8,10 +8,14 @@ pub const DEGRADED_AFTER: Duration = Duration::from_secs(3);
 
 const MAX_PAUSE: Duration = Duration::from_secs(30);
 
+/// How well the server answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Health {
+    /// It answers.
     Good,
+    /// It is late.
     Degraded,
+    /// It has been silent for too long.
     Dead,
 }
 
@@ -23,6 +27,8 @@ pub struct Watchdog {
 }
 
 impl Watchdog {
+    /// Declares a server dead that is silent for this long.
+    #[must_use]
     pub fn new(dead_after: Duration) -> Self {
         Self {
             dead_after,
@@ -76,6 +82,8 @@ pub enum Reaction {
 }
 
 impl Reaction {
+    /// What to do, given whether `--restore` was passed.
+    #[must_use]
     pub fn new(restore: bool) -> Self {
         if restore {
             Reaction::Restore

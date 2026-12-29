@@ -27,6 +27,11 @@ pub enum LinuxError {
     },
 }
 
+/// Replaces the rules of the lock in one step.
+///
+/// # Errors
+///
+/// Fails when nft is missing or refuses the rules. The old ones then stay.
 pub fn load_filter(
     system: &mut dyn System,
     openings: &Openings,
@@ -38,12 +43,17 @@ pub fn load_filter(
 }
 
 /// The filter as the kernel holds it.
+///
+/// # Errors
+///
+/// Fails when nft is missing or the table is gone.
 pub fn read_filter(system: &mut dyn System) -> Result<String, ToolError> {
     let args = ["list", "table", "inet", nft::TABLE];
     system.run("nft", &args, "").map(|output| output.stdout)
 }
 
 /// The commands that lead all traffic into the tunnel.
+#[must_use]
 pub fn route_commands(tun: &str) -> Vec<String> {
     let v4 = ["0.0.0.0/1", "128.0.0.0/1"].map(|net| format!("ip route add {net} dev {tun}"));
     let v6 = ["::/1", "8000::/1"].map(|net| format!("ip -6 route add {net} dev {tun}"));
@@ -51,6 +61,7 @@ pub fn route_commands(tun: &str) -> Vec<String> {
 }
 
 /// The commands that point systemd-resolved at the tunnel, where it runs.
+#[must_use]
 pub fn dns_commands(tun: &str, resolver: Ipv4Addr) -> Vec<String> {
     vec![
         format!("resolvectl dns {tun} {resolver}"),
@@ -61,6 +72,7 @@ pub fn dns_commands(tun: &str, resolver: Ipv4Addr) -> Vec<String> {
     ]
 }
 
+/// Whether systemd-resolved answers the lookups of this machine.
 pub fn uses_resolved(system: &mut dyn System) -> bool {
     system.has_tool("resolvectl") && system.run("resolvectl", &["status"], "").is_ok()
 }
@@ -90,6 +102,11 @@ pub fn read_strict_filters(system: &dyn System) -> Vec<Change> {
         .collect()
 }
 
+/// Lets answers of the SSH server in through `interface`.
+///
+/// # Errors
+///
+/// Fails when the setting cannot be written.
 pub fn loosen_rp_filter(system: &mut dyn System, interface: &str) -> Result<(), LinuxError> {
     write_setting(system, interface, "2")
 }
@@ -105,6 +122,11 @@ fn rp_filter_path(interface: &str) -> String {
     format!("{SETTINGS_DIR}/{interface}/rp_filter")
 }
 
+/// Undoes one change. What is gone already is no error.
+///
+/// # Errors
+///
+/// Fails when a tool does, or when a setting cannot be written.
 pub fn undo(system: &mut dyn System, change: &Change) -> Result<(), LinuxError> {
     match change {
         Change::Filter => {
@@ -166,7 +188,7 @@ mod tests {
         let system = settings(&[("all", "1"), ("eth0", "0"), ("wlan0", "2")]);
         assert_eq!(read_strict_filters(&system), [change("eth0", "0")]);
         let system = settings(&[("all", "2"), ("eth0", "1")]);
-        assert!(read_strict_filters(&system).is_empty());
+        assert_eq!(read_strict_filters(&system), []);
     }
 
     #[test]
@@ -174,7 +196,7 @@ mod tests {
         let mut system = settings(&[("all", "0"), ("eth0", "2")]);
         undo(&mut system, &Change::Tunnel("hxtun0".into())).unwrap();
         undo(&mut system, &change("usb0", "1")).unwrap();
-        assert!(system.log.is_empty());
+        assert_eq!(system.log, Vec::<String>::new());
         undo(&mut system, &change("eth0", "1")).unwrap();
         assert_eq!(
             system.log,

@@ -14,7 +14,9 @@ pub const VCS_DIRS: &[&str] = &[".git", ".hg", ".svn", ".jj"];
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
+    /// Unique name, used in reports and in `clean.disable`.
     pub name: String,
+    /// Names of the directories the rule claims.
     pub dirs: Vec<String>,
     /// File names expected next to the directory: exact, or `*suffix`.
     #[serde(default)]
@@ -36,14 +38,28 @@ pub struct CleanConfig {
     pub rules: Vec<Rule>,
 }
 
+/// What is wrong with a list of rules or the `[clean]` section.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RuleError {
+    /// `clean.disable` names a rule that is not built in.
     #[error("unknown built-in rule \"{name}\" in clean.disable; valid names: {valid}")]
-    UnknownDisabled { name: String, valid: String },
+    UnknownDisabled {
+        /// The unknown name.
+        name: String,
+        /// The built-in names, joined by commas.
+        valid: String,
+    },
+    /// Two rules have this name.
     #[error("duplicate clean rule name \"{0}\"")]
     DuplicateName(String),
+    /// A rule could never match, or could match too much.
     #[error("invalid clean rule \"{name}\": {reason}")]
-    InvalidRule { name: String, reason: String },
+    InvalidRule {
+        /// The name of the rule.
+        name: String,
+        /// What is wrong with it.
+        reason: String,
+    },
 }
 
 /// A validated, ordered list of rules.
@@ -53,6 +69,7 @@ pub struct RuleSet {
 }
 
 /// `pattern` is an exact file name, or `*suffix`.
+#[must_use]
 pub fn marker_matches(pattern: &str, file_name: &str) -> bool {
     match pattern.strip_prefix('*') {
         Some(suffix) => file_name.len() > suffix.len() && file_name.ends_with(suffix),
@@ -62,6 +79,10 @@ pub fn marker_matches(pattern: &str, file_name: &str) -> bool {
 
 impl RuleSet {
     /// The error names the first rule that is not valid.
+    ///
+    /// # Errors
+    ///
+    /// Fails on the first rule that is invalid or repeats a name.
     pub fn new(rules: Vec<Rule>) -> Result<Self, RuleError> {
         let mut seen = HashSet::new();
         for rule in &rules {
@@ -74,11 +95,21 @@ impl RuleSet {
     }
 
     /// The rules that hx ships.
+    #[must_use]
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "a unit test proves that the built-in rules are valid"
+    )]
     pub fn from_builtin() -> Self {
         Self::new(builtin::rules()).expect("built-in rules are valid")
     }
 
     /// The config's own rules first, then the built-in rules not disabled.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `disable` names an unknown rule, or when the config's own
+    /// rules are invalid or reuse a name.
     pub fn from_config(config: &CleanConfig) -> Result<Self, RuleError> {
         for name in &config.disable {
             if !builtin::names().any(|b| b == name) {
@@ -97,6 +128,8 @@ impl RuleSet {
         Self::new(rules)
     }
 
+    /// The rules in the order they are tried.
+    #[must_use]
     pub fn rules(&self) -> &[Rule] {
         &self.rules
     }
@@ -104,6 +137,7 @@ impl RuleSet {
     /// The first rule that claims a directory called `dir_name`, given the
     /// names of the non-directory entries next to it (`sibling_files`) and
     /// the directory's own path (for inner markers).
+    #[must_use]
     pub fn match_dir(
         &self,
         dir_name: &str,
@@ -180,7 +214,7 @@ mod tests {
     use std::fs;
 
     fn rule(name: &str, dirs: &[&str], markers: &[&str], inner: &[&str]) -> Rule {
-        let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect();
+        let v = |x: &[&str]| x.iter().map(ToString::to_string).collect();
         Rule {
             name: name.into(),
             dirs: v(dirs),
@@ -190,7 +224,7 @@ mod tests {
     }
 
     fn files(names: &[&str]) -> Vec<String> {
-        names.iter().map(|s| s.to_string()).collect()
+        names.iter().map(ToString::to_string).collect()
     }
 
     #[test]
@@ -353,7 +387,7 @@ mod tests {
         assert_eq!(config.disable, ["dotnet"]);
         assert_eq!(config.rules.len(), 1);
         assert_eq!(config.rules[0].name, "my-cache");
-        assert!(config.rules[0].inner_markers.is_empty());
+        assert_eq!(config.rules[0].inner_markers, Vec::<String>::new());
 
         let with_unknown = format!("colour = true\n{text}");
         assert!(toml::from_str::<CleanConfig>(&with_unknown).is_err());

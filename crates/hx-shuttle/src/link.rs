@@ -56,12 +56,19 @@ pub enum LinkError {
 
 /// Everything that stays the same from one connection to the next.
 pub struct LinkSettings {
+    /// The server as the user typed it.
     pub destination: Destination,
+    /// Its pinned address.
     pub address: SocketAddrV4,
+    /// This program.
     pub hx: PathBuf,
+    /// Where the binary for the server comes from.
     pub source: BinarySource,
+    /// The resolver that the server asks.
     pub dns: Option<std::net::IpAddr>,
+    /// How long the server may be silent.
     pub dead_after: Duration,
+    /// Options that the ssh of this machine knows.
     pub newer_options: Vec<&'static str>,
     /// Known after the first connection. A new one must not need a download.
     pub binary: Option<Binary>,
@@ -69,6 +76,7 @@ pub struct LinkSettings {
 
 /// A running connection. Dropping it ends ssh.
 pub struct Link {
+    /// Opens streams to the server helper.
     pub mux: Mux,
     ssh: Child,
     last_seen: LastSeen,
@@ -90,7 +98,7 @@ impl LastSeen {
     }
 
     fn touch(&self) {
-        let millis = self.start.elapsed().as_millis() as u64;
+        let millis = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
         self.millis.store(millis, Ordering::Relaxed);
     }
 
@@ -123,6 +131,11 @@ impl<R: AsyncRead + Unpin> AsyncRead for WatchedReader<R> {
 /// Connects to the server and starts the helper there. With `batch`, ssh
 /// never asks, and what it prints becomes part of the error; without it, the
 /// user sees it. Latencies go to `pings`.
+///
+/// # Errors
+///
+/// Fails when ssh does, when there is no hx for the server, and when the helper
+/// there does not answer.
 pub async fn connect(
     server: &mut LinkSettings,
     tun: Option<&str>,

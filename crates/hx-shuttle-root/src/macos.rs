@@ -36,6 +36,11 @@ pub enum MacosError {
 
 /// Loads the filter and makes sure that pf runs and evaluates it. Returns a
 /// token when pf had to be enabled, or `enable` asks for one.
+///
+/// # Errors
+///
+/// Fails when a tool does, when pf would not evaluate the rules, and when it
+/// gives no token.
 pub fn load_filter(
     system: &mut dyn System,
     openings: &Openings,
@@ -86,6 +91,10 @@ fn parse_token(text: &str) -> Option<String> {
 }
 
 /// The filter as the kernel holds it, with everything the lock depends on.
+///
+/// # Errors
+///
+/// Fails when a tool does, and when pf is off or no longer evaluates the rules.
 pub fn read_filter(system: &mut dyn System) -> Result<String, MacosError> {
     if !is_enabled(system)? {
         return Err(MacosError::Disabled);
@@ -98,12 +107,15 @@ pub fn read_filter(system: &mut dyn System) -> Result<String, MacosError> {
         .stdout;
     for table in ["hx_server", "hx_local", "hx_bcast", "hx_dhcp"] {
         let args = ["-a", pf::ANCHOR, "-t", table, "-T", "show"];
-        text += &format!("{table}:\n{}", system.run("pfctl", &args, "")?.stdout);
+        text += table;
+        text += ":\n";
+        text += &system.run("pfctl", &args, "")?.stdout;
     }
     Ok(text)
 }
 
 /// The commands that lead all traffic into the tunnel.
+#[must_use]
 pub fn route_commands(tun: &str) -> Vec<String> {
     routes(tun, "add")
 }
@@ -120,6 +132,7 @@ fn routes(tun: &str, action: &str) -> Vec<String> {
 }
 
 /// The input for scutil that sends every lookup to the tunnel.
+#[must_use]
 pub fn dns_script(resolver: Ipv4Addr) -> String {
     format!(
         "\
@@ -133,6 +146,11 @@ quit
     )
 }
 
+/// Undoes one change. What is gone already is no error.
+///
+/// # Errors
+///
+/// Fails when pfctl or scutil does.
 pub fn undo(system: &mut dyn System, change: &Change) -> Result<(), ToolError> {
     match change {
         Change::Filter => system

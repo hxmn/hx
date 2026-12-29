@@ -43,18 +43,23 @@ pub enum LockError {
 }
 
 /// The texts of several errors as one.
+#[must_use]
 pub fn joined_texts(errors: &[LockError], separator: &str) -> String {
     let texts: Vec<String> = errors.iter().map(|error| error_text(error)).collect();
     texts.join(separator)
 }
 
+/// The systems that hx can lock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Os {
+    /// nftables, iproute2 and systemd-resolved.
     Linux,
+    /// pf, route and scutil.
     MacOs,
 }
 
 impl Os {
+    /// The system that hx was built for.
     pub const CURRENT: Os = if cfg!(target_os = "macos") {
         Os::MacOs
     } else {
@@ -72,13 +77,16 @@ impl Os {
 /// The TUN device and the resolver behind it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TunDevice {
+    /// The name of the interface.
     pub name: String,
+    /// The address that answers every lookup.
     pub resolver: Ipv4Addr,
 }
 
 /// What a look at the filter found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Check {
+    /// As it was loaded.
     Intact,
     /// Something had removed or changed it. It is back.
     Relocked(String),
@@ -86,6 +94,7 @@ pub enum Check {
     Broken(String),
 }
 
+/// The filter, the routes and the DNS settings of one run.
 pub struct Lock<S> {
     os: Os,
     system: S,
@@ -122,6 +131,11 @@ impl<S: System> Lock<S> {
     /// earlier ones, unless this resumes a crashed run: that lock was on
     /// before, and only `--unlock` may open it. Returns notes about what does
     /// not work here.
+    ///
+    /// # Errors
+    ///
+    /// Fails at the first step that does not work. The earlier ones are then
+    /// undone, or stay when this resumes a crashed run.
     pub fn apply(&mut self) -> Result<Vec<String>, LockError> {
         let resumed = !self.state.changes.is_empty();
         self.apply_steps().map_err(|err| {
@@ -235,6 +249,10 @@ impl<S: System> Lock<S> {
 
     /// Follows a change of the network. Returns whether the local networks
     /// are different now.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a tool does, or when a change cannot be recorded.
     pub fn update_openings(&mut self, mut openings: Openings) -> Result<bool, LockError> {
         openings.fast_path = self.openings.fast_path;
         if self.os == Os::Linux {
@@ -251,6 +269,11 @@ impl<S: System> Lock<S> {
 
     /// Opens this UDP port of the server for the fast path, and closes any
     /// other one.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a port that would open something else, and fails when the filter
+    /// cannot be loaded.
     pub fn open_fast_path(&mut self, port: Option<u16>) -> Result<(), LockError> {
         if let Some(port) = port {
             check_fast_path(port)?;
@@ -275,11 +298,16 @@ impl<S: System> Lock<S> {
         Ok(())
     }
 
+    /// What the filter lets through.
     pub fn openings(&self) -> &Openings {
         &self.openings
     }
 
     /// Notes in the state file that hx is gone.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the state file cannot be written.
     pub fn mark_orphaned(&mut self) -> Result<(), LockError> {
         self.state.orphaned = true;
         self.save()
@@ -316,6 +344,7 @@ pub fn undo(
 }
 
 /// What `apply` would do, for people.
+#[must_use]
 pub fn describe(os: Os, openings: &Openings, device: &TunDevice) -> String {
     let TunDevice { name, resolver } = device;
     let (filter, rules, dns) = match os {
@@ -401,7 +430,7 @@ mod tests {
     #[test]
     fn linux_steps_come_in_order_and_are_undone() {
         let mut setup = setup(Os::Linux);
-        assert!(setup.lock.apply().unwrap().is_empty());
+        assert_eq!(setup.lock.apply().unwrap(), Vec::<String>::new());
         let log = &setup.lock.system.log;
         let at = |start: &str| log.iter().position(|line| line.starts_with(start)).unwrap();
         assert!(at("nft -f -") < at("ip route add 0.0.0.0/1 dev hxtun0"));
@@ -419,7 +448,7 @@ mod tests {
     #[test]
     fn macos_steps_come_in_order_and_are_undone() {
         let mut setup = setup(Os::MacOs);
-        assert!(setup.lock.apply().unwrap().is_empty());
+        assert_eq!(setup.lock.apply().unwrap(), Vec::<String>::new());
         let log = &setup.lock.system.log;
         let at = |start: &str| log.iter().position(|line| line.starts_with(start)).unwrap();
         assert!(at("pfctl -a com.apple/000.hx-shuttle -f -") < at("pfctl -E"));

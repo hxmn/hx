@@ -14,6 +14,10 @@ use crate::protocol::Target;
 const QUERY_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The answer to `query`. An error means that the program gets none.
+///
+/// # Errors
+///
+/// Fails when the server helper is gone, or none of its resolvers answers.
 pub async fn resolve(mux: &Mux, query: &[u8]) -> io::Result<Vec<u8>> {
     let ask = async {
         let mut stream = mux.open(Target::DnsQuery).await?;
@@ -34,6 +38,7 @@ pub async fn resolve(mux: &Mux, query: &[u8]) -> io::Result<Vec<u8>> {
 }
 
 /// The name and the type of record that `query` asks for.
+#[must_use]
 pub fn parse_question(query: &[u8]) -> Option<(String, String)> {
     let packet = DnsPacket::new_checked(query).ok()?;
     let (_, question) = DnsQuestion::parse(packet.payload()).ok()?;
@@ -73,6 +78,7 @@ fn record_type(number: u16) -> String {
 }
 
 /// What `answer` says.
+#[must_use]
 pub fn parse_answer(answer: &[u8]) -> DnsAnswer {
     let Ok(packet) = DnsPacket::new_checked(answer) else {
         return DnsAnswer::Missing;
@@ -114,7 +120,8 @@ mod tests {
 
     fn message(flags: u16, kind: u16, records: &[(u16, &[u8])]) -> Vec<u8> {
         let mut bytes = Vec::new();
-        for field in [7, flags, 1, records.len() as u16, 0, 0] {
+        let count = u16::try_from(records.len()).unwrap();
+        for field in [7, flags, 1, count, 0, 0] {
             bytes.extend(field.to_be_bytes());
         }
         bytes.extend(b"\x03www\x07example\x03com\0");
@@ -123,7 +130,7 @@ mod tests {
             bytes.extend([0xc0, 12]);
             bytes.extend([kind.to_be_bytes(), 1_u16.to_be_bytes()].concat());
             bytes.extend(60_u32.to_be_bytes());
-            bytes.extend((data.len() as u16).to_be_bytes());
+            bytes.extend(u16::try_from(data.len()).unwrap().to_be_bytes());
             bytes.extend(*data);
         }
         bytes
@@ -165,8 +172,8 @@ mod tests {
     fn broken_messages_have_no_question_and_no_answer() {
         let whole = message(0x8180, 1, &[(1, &[192, 0, 2, 1])]);
         for len in 0..whole.len() {
-            parse_question(&whole[..len]);
-            parse_answer(&whole[..len]);
+            let _ = parse_question(&whole[..len]);
+            let _ = parse_answer(&whole[..len]);
         }
         assert_eq!(parse_question(b"id query"), None);
         assert_eq!(parse_answer(b"id query"), DnsAnswer::Missing);

@@ -42,21 +42,23 @@ pub fn default_path(xdg_config_home: Option<&OsStr>, home: Option<&OsStr>) -> Op
 
 /// Loads the config. An explicitly named file must exist; a missing default
 /// file yields `T::default()`.
+///
+/// # Errors
+///
+/// Fails when an explicitly named file is missing, and when a file cannot be
+/// read or is not a valid `T`.
 pub fn load<T: DeserializeOwned + Default>(explicit: Option<&Path>) -> Result<T, ConfigError> {
-    let (path, required) = match explicit {
-        Some(path) => (path.to_path_buf(), true),
-        None => {
-            let xdg = env::var_os("XDG_CONFIG_HOME");
-            let home = env::var_os("HOME");
-            match default_path(xdg.as_deref(), home.as_deref()) {
-                Some(path) => (path, false),
-                None => return Ok(T::default()),
-            }
-        }
+    let default = || {
+        let xdg = env::var_os("XDG_CONFIG_HOME");
+        let home = env::var_os("HOME");
+        default_path(xdg.as_deref(), home.as_deref())
+    };
+    let Some(path) = explicit.map(Path::to_path_buf).or_else(default) else {
+        return Ok(T::default());
     };
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
-        Err(err) if !required && err.kind() == io::ErrorKind::NotFound => {
+        Err(err) if explicit.is_none() && err.kind() == io::ErrorKind::NotFound => {
             return Ok(T::default());
         }
         Err(source) => return Err(ConfigError::Read { path, source }),
@@ -76,14 +78,10 @@ mod tests {
         name: String,
     }
 
-    fn os_text(text: &str) -> Option<&OsStr> {
-        Some(OsStr::new(text))
-    }
-
     #[test]
     fn default_path_prefers_absolute_xdg() {
         assert_eq!(
-            default_path(os_text("/x"), os_text("/h")),
+            default_path(Some(OsStr::new("/x")), Some(OsStr::new("/h"))),
             Some(PathBuf::from("/x/hx/config.toml"))
         );
     }
@@ -92,7 +90,7 @@ mod tests {
     fn default_path_ignores_empty_or_relative_xdg() {
         for xdg in ["", "rel"] {
             assert_eq!(
-                default_path(os_text(xdg), os_text("/h")),
+                default_path(Some(OsStr::new(xdg)), Some(OsStr::new("/h"))),
                 Some(PathBuf::from("/h/.config/hx/config.toml")),
                 "xdg = {xdg:?}"
             );
@@ -102,7 +100,7 @@ mod tests {
     #[test]
     fn default_path_without_home_is_none() {
         assert_eq!(default_path(None, None), None);
-        assert_eq!(default_path(None, os_text("")), None);
+        assert_eq!(default_path(None, Some(OsStr::new(""))), None);
     }
 
     fn write(dir: &Path, name: &str, text: &str) -> PathBuf {

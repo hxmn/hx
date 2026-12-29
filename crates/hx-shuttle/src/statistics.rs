@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use crate::activity::Activity;
 
+/// What went through the tunnel, and what was refused.
 #[derive(Debug, Default)]
 pub struct Counters {
     /// Payload bytes from the server to programs.
@@ -13,14 +14,18 @@ pub struct Counters {
     pub up: AtomicU64,
     /// TCP connections open now.
     pub connections: AtomicUsize,
+    /// DNS lookups.
     pub dns: AtomicU64,
+    /// UDP packets that were refused.
     pub rejected_udp: AtomicU64,
+    /// Pings that were refused.
     pub rejected_icmp: AtomicU64,
     /// The connections and DNS queries one by one.
     pub activity: Activity,
 }
 
 impl Counters {
+    /// Adds to one of the counters.
     pub fn add(counter: &AtomicU64, amount: usize) {
         counter.fetch_add(amount as u64, Ordering::Relaxed);
     }
@@ -37,12 +42,16 @@ pub struct LatencyTotals {
 /// Shortest, average and longest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LatencySummary {
+    /// The shortest.
     pub min: Duration,
+    /// The mean of all.
     pub average: Duration,
+    /// The longest.
     pub max: Duration,
 }
 
 impl LatencyTotals {
+    /// Adds a measurement.
     pub fn add(&mut self, latency: Duration) {
         self.count = self.count.saturating_add(1);
         self.total += latency;
@@ -51,6 +60,7 @@ impl LatencyTotals {
     }
 
     /// `None` before the first answer.
+    #[must_use]
     pub fn summary(&self) -> Option<LatencySummary> {
         let (min, max) = self.range?;
         Some(LatencySummary {

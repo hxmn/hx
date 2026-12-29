@@ -5,10 +5,12 @@ use std::net::Ipv4Addr;
 
 use crate::policy::Openings;
 
+/// The name of the table with the rules of the lock.
 pub const TABLE: &str = "hx_shuttle";
 
 /// The input for `nft -f -` that replaces the table.
 // The interface is final only in postrouting: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
+#[must_use]
 pub fn rules(openings: &Openings, tun: &str, resolver: Ipv4Addr) -> String {
     let server = format!("{} . {}", openings.server.ip(), openings.server.port());
     let fast_path = openings.fast_path;

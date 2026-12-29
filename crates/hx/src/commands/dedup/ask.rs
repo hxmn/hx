@@ -155,7 +155,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(dirs, complete_dirs("/d", &["/o1", "/o2"]));
-        assert!(asker.asked.is_empty());
+        assert_eq!(asker.asked, Vec::<String>::new());
     }
 
     #[test]

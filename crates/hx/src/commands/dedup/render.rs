@@ -62,22 +62,19 @@ pub fn done_line(
 ) -> String {
     let files = plural(done, "file", "files");
     let size = format_size(bytes);
-    let mut line = match mode {
+    let mut parts = vec![match mode {
         Mode::Delete => format!("Deleted {files} ({size})"),
         Mode::Symlink => format!("Replaced {files} with symlinks ({size})"),
         Mode::Hardlink => format!("Replaced {files} with hardlinks ({size})"),
-    };
+    }];
     if removed_dirs > 0 {
-        line.push_str(&format!(
-            "; removed {}",
-            plural(removed_dirs, "empty directory", "empty directories")
-        ));
+        let dirs = plural(removed_dirs, "empty directory", "empty directories");
+        parts.push(format!("removed {dirs}"));
     }
     if failed > 0 {
-        line.push_str(&format!("; {failed} failed"));
+        parts.push(format!("{failed} failed"));
     }
-    line.push('.');
-    line
+    format!("{}.", parts.join("; "))
 }
 
 #[cfg(test)]

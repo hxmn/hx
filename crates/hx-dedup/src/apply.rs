@@ -46,6 +46,11 @@ pub enum ApplyError {
 /// Checks `found` again and then deletes or replaces the duplicate. Nothing
 /// is changed when a check fails. `root` is the canonical duplicates
 /// directory.
+///
+/// # Errors
+///
+/// Fails when the files no longer match what the scan found, and when they
+/// cannot be read, removed or linked.
 pub fn apply(mode: Mode, root: &Path, found: &Match) -> Result<(), ApplyError> {
     let (duplicate, original) = (&found.duplicate, &found.original);
     if duplicate == root || !duplicate.starts_with(root) {
@@ -90,6 +95,7 @@ fn replace(path: &Path, create: impl FnOnce(&Path) -> io::Result<()>) -> Result<
 }
 
 /// `dir/.name.hx-dedup-tmp` for `dir/name`.
+#[must_use]
 pub fn temporary_path(path: &Path) -> Option<PathBuf> {
     let name = path.file_name()?;
     let mut tmp = std::ffi::OsString::from(".");
@@ -113,6 +119,7 @@ fn symlink(_target: &Path, _link: &Path) -> io::Result<()> {
 
 /// Removes the directories below `root` that deleting `deleted` left empty,
 /// but not `root` itself. Returns how many were removed.
+#[must_use]
 pub fn remove_emptied_dirs(root: &Path, deleted: &[PathBuf]) -> usize {
     let mut dirs: BTreeSet<&Path> = deleted.iter().filter_map(|path| path.parent()).collect();
     let mut removed = 0;
