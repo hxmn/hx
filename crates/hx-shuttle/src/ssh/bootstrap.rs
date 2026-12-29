@@ -32,6 +32,33 @@ const SCRIPT: &str = concat!(
     r#"echo "$m run"; exec "$f" ARGS"#,
 );
 
+/// Why the server helper does not run.
+#[derive(Debug, thiserror::Error)]
+pub enum BootstrapError {
+    /// ssh or the network failed.
+    #[error("the connection broke")]
+    Broken(#[from] io::Error),
+    /// ssh ended without a word of the script.
+    #[error("ssh ended before the server helper ran")]
+    Ended,
+    /// The script said something that it never says.
+    #[error("unexpected answer from the server: {0}")]
+    UnexpectedAnswer(String),
+    /// The script gave up, and this is what it said.
+    #[error("on the server: {0}")]
+    GaveUp(String),
+}
+
+/// No release of hx runs on the server.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the server is {os} on {machine}: only Linux and macOS on x86_64 or aarch64 work")]
+pub struct UnsupportedServer {
+    /// What `uname -s` printed.
+    pub os: String,
+    /// What `uname -m` printed.
+    pub machine: String,
+}
+
 /// What ssh is told to run.
 pub fn remote_command(dns: Option<IpAddr>) -> String {
     let mut arguments = SERVER_SUBCOMMAND.to_string();
@@ -50,15 +77,16 @@ pub struct ServerSystem {
 
 impl ServerSystem {
     /// The release of hx that runs there.
-    pub fn release_target(&self) -> Result<&'static str, String> {
+    pub fn release_target(&self) -> Result<&'static str, UnsupportedServer> {
         match (self.os.as_str(), self.machine.as_str()) {
             ("Linux", "x86_64" | "amd64") => Ok("x86_64-unknown-linux-musl"),
             ("Linux", "aarch64" | "arm64") => Ok("aarch64-unknown-linux-musl"),
             ("Darwin", "x86_64") => Ok("x86_64-apple-darwin"),
             ("Darwin", "arm64") => Ok("aarch64-apple-darwin"),
-            (os, machine) => Err(format!(
-                "the server is {os} on {machine}: only Linux and macOS on x86_64 or aarch64 work"
-            )),
+            (os, machine) => Err(UnsupportedServer {
+                os: os.to_string(),
+                machine: machine.to_string(),
+            }),
         }
     }
 }
@@ -71,8 +99,10 @@ pub struct Binary {
     pub bytes: Arc<[u8]>,
 }
 
-/// Waits for the server to name its system. An `Err` is for people.
-pub async fn read_system(from: &mut (impl AsyncBufRead + Unpin)) -> Result<ServerSystem, String> {
+/// Waits for the server to name its system.
+pub async fn read_system(
+    from: &mut (impl AsyncBufRead + Unpin),
+) -> Result<ServerSystem, BootstrapError> {
     let line = read_marked(from).await?;
     let words: Vec<&str> = line.split(' ').collect();
     match words[..] {
@@ -80,7 +110,7 @@ pub async fn read_system(from: &mut (impl AsyncBufRead + Unpin)) -> Result<Serve
             os: os.into(),
             machine: machine.into(),
         }),
-        _ => Err(unexpected_answer(&line)),
+        _ => Err(BootstrapError::UnexpectedAnswer(line)),
     }
 }
 
@@ -90,7 +120,7 @@ pub async fn start_server(
     from: &mut (impl AsyncBufRead + Unpin),
     to: &mut (impl AsyncWrite + Unpin),
     binary: &Binary,
-) -> Result<(), String> {
+) -> Result<(), BootstrapError> {
     let header = format!("{} {}\n", binary.key, binary.bytes.len());
     send_bytes(to, header.as_bytes()).await?;
     let mut answer = read_marked(from).await?;
@@ -101,29 +131,23 @@ pub async fn start_server(
         answer = read_marked(from).await?;
     }
     match answer.strip_prefix("failed ") {
-        Some(problem) => Err(format!("on the server: {problem}")),
+        Some(problem) => Err(BootstrapError::GaveUp(problem.to_string())),
         None if answer == "run" => Ok(()),
-        None => Err(unexpected_answer(&answer)),
+        None => Err(BootstrapError::UnexpectedAnswer(answer)),
     }
 }
 
-async fn send_bytes(to: &mut (impl AsyncWrite + Unpin), bytes: &[u8]) -> Result<(), String> {
-    let result: io::Result<()> = async {
-        to.write_all(bytes).await?;
-        to.flush().await
-    }
-    .await;
-    result.map_err(|err| format!("the connection broke: {err}"))
+async fn send_bytes(to: &mut (impl AsyncWrite + Unpin), bytes: &[u8]) -> io::Result<()> {
+    to.write_all(bytes).await?;
+    to.flush().await
 }
 
-async fn read_marked(from: &mut (impl AsyncBufRead + Unpin)) -> Result<String, String> {
+async fn read_marked(from: &mut (impl AsyncBufRead + Unpin)) -> Result<String, BootstrapError> {
     let mut limited = from.take(MAX_NOISE);
     loop {
         let mut line = Vec::new();
-        let read = limited.read_until(b'\n', &mut line).await;
-        let read = read.map_err(|err| format!("the connection broke: {err}"))?;
-        if read == 0 {
-            return Err("ssh ended before the server helper ran".into());
+        if limited.read_until(b'\n', &mut line).await? == 0 {
+            return Err(BootstrapError::Ended);
         }
         let line = String::from_utf8_lossy(&line);
         // The noise may have no line break: docs/specs/SPEC-0002-ssh.md
@@ -131,10 +155,6 @@ async fn read_marked(from: &mut (impl AsyncBufRead + Unpin)) -> Result<String, S
             return Ok(line[at + MARKER.len()..].trim_end().to_string());
         }
     }
-}
-
-fn unexpected_answer(line: &str) -> String {
-    format!("unexpected answer from the server: {line}")
 }
 
 #[cfg(test)]
@@ -170,7 +190,12 @@ mod tests {
             .unwrap()
     }
 
-    async fn run(shell: &str, home: &Path, noise: &str, binary: &Binary) -> Result<String, String> {
+    async fn run(
+        shell: &str,
+        home: &Path,
+        noise: &str,
+        binary: &Binary,
+    ) -> Result<String, BootstrapError> {
         let mut child = login(shell, home, noise);
         let mut to = child.stdin.take().unwrap();
         let mut from = BufReader::new(child.stdout.take().unwrap());
@@ -203,13 +228,13 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let binary = binary(FAKE_HX);
         let first = run(shell, home.path(), "", &binary).await;
-        assert_eq!(first.as_deref(), Ok(RAN), "{shell}");
+        assert_eq!(first.unwrap(), RAN, "{shell}");
         let known = Binary {
             bytes: [].into(),
             ..binary
         };
         let second = run(shell, home.path(), "echo Welcome; echo; ", &known).await;
-        assert_eq!(second.as_deref(), Ok(RAN), "{shell}");
+        assert_eq!(second.unwrap(), RAN, "{shell}");
     }
 
     #[tokio::test]
@@ -244,7 +269,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let bad = binary("#!/bin/sh\nexit 3\n");
         let err = run("/bin/sh", home.path(), "", &bad).await.unwrap_err();
-        assert!(err.contains("does not run"), "{err}");
+        assert!(err.to_string().contains("does not run"), "{err}");
     }
 
     #[tokio::test]
@@ -265,7 +290,7 @@ mod tests {
         let more = tokio::time::timeout(Duration::from_millis(100), from_hx.read(&mut buffer));
         assert!(more.await.is_err(), "hx sent something early");
         to_hx.write_all(b"hx-shuttle: run\n").await.unwrap();
-        assert_eq!(starting.await.unwrap(), Ok(()));
+        starting.await.unwrap().unwrap();
     }
 
     #[test]

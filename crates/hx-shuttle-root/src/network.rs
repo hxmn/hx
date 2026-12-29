@@ -5,7 +5,7 @@ use std::net::Ipv4Addr;
 use ipnet::Ipv4Net;
 
 use crate::lock::Os;
-use crate::system::System;
+use crate::system::{System, ToolError};
 
 /// An IPv4 address of an interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,7 +175,7 @@ pub fn interface_for<'a>(
 }
 
 /// The addresses and routes of this machine. Needs no root.
-pub fn read_network(system: &mut dyn System) -> Result<(Vec<Address>, Vec<Route>), String> {
+pub fn read_network(system: &mut dyn System) -> Result<(Vec<Address>, Vec<Route>), ToolError> {
     match Os::CURRENT {
         Os::Linux => {
             let addresses = system.run("ip", &["-o", "-4", "addr", "show"], "")?;

@@ -3,6 +3,23 @@
 use std::fmt;
 use std::str::FromStr;
 
+/// Why a text names no SSH server.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ParseDestinationError {
+    /// It holds an IPv6 address.
+    #[error("IPv6 addresses are not supported: the server needs an IPv4 address")]
+    Ipv6,
+    /// What follows the colon is not a port.
+    #[error("the port is not a number from 1 to 65535")]
+    Port,
+    /// The host is missing or has characters that no host has.
+    #[error("expected [USER@]HOST[:PORT]")]
+    Host,
+    /// The user name could be taken for something else.
+    #[error("the user name has characters that ssh does not take")]
+    User,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Destination {
     /// `user@host` or `host`, as ssh takes it.
@@ -11,25 +28,20 @@ pub struct Destination {
 }
 
 impl FromStr for Destination {
-    type Err = String;
+    type Err = ParseDestinationError;
 
-    fn from_str(text: &str) -> Result<Self, String> {
+    fn from_str(text: &str) -> Result<Self, ParseDestinationError> {
         let (user, host) = match text.rsplit_once('@') {
             Some((user, host)) => (Some(user), host),
             None => (None, text),
         };
         if host.starts_with('[') || host.matches(':').count() > 1 {
-            return Err(
-                "IPv6 addresses are not supported: the server needs an IPv4 address".into(),
-            );
+            return Err(ParseDestinationError::Ipv6);
         }
         let (host, port) = match host.split_once(':') {
             Some((host, port)) => {
                 let port = port.parse().ok().filter(|port| *port != 0);
-                (
-                    host,
-                    Some(port.ok_or("the port is not a number from 1 to 65535")?),
-                )
+                (host, Some(port.ok_or(ParseDestinationError::Port)?))
             }
             None => (host, None),
         };
@@ -42,10 +54,10 @@ impl FromStr for Destination {
                     .all(|c| c.is_alphanumeric() || "._-+@\\".contains(c))
         };
         if !plain(host) || host.contains(['@', '\\']) {
-            return Err("expected [USER@]HOST[:PORT]".into());
+            return Err(ParseDestinationError::Host);
         }
         if user.is_some_and(|user| !plain(user)) {
-            return Err("the user name has characters that ssh does not take".into());
+            return Err(ParseDestinationError::User);
         }
         let target = match user {
             Some(user) => format!("{user}@{host}"),

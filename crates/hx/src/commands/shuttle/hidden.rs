@@ -4,47 +4,49 @@
 use std::ffi::OsString;
 use std::net::SocketAddrV4;
 
+use anyhow::Context;
 use hx_shuttle::ssh::bootstrap::SERVER_SUBCOMMAND;
 use hx_shuttle::ssh::command::DIAL_SUBCOMMAND;
 use hx_shuttle_root::helper;
+
+const NOT_FOR_PEOPLE: &str = "this subcommand is started by hx shuttle";
 
 /// Runs a hidden subcommand. `None` when `args` name none.
 pub fn dispatch(args: impl Iterator<Item = OsString>) -> Option<anyhow::Result<()>> {
     let args: Vec<OsString> = args.collect();
     let (name, args) = args.split_first()?;
     let result = match name.to_str()? {
-        helper::SUBCOMMAND => helper::run(args),
+        helper::SUBCOMMAND => helper::run(args).map_err(Into::into),
         SERVER_SUBCOMMAND => run_server(args),
         DIAL_SUBCOMMAND => run_dial(args),
         _ => return None,
     };
-    Some(result.map_err(anyhow::Error::msg))
+    Some(result)
 }
 
-fn run_server(args: &[OsString]) -> Result<(), String> {
+fn run_server(args: &[OsString]) -> anyhow::Result<()> {
     let dns = match args {
         [] => None,
         [dns] => Some(parse_argument(dns)?),
-        _ => return Err(not_for_people()),
+        _ => anyhow::bail!(NOT_FOR_PEOPLE),
     };
-    hx_shuttle::hidden::run_server(dns)
+    Ok(hx_shuttle::hidden::run_server(dns)?)
 }
 
-fn run_dial(args: &[OsString]) -> Result<(), String> {
+fn run_dial(args: &[OsString]) -> anyhow::Result<()> {
     let [ip, port, tun] = args else {
-        return Err(not_for_people());
+        anyhow::bail!(NOT_FOR_PEOPLE);
     };
     let server = SocketAddrV4::new(parse_argument(ip)?, parse_argument(port)?);
-    hx_shuttle::hidden::run_dial(server, &tun.to_string_lossy())
+    Ok(hx_shuttle::hidden::run_dial(
+        server,
+        &tun.to_string_lossy(),
+    )?)
 }
 
-fn parse_argument<T: std::str::FromStr>(text: &OsString) -> Result<T, String> {
+fn parse_argument<T: std::str::FromStr>(text: &OsString) -> anyhow::Result<T> {
     let parsed = text.to_str().and_then(|text| text.parse().ok());
-    parsed.ok_or_else(not_for_people)
-}
-
-fn not_for_people() -> String {
-    "this subcommand is started by hx shuttle".into()
+    parsed.context(NOT_FOR_PEOPLE)
 }
 
 #[cfg(test)]

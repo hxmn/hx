@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
+use quinn::crypto::rustls::{NoInitialCipherSuite, QuicClientConfig, QuicServerConfig};
 use quinn::{ClientConfig, Connection, Endpoint, EndpointConfig, ServerConfig, TransportConfig};
-use quinn::{RecvStream, SendStream, VarInt};
+use quinn::{ConnectError, ConnectionError, RecvStream, SendStream, VarInt};
 use rcgen::{CertificateParams, KeyPair};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::aws_lc_rs::{self, kx_group::X25519MLKEM768};
@@ -30,6 +30,29 @@ const SOCKET_BUFFER: usize = 4 * 1024 * 1024;
 
 pub type Fingerprint = [u8; 32];
 
+/// Why there is no QUIC connection.
+#[derive(Debug, thiserror::Error)]
+pub enum QuicError {
+    /// hx cannot identify itself.
+    #[error("cannot make a certificate")]
+    Certificate(#[from] rcgen::Error),
+    /// TLS does not take the certificate or the settings.
+    #[error(transparent)]
+    Tls(#[from] Error),
+    /// TLS has no cipher for the first packet.
+    #[error(transparent)]
+    NoCipher(#[from] NoInitialCipherSuite),
+    /// The socket cannot be used.
+    #[error(transparent)]
+    Socket(#[from] io::Error),
+    /// The connection cannot be started.
+    #[error(transparent)]
+    Start(#[from] ConnectError),
+    /// The server did not accept the connection.
+    #[error(transparent)]
+    Refused(#[from] ConnectionError),
+}
+
 /// The certificate of one side, for one session.
 pub struct Identity {
     certificate: CertificateDer<'static>,
@@ -37,17 +60,14 @@ pub struct Identity {
 }
 
 impl Identity {
-    pub fn new() -> Result<Self, String> {
-        let make = || -> Result<Self, rcgen::Error> {
-            let key = KeyPair::generate()?;
-            let certificate =
-                CertificateParams::new([CERTIFICATE_NAME.to_string()])?.self_signed(&key)?;
-            Ok(Self {
-                certificate: certificate.der().clone(),
-                key: key.serialize_der().into(),
-            })
-        };
-        make().map_err(|err| format!("cannot make a certificate: {err}"))
+    pub fn new() -> Result<Self, QuicError> {
+        let key = KeyPair::generate()?;
+        let certificate =
+            CertificateParams::new([CERTIFICATE_NAME.to_string()])?.self_signed(&key)?;
+        Ok(Self {
+            certificate: certificate.der().clone(),
+            key: key.serialize_der().into(),
+        })
     }
 
     pub fn fingerprint(&self) -> Fingerprint {
@@ -182,25 +202,23 @@ pub fn listen(
     socket: UdpSocket,
     identity: &Identity,
     client: Fingerprint,
-) -> Result<Endpoint, String> {
+) -> Result<Endpoint, QuicError> {
     let provider = crypto_provider();
     let verifier = PinnedVerifier {
         expected: client,
         provider: Arc::clone(&provider),
     };
     let tls = rustls::ServerConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&TLS13])
-        .map_err(|err| err.to_string())?
+        .with_protocol_versions(&[&TLS13])?
         .with_client_cert_verifier(Arc::new(verifier))
         .with_single_cert(
             vec![identity.certificate.clone()],
             identity.key.clone_key().into(),
-        )
-        .map_err(|err| err.to_string())?;
-    let crypto = QuicServerConfig::try_from(tls).map_err(|err| err.to_string())?;
+        )?;
+    let crypto = QuicServerConfig::try_from(tls)?;
     let mut config = ServerConfig::with_crypto(Arc::new(crypto));
     config.transport_config(transport_config(MAX_STREAMS as u32));
-    open_endpoint(socket, Some(config))
+    Ok(open_endpoint(socket, Some(config))?)
 }
 
 /// Connects through `socket` to the server with this fingerprint.
@@ -209,29 +227,26 @@ pub async fn connect(
     server: SocketAddrV4,
     identity: &Identity,
     expected: Fingerprint,
-) -> Result<Connection, String> {
+) -> Result<Connection, QuicError> {
     let provider = crypto_provider();
     let verifier = PinnedVerifier {
         expected,
         provider: Arc::clone(&provider),
     };
     let tls = rustls::ClientConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&TLS13])
-        .map_err(|err| err.to_string())?
+        .with_protocol_versions(&[&TLS13])?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_client_auth_cert(
             vec![identity.certificate.clone()],
             identity.key.clone_key().into(),
-        )
-        .map_err(|err| err.to_string())?;
-    let crypto = QuicClientConfig::try_from(tls).map_err(|err| err.to_string())?;
+        )?;
+    let crypto = QuicClientConfig::try_from(tls)?;
     let mut config = ClientConfig::new(Arc::new(crypto));
     config.transport_config(transport_config(0));
-    let connecting = open_endpoint(socket, None)?
-        .connect_with(config, server.into(), CERTIFICATE_NAME)
-        .map_err(|err| err.to_string())?;
-    connecting.await.map_err(|err| err.to_string())
+    let connecting =
+        open_endpoint(socket, None)?.connect_with(config, server.into(), CERTIFICATE_NAME)?;
+    Ok(connecting.await?)
 }
 
 fn transport_config(streams: u32) -> Arc<TransportConfig> {
@@ -242,12 +257,12 @@ fn transport_config(streams: u32) -> Arc<TransportConfig> {
     Arc::new(config)
 }
 
-fn open_endpoint(socket: UdpSocket, server: Option<ServerConfig>) -> Result<Endpoint, String> {
+fn open_endpoint(socket: UdpSocket, server: Option<ServerConfig>) -> io::Result<Endpoint> {
     let options = socket2::SockRef::from(&socket);
     let _ = options.set_recv_buffer_size(SOCKET_BUFFER);
     let _ = options.set_send_buffer_size(SOCKET_BUFFER);
     let runtime = Arc::new(quinn::TokioRuntime);
-    Endpoint::new(EndpointConfig::default(), server, socket, runtime).map_err(|err| err.to_string())
+    Endpoint::new(EndpointConfig::default(), server, socket, runtime)
 }
 
 /// A socket on every address of the server, on the first of `ports` that is

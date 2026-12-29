@@ -1,5 +1,6 @@
 //! Runs the tunnel from the first connection to the end.
 
+use std::io;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -10,9 +11,9 @@ use tokio::process::Child;
 use tokio::sync::{mpsc, watch};
 
 use crate::fast_path::FastPathPort;
-use crate::link::{self, LinkSettings};
+use crate::link::{self, LinkError, LinkSettings};
 use crate::net::{stack, tun::Tun};
-use crate::root_helper;
+use crate::root_helper::{self, StartError, StopError};
 use crate::ssh::Destination;
 use crate::statistics::{Counters, LatencyTotals};
 use crate::transport::Transport;
@@ -21,6 +22,28 @@ use keep::{Session, StopReason, Surroundings};
 
 mod keep;
 mod paths;
+
+/// Why the tunnel did not start.
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    /// There is no connection to the server.
+    #[error(transparent)]
+    Link(#[from] LinkError),
+    /// The lock is off: it could not be taken.
+    #[error(transparent)]
+    Lock(#[from] StartError),
+    /// The device that the root helper opened does not work.
+    #[error("cannot use the TUN device")]
+    Device(#[source] io::Error),
+    /// The start failed and the lock may still be on.
+    #[error(transparent)]
+    Stop(#[from] StopError),
+}
+
+/// The command of `--exec` did not start.
+#[derive(Debug, thiserror::Error)]
+#[error("cannot run sh")]
+pub struct CommandError(#[from] io::Error);
 
 pub struct SessionOptions {
     pub server: LinkSettings,
@@ -116,7 +139,7 @@ pub async fn run_session(
     mut options: SessionOptions,
     events: mpsc::UnboundedSender<SessionEvent>,
     mut commands: mpsc::UnboundedReceiver<SessionCommand>,
-) -> Result<SessionReport, String> {
+) -> Result<SessionReport, SessionError> {
     let start = Instant::now();
     let (ping_sender, pings) = mpsc::unbounded_channel();
     let mut report = SessionReport {
@@ -147,7 +170,7 @@ pub async fn run_session(
         Ok(tun) => tun,
         Err(err) => {
             root.stop().await?;
-            return Err(format!("cannot use the TUN device: {err}"));
+            return Err(SessionError::Device(err));
         }
     };
     let stack = tokio::spawn(stack::run_stack(
@@ -214,7 +237,7 @@ pub async fn run_session(
             let _ = events.send(SessionEvent::Quitting);
             match root.stop().await {
                 Ok(()) => Ending::Quit,
-                Err(why) => Ending::Broken(why),
+                Err(why) => Ending::Broken(why.to_string()),
             }
         }
         StopReason::GiveUp(reason) => match root.stop().await {
@@ -223,7 +246,7 @@ pub async fn run_session(
                 let _ = events.send(SessionEvent::Restored);
                 Ending::Dead(reason)
             }
-            Err(why) => Ending::Broken(why),
+            Err(why) => Ending::Broken(why.to_string()),
         },
     };
     report.duration = start.elapsed();
@@ -245,7 +268,7 @@ pub fn start_command(
     host: &Destination,
     reason: &str,
     output: bool,
-) -> Result<Child, String> {
+) -> Result<Child, CommandError> {
     let stdio = || {
         if output {
             Stdio::inherit()
@@ -253,7 +276,7 @@ pub fn start_command(
             Stdio::null()
         }
     };
-    tokio::process::Command::new("sh")
+    let child = tokio::process::Command::new("sh")
         .arg("-c")
         .arg(command)
         .env("HX_SHUTTLE_HOST", host.to_string())
@@ -261,6 +284,6 @@ pub fn start_command(
         .stdin(Stdio::null())
         .stdout(stdio())
         .stderr(stdio())
-        .spawn()
-        .map_err(|err| format!("cannot run sh: {err}"))
+        .spawn()?;
+    Ok(child)
 }

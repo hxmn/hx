@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use hx_shuttle_root::ipc::Notice;
+use hx_shuttle_root::ipc::{Notice, error_text};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
@@ -87,7 +87,7 @@ impl Session {
         };
         let started = start_command(command, &server.destination, reason, *exec_output);
         if let Err(err) = started {
-            self.send_event(SessionEvent::CommandFailed(err));
+            self.send_event(SessionEvent::CommandFailed(error_text(&err)));
         }
     }
 
@@ -201,7 +201,7 @@ impl Session {
             };
             match result {
                 Ok(link) => return Ok(link),
-                Err(err) => self.send_event(SessionEvent::AttemptFailed(err)),
+                Err(err) => self.send_event(SessionEvent::AttemptFailed(error_text(&err))),
             }
         }
     }

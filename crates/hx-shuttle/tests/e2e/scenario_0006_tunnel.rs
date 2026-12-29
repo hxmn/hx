@@ -123,7 +123,7 @@ impl Machine {
         let mut machine = Self::new(resolver)?;
         if via == Transport::Quic {
             let ssh = machine.link.borrow().clone().context("no link")?;
-            let identity = Identity::new().map_err(anyhow::Error::msg)?;
+            let identity = Identity::new()?;
             let mut stream = ssh.open(Target::FastPath).await?;
             let fingerprint = identity.fingerprint();
             let offer = Offer {
@@ -135,7 +135,7 @@ impl Machine {
             let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
             let server = SocketAddrV4::new(Ipv4Addr::LOCALHOST, offer.port);
             let connection = quic::connect(socket, server, &identity, offer.fingerprint);
-            let mux = Mux::Quic(connection.await.map_err(anyhow::Error::msg)?);
+            let mux = Mux::Quic(connection.await?);
             machine.link.send_replace(Some(mux));
             machine._arrangement = Some((ssh, stream));
         }

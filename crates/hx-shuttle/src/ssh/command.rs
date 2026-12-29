@@ -1,7 +1,7 @@
 //! The command line of ssh.
 
 use std::net::SocketAddrV4;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::Destination;
@@ -9,6 +9,11 @@ use super::Destination;
 pub const DIAL_SUBCOMMAND: &str = "__shuttle-dial";
 
 const ALIVE_INTERVAL: u64 = 5;
+
+/// ssh cannot be told to run hx from where it is installed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("cannot be run from {}", .0.display())]
+pub struct UnusablePathError(pub PathBuf);
 
 /// Everything that decides about ssh's arguments.
 #[derive(Debug, Clone)]
@@ -30,7 +35,7 @@ pub struct SshCommand<'a> {
 }
 
 impl SshCommand<'_> {
-    pub fn arguments(&self) -> Result<Vec<String>, String> {
+    pub fn arguments(&self) -> Result<Vec<String>, UnusablePathError> {
         let count = self.dead_after.as_secs().div_ceil(ALIVE_INTERVAL).max(1);
         let mut options = vec![
             format!("ProxyCommand={}", self.proxy_command()?),
@@ -65,12 +70,12 @@ impl SshCommand<'_> {
     }
 
     // ssh expands % and hands the rest to a shell: docs/specs/SPEC-0002-ssh.md
-    fn proxy_command(&self) -> Result<String, String> {
+    fn proxy_command(&self) -> Result<String, UnusablePathError> {
         let hx = self
             .hx
             .to_str()
             .filter(|path| !path.contains(['\'', '\\', '\n']));
-        let hx = hx.ok_or_else(|| format!("cannot be run from {}", self.hx.display()))?;
+        let hx = hx.ok_or_else(|| UnusablePathError(self.hx.to_path_buf()))?;
         let hx = hx.replace('%', "%%");
         let (ip, port) = (self.server.ip(), self.server.port());
         let tun = self.tun.unwrap_or("-");
@@ -82,7 +87,7 @@ impl SshCommand<'_> {
 mod tests {
     use super::*;
 
-    fn arguments(change: impl FnOnce(&mut SshCommand)) -> Result<Vec<String>, String> {
+    fn arguments(change: impl FnOnce(&mut SshCommand)) -> Result<Vec<String>, UnusablePathError> {
         let destination: Destination = "me@vps:2222".parse().unwrap();
         let mut command = SshCommand {
             destination: &destination,

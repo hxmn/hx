@@ -17,15 +17,42 @@ use tokio::io::{
 };
 use tokio::process::{Child, ChildStderr, Command};
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinError;
 
-use crate::fetch::BinarySource;
+use crate::fetch::{BinarySource, FetchError};
 use crate::mux::{self, Mux};
 use crate::protocol::Target;
 use crate::ssh::Destination;
-use crate::ssh::bootstrap::{self, Binary};
-use crate::ssh::command::SshCommand;
+use crate::ssh::bootstrap::{self, Binary, BootstrapError};
+use crate::ssh::command::{SshCommand, UnusablePathError};
 
 const PING_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Why there is no connection to the server helper.
+#[derive(Debug, thiserror::Error)]
+pub enum LinkError {
+    /// ssh cannot be told to run hx.
+    #[error(transparent)]
+    Path(#[from] UnusablePathError),
+    /// There is no ssh.
+    #[error("cannot run ssh")]
+    NoSsh(#[source] io::Error),
+    /// ssh gave up, and this is the last thing it said.
+    #[error("{0}")]
+    Ssh(String),
+    /// The server helper does not run.
+    #[error(transparent)]
+    Bootstrap(#[from] BootstrapError),
+    /// There is no hx for the server.
+    #[error(transparent)]
+    Fetch(#[from] FetchError),
+    /// Fetching hx was cut short.
+    #[error(transparent)]
+    Task(#[from] JoinError),
+    /// The server helper runs, but no stream reaches it.
+    #[error("the server helper does not answer")]
+    NoAnswer(#[source] io::Error),
+}
 
 /// Everything that stays the same from one connection to the next.
 pub struct LinkSettings {
@@ -101,7 +128,7 @@ pub async fn connect(
     tun: Option<&str>,
     batch: bool,
     pings: mpsc::UnboundedSender<Duration>,
-) -> Result<Link, String> {
+) -> Result<Link, LinkError> {
     let remote = bootstrap::remote_command(server.dns);
     let command = SshCommand {
         destination: &server.destination,
@@ -124,7 +151,7 @@ pub async fn connect(
         })
         .kill_on_drop(true)
         .spawn()
-        .map_err(|err| format!("cannot run ssh: {err}"))?;
+        .map_err(LinkError::NoSsh)?;
     let (Some(mut to), Some(from)) = (ssh.stdin.take(), ssh.stdout.take()) else {
         unreachable!("both are pipes");
     };
@@ -139,7 +166,7 @@ pub async fn connect(
         if server.binary.is_none() {
             let source = server.source.clone();
             let found = tokio::task::spawn_blocking(move || source.find_binary(&system)).await;
-            server.binary = Some(found.map_err(|err| err.to_string())??);
+            server.binary = Some(found??);
         }
         let Some(binary) = &server.binary else {
             unreachable!("set above");
@@ -147,15 +174,18 @@ pub async fn connect(
         bootstrap::start_server(&mut from, &mut to, binary).await?;
         let mux = mux::client(tokio::io::join(from, to));
         let control = mux.open(Target::Control).await;
-        let control = control.map_err(|err| format!("the server helper does not answer: {err}"))?;
-        Ok((mux, control))
+        Ok((mux, control.map_err(LinkError::NoAnswer)?))
     };
     let (mux, control) = match started.await {
         Ok(started) => started,
-        Err(message) => {
+        Err(err) => {
             drop(ssh);
             let words = (&mut last_words).await.unwrap_or_default();
-            return Err(if words.is_empty() { message } else { words });
+            return Err(if words.is_empty() {
+                err
+            } else {
+                LinkError::Ssh(words)
+            });
         }
     };
     tokio::spawn(send_pings(control, pings));

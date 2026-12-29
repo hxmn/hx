@@ -1,13 +1,60 @@
 //! The hx binary for the server: this one, a given file, or the release of
 //! the same version, downloaded with the system's own tools.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::{fs, io};
 
-use crate::ssh::bootstrap::{Binary, ServerSystem};
+use crate::ssh::bootstrap::{Binary, ServerSystem, UnsupportedServer};
 
 const RELEASES_URL: &str = "https://github.com/hxmn/hx/releases/download";
+
+/// Why there is no hx for the server.
+#[derive(Debug, thiserror::Error)]
+pub enum FetchError {
+    /// No release of hx runs on the server.
+    #[error(transparent)]
+    Server(#[from] UnsupportedServer),
+    /// There is no place to keep a download.
+    #[error("neither HOME nor XDG_CACHE_HOME is set")]
+    NoCacheDir,
+    /// The binary cannot be read.
+    #[error("cannot read {}", path.display())]
+    Read {
+        /// The binary.
+        path: PathBuf,
+        /// What the system reported.
+        source: io::Error,
+    },
+    /// The release could not be downloaded.
+    #[error("cannot get hx for the server (--server-binary <FILE> avoids this)")]
+    Download(#[from] DownloadError),
+}
+
+/// Why a release could not be downloaded.
+#[derive(Debug, thiserror::Error)]
+pub enum DownloadError {
+    /// A tool that hx needs for this is missing.
+    #[error("{0} is not installed")]
+    NoTool(String),
+    /// A tool failed.
+    #[error("{tool}: {message}")]
+    Tool {
+        /// The name of the tool.
+        tool: String,
+        /// What it printed.
+        message: String,
+    },
+    /// The release does not name a checksum of the archive.
+    #[error("the release has no {0}")]
+    NoArchive(String),
+    /// The archive is damaged, or not the released one.
+    #[error("{0} does not match its checksum")]
+    WrongChecksum(String),
+    /// A tool cannot be started, or a file cannot be read or written.
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
 
 /// Where the binary comes from.
 #[derive(Debug, Clone)]
@@ -44,7 +91,7 @@ fn portable_target() -> Option<&'static str> {
 
 impl BinarySource {
     /// Finds the binary for the server. Blocks, and may download.
-    pub fn find_binary(&self, system: &ServerSystem) -> Result<Binary, String> {
+    pub fn find_binary(&self, system: &ServerSystem) -> Result<Binary, FetchError> {
         if let Some(path) = &self.given {
             return self.read_binary(path);
         }
@@ -52,25 +99,22 @@ impl BinarySource {
         if portable_target() == Some(target) {
             return self.read_binary(&self.hx);
         }
-        let cache = self
-            .cache_dir
-            .as_ref()
-            .ok_or("neither HOME nor XDG_CACHE_HOME is set")?;
+        let cache = self.cache_dir.as_ref().ok_or(FetchError::NoCacheDir)?;
         let kept = cache
             .join("shuttle")
             .join(format!("v{}-{target}", self.version))
             .join("hx");
         if !kept.is_file() {
-            self.download(target, &kept).map_err(|err| {
-                format!("cannot get hx for the server: {err}; --server-binary <FILE> avoids this")
-            })?;
+            self.download(target, &kept)?;
         }
         self.read_binary(&kept)
     }
 
-    fn read_binary(&self, path: &Path) -> Result<Binary, String> {
-        let bytes =
-            fs::read(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    fn read_binary(&self, path: &Path) -> Result<Binary, FetchError> {
+        let bytes = fs::read(path).map_err(|source| FetchError::Read {
+            path: path.to_path_buf(),
+            source,
+        })?;
         let hash = blake3::hash(&bytes).to_hex();
         Ok(Binary {
             key: format!("{}-{}", self.version, &hash[..16]),
@@ -78,13 +122,13 @@ impl BinarySource {
         })
     }
 
-    fn download(&self, target: &str, kept: &Path) -> Result<(), String> {
+    fn download(&self, target: &str, kept: &Path) -> Result<(), DownloadError> {
         let name = format!("hx-v{}-{target}", self.version);
         let archive = format!("{name}.tar.gz");
         let base = format!("{RELEASES_URL}/v{}", self.version);
         let work = kept.with_extension(format!("new-{}", std::process::id()));
         let result = (|| {
-            fs::create_dir_all(&work).map_err(|err| err.to_string())?;
+            fs::create_dir_all(&work)?;
             for file in ["SHA256SUMS", &archive] {
                 let url = format!("{base}/{file}");
                 let args = [
@@ -99,39 +143,37 @@ impl BinarySource {
                 ];
                 self.run_tool("curl", &args, &work)?;
             }
-            let sums =
-                fs::read_to_string(work.join("SHA256SUMS")).map_err(|err| err.to_string())?;
+            let sums = fs::read_to_string(work.join("SHA256SUMS"))?;
             let expected = checksum_of(&sums, &archive)
-                .ok_or_else(|| format!("the release has no {archive}"))?;
+                .ok_or_else(|| DownloadError::NoArchive(archive.clone()))?;
             let printed = self
                 .run_tool("sha256sum", &[&archive], &work)
                 .or_else(|_| self.run_tool("shasum", &["-a", "256", &archive], &work))?;
             if printed.split_whitespace().next() != Some(expected) {
-                return Err(format!("{archive} does not match its checksum"));
+                return Err(DownloadError::WrongChecksum(archive.clone()));
             }
             let member = format!("{name}/hx");
             self.run_tool("tar", &["-xzf", &archive, &member], &work)?;
-            fs::rename(work.join(member), kept).map_err(|err| err.to_string())
+            Ok(fs::rename(work.join(member), kept)?)
         })();
         let _ = fs::remove_dir_all(&work);
         result
     }
 
-    fn run_tool(&self, tool: &str, args: &[&str], dir: &Path) -> Result<String, String> {
+    fn run_tool(&self, tool: &str, args: &[&str], dir: &Path) -> Result<String, DownloadError> {
         let path = self
             .tool_dirs
             .iter()
             .map(|dir| dir.join(tool))
             .find(|path| path.is_file());
-        let path = path.ok_or_else(|| format!("{tool} is not installed"))?;
-        let output = Command::new(path)
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .map_err(|err| format!("{tool}: {err}"))?;
+        let path = path.ok_or_else(|| DownloadError::NoTool(tool.to_string()))?;
+        let output = Command::new(path).args(args).current_dir(dir).output()?;
         if !output.status.success() {
             let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(format!("{tool}: {message}"));
+            return Err(DownloadError::Tool {
+                tool: tool.to_string(),
+                message,
+            });
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
@@ -194,7 +236,7 @@ mod tests {
         setup
     }
 
-    fn download(setup: &Setup) -> Result<String, String> {
+    fn download(setup: &Setup) -> Result<String, DownloadError> {
         let kept = setup.temp_dir.path().join("cache/shuttle/v9.9.9-riscv/hx");
         setup.source.download("riscv", &kept)?;
         let dir = kept.parent().unwrap();
@@ -204,14 +246,14 @@ mod tests {
 
     #[test]
     fn downloads_a_checked_release() {
-        assert_eq!(download(&setup(CHECKSUM)).as_deref(), Ok("released\n"));
+        assert_eq!(download(&setup(CHECKSUM)).unwrap(), "released\n");
     }
 
     #[test]
     fn a_wrong_checksum_is_an_error() {
         let setup = setup(&"b".repeat(64));
         let err = download(&setup).unwrap_err();
-        assert!(err.contains("does not match"), "{err}");
+        assert!(matches!(err, DownloadError::WrongChecksum(_)), "{err:?}");
         assert!(
             !setup
                 .temp_dir
@@ -225,7 +267,8 @@ mod tests {
     fn a_missing_tool_is_named() {
         let setup = setup(CHECKSUM);
         fs::remove_file(setup.temp_dir.path().join("tools/curl")).unwrap();
-        assert_eq!(download(&setup).unwrap_err(), "curl is not installed");
+        let err = download(&setup).unwrap_err();
+        assert_eq!(err.to_string(), "curl is not installed");
     }
 
     #[test]

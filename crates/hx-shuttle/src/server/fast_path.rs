@@ -8,7 +8,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use super::join_target;
 use crate::mux::Stream;
 use crate::protocol::{ACCEPTED, Offer, Target};
-use crate::quic::{self, Identity};
+use crate::quic::{self, Identity, QuicError};
 
 const PORT_RANGE: std::ops::RangeInclusive<u16> = 60001..=60010;
 
@@ -31,13 +31,13 @@ pub async fn offer_fast_path(mut stream: Stream, resolvers: &Arc<[SocketAddr]>) 
     Ok(())
 }
 
-fn open_endpoint(wanted: Offer) -> Result<(Endpoint, Offer), String> {
+fn open_endpoint(wanted: Offer) -> Result<(Endpoint, Offer), QuicError> {
     let socket = match wanted.port {
         0 => quic::bind_first_free(PORT_RANGE),
         port => quic::bind_first_free([port]),
     };
-    let socket = socket.map_err(|err| err.to_string())?;
-    let port = socket.local_addr().map_err(|err| err.to_string())?.port();
+    let socket = socket?;
+    let port = socket.local_addr()?.port();
     let identity = Identity::new()?;
     let fingerprint = identity.fingerprint();
     let endpoint = quic::listen(socket, &identity, wanted.fingerprint)?;

@@ -7,12 +7,54 @@ use std::process::Command;
 use hx_shuttle_root::journal::Journal;
 use hx_shuttle_root::lock::Os;
 use hx_shuttle_root::policy::{Openings, Policy};
-use hx_shuttle_root::system::System;
+use hx_shuttle_root::system::{System, ToolError};
 use ipnet::Ipv4Net;
 use rustix::process::{Pid, test_kill_process};
 
 use crate::ssh::Destination;
-use crate::ssh::config::{self, SshConfig};
+use crate::ssh::config::{self, SshConfig, SshConfigError};
+
+/// Why the server cannot be used.
+#[derive(Debug, thiserror::Error)]
+pub enum PreflightError {
+    /// There is no ssh.
+    #[error("cannot run ssh")]
+    NoSsh(#[source] io::Error),
+    /// ssh does not take the destination, or its configuration is broken.
+    #[error("ssh -G: {0}")]
+    Refused(String),
+    /// The configuration asks for something that hx cannot do.
+    #[error(transparent)]
+    Config(#[from] SshConfigError),
+    /// The name of the server has no address.
+    #[error("cannot resolve {host}")]
+    Resolve {
+        /// The name of the server.
+        host: String,
+        /// What the resolver reported.
+        source: io::Error,
+    },
+    /// The server has only IPv6 addresses.
+    #[error("{0} has no IPv4 address")]
+    NoIpv4(String),
+    /// The route to the server cannot be read.
+    #[error(transparent)]
+    Tool(#[from] ToolError),
+    /// The server is the machine that hx runs on.
+    #[error("{0} is this computer")]
+    ThisComputer(Ipv4Addr),
+    /// The lock would cut the way to the server.
+    #[error(
+        "{server} is reached through the VPN on {interface}, which the lock would cut: \
+         disconnect it first"
+    )]
+    OtherVpn {
+        /// The address of the server.
+        server: Ipv4Addr,
+        /// The interface of the VPN.
+        interface: String,
+    },
+}
 
 /// What an earlier run left behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,9 +135,8 @@ pub fn check_ssh_session(
     })
 }
 
-/// Reads ssh's configuration of the destination. The inner error is about
-/// what the configuration says.
-pub fn read_ssh_config(destination: &Destination) -> Result<Result<SshConfig, String>, String> {
+/// Reads ssh's configuration of the destination.
+pub fn read_ssh_config(destination: &Destination) -> Result<SshConfig, PreflightError> {
     let mut command = Command::new("ssh");
     command.arg("-G");
     if let Some(port) = destination.port {
@@ -104,34 +145,37 @@ pub fn read_ssh_config(destination: &Destination) -> Result<Result<SshConfig, St
     let output = command
         .args(["--", &destination.target])
         .output()
-        .map_err(|err| format!("cannot run ssh: {err}"))?;
+        .map_err(PreflightError::NoSsh)?;
     if !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(format!("ssh -G: {message}"));
+        return Err(PreflightError::Refused(message));
     }
-    Ok(config::parse(&String::from_utf8_lossy(&output.stdout)))
+    Ok(config::parse(&String::from_utf8_lossy(&output.stdout))?)
 }
 
 /// The IPv4 address that is pinned: while disconnected there is no DNS.
-pub fn resolve_server(config: &SshConfig) -> Result<SocketAddrV4, String> {
+pub fn resolve_server(config: &SshConfig) -> Result<SocketAddrV4, PreflightError> {
     let host = &config.hostname;
     let addresses = (host.as_str(), config.port)
         .to_socket_addrs()
-        .map_err(|err| format!("cannot resolve {host}: {err}"))?;
+        .map_err(|source| PreflightError::Resolve {
+            host: host.clone(),
+            source,
+        })?;
     let v4 = addresses.into_iter().find_map(|address| match address {
         SocketAddr::V4(address) => Some(address),
         SocketAddr::V6(_) => None,
     });
-    v4.ok_or_else(|| format!("{host} has no IPv4 address"))
+    v4.ok_or_else(|| PreflightError::NoIpv4(host.clone()))
 }
 
 /// Refuses a server that is reached through another VPN: the lock would cut
 /// that VPN, and the server with it.
-pub fn check_route(system: &mut dyn System, server: Ipv4Addr) -> Result<(), String> {
-    let server = server.to_string();
+pub fn check_route(system: &mut dyn System, server: Ipv4Addr) -> Result<(), PreflightError> {
+    let address = server.to_string();
     let (interface, tunnel) = match Os::CURRENT {
         Os::Linux => {
-            let output = system.run("ip", &["-4", "route", "get", &server], "")?;
+            let output = system.run("ip", &["-4", "route", "get", &address], "")?;
             let interface = word_after(&output.stdout, "dev");
             let path = format!("/sys/class/net/{interface}/type");
             // 512 is PPP, 65534 a TUN device: docs/specs/SPEC-0005-linux.md
@@ -140,7 +184,7 @@ pub fn check_route(system: &mut dyn System, server: Ipv4Addr) -> Result<(), Stri
             (interface, tunnel)
         }
         Os::MacOs => {
-            let output = system.run("route", &["-n", "get", &server], "")?;
+            let output = system.run("route", &["-n", "get", &address], "")?;
             let interface = word_after(&output.stdout, "interface:");
             let tunnel = ["utun", "ipsec", "ppp", "gif", "stf"]
                 .iter()
@@ -149,12 +193,9 @@ pub fn check_route(system: &mut dyn System, server: Ipv4Addr) -> Result<(), Stri
         }
     };
     if interface == "lo" || interface == "lo0" {
-        Err(format!("{server} is this computer"))
+        Err(PreflightError::ThisComputer(server))
     } else if tunnel {
-        Err(format!(
-            "{server} is reached through the VPN on {interface}, which the lock would cut: \
-             disconnect it first"
-        ))
+        Err(PreflightError::OtherVpn { server, interface })
     } else {
         Ok(())
     }

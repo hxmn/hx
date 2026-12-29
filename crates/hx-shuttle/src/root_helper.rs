@@ -7,7 +7,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{ExitStatus, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use hx_shuttle_root::helper;
@@ -16,11 +16,69 @@ use hx_shuttle_root::policy::Policy;
 use tokio::net::UnixListener;
 use tokio::process::Command;
 use tokio::sync::mpsc;
+use tokio::task::JoinError;
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(15);
 
 // A variable is ignored by a sudo that does not know it: docs/specs/SPEC-0002-ssh.md
 const SUDO_PROMPT: (&str, &str) = ("SUDO_PROMPT", "sudo password for this computer: ");
+
+/// Why there is no lock.
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    /// The helper would have no way to talk to hx.
+    #[error("cannot make a socket")]
+    Socket(#[source] io::Error),
+    /// There is no sudo.
+    #[error("cannot run sudo")]
+    Sudo(#[source] io::Error),
+    /// sudo refused, or the helper did not like what it saw.
+    #[error("the root helper did not start")]
+    NotStarted,
+    /// Something else answered.
+    #[error("the root helper does not run as root")]
+    NotRoot,
+    /// Reading from or writing to the helper failed.
+    #[error("cannot talk to the root helper")]
+    Talk(#[from] io::Error),
+    /// Waiting for the helper was cut short.
+    #[error(transparent)]
+    Task(#[from] JoinError),
+    /// The helper undid everything, and this is why.
+    #[error("{0}")]
+    Refused(String),
+    /// The helper gave no reason.
+    #[error("the root helper ended early")]
+    EndedEarly,
+    /// The device did not come with the message.
+    #[error("the root helper sent no TUN device")]
+    NoDevice,
+}
+
+/// Why the lock is still on, or part of it.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum StopError {
+    /// Nobody can undo the lock.
+    #[error("the root helper is gone and the lock is still on; run hx shuttle --unlock")]
+    HelperGone,
+    /// The helper could not undo everything.
+    #[error("{}; run hx shuttle --unlock", .0.join("; "))]
+    NotUndone(Vec<String>),
+    /// The helper did not say that it is done.
+    #[error("the root helper did not undo the lock; run hx shuttle --unlock")]
+    NoAnswer,
+}
+
+/// Why a crashed run was not undone.
+#[derive(Debug, thiserror::Error)]
+pub enum UnlockError {
+    /// There is no sudo.
+    #[error("cannot run sudo")]
+    Sudo(#[source] io::Error),
+    /// sudo refused, or the helper has printed what is left.
+    #[error("the machine may still be locked")]
+    NotUndone,
+}
 
 pub struct RootHelper {
     stream: UnixStream,
@@ -62,51 +120,48 @@ pub async fn lock(
     host: String,
     policy: Policy,
     ask: bool,
-) -> Result<(RootHelper, Locked), String> {
-    let dir = PrivateDir::new().map_err(|err| format!("cannot make a socket: {err}"))?;
+) -> Result<(RootHelper, Locked), StartError> {
+    let dir = PrivateDir::new().map_err(StartError::Socket)?;
     let socket = dir.0.join("root");
-    let listener =
-        UnixListener::bind(&socket).map_err(|err| format!("cannot make a socket: {err}"))?;
+    let listener = UnixListener::bind(&socket).map_err(StartError::Socket)?;
     let mut child = sudo_command(ask)
         .arg("--")
         .arg(hx)
         .args([OsStr::new(helper::SUBCOMMAND), socket.as_os_str()])
         .kill_on_drop(true)
         .spawn()
-        .map_err(|err| format!("cannot run sudo: {err}"))?;
+        .map_err(StartError::Sudo)?;
     let accepted = tokio::select! {
         accepted = listener.accept() => accepted,
-        status = child.wait() => match status {
-            Ok(status) if status.success() => listener.accept().await,
-            status => return Err(failure_reason(status)),
-        },
+        status = child.wait() => {
+            if !status.map_err(StartError::Sudo)?.success() {
+                return Err(StartError::NotStarted);
+            }
+            listener.accept().await
+        }
     };
-    let (stream, _) = accepted.map_err(|err| err.to_string())?;
-    let peer = stream.peer_cred().map_err(|err| err.to_string())?;
+    let (stream, _) = accepted?;
+    let peer = stream.peer_cred()?;
     if peer.uid() != 0 {
-        return Err("the root helper does not run as root".into());
+        return Err(StartError::NotRoot);
     }
     let _ = child.wait().await;
-    let stream = stream.into_std().map_err(|err| err.to_string())?;
-    stream
-        .set_nonblocking(false)
-        .map_err(|err| err.to_string())?;
-    ipc::send(&stream, &Request::Start { host, policy }, None).map_err(|err| err.to_string())?;
+    let stream = stream.into_std()?;
+    stream.set_nonblocking(false)?;
+    ipc::send(&stream, &Request::Start { host, policy }, None)?;
 
-    let reader = Reader::new(stream.try_clone().map_err(|err| err.to_string())?);
+    let reader = Reader::new(stream.try_clone()?);
     let first = tokio::task::spawn_blocking(move || {
         let mut reader = reader;
         let notice = reader.receive::<Notice>();
         (notice, reader)
     });
-    let (notice, mut reader) = first.await.map_err(|err| err.to_string())?;
-    let locked = match notice {
-        Ok(Some(Notice::Locked {
+    let (notice, mut reader) = first.await?;
+    let locked = match notice? {
+        Some(Notice::Locked {
             tun, local, notes, ..
-        })) => {
-            let device = reader
-                .take_fd()
-                .ok_or("the root helper sent no TUN device")?;
+        }) => {
+            let device = reader.take_fd().ok_or(StartError::NoDevice)?;
             Locked {
                 device,
                 tun,
@@ -114,9 +169,8 @@ pub async fn lock(
                 notes,
             }
         }
-        Ok(Some(Notice::Failed(message))) => return Err(message),
-        Ok(_) => return Err("the root helper ended early".into()),
-        Err(err) => return Err(format!("the root helper: {err}")),
+        Some(Notice::Failed(message)) => return Err(StartError::Refused(message)),
+        _ => return Err(StartError::EndedEarly),
     };
     let (sender, notices) = mpsc::unbounded_channel();
     std::thread::spawn(move || {
@@ -127,13 +181,6 @@ pub async fn lock(
         }
     });
     Ok((RootHelper { stream, notices }, locked))
-}
-
-fn failure_reason(status: io::Result<ExitStatus>) -> String {
-    match status {
-        Ok(_) => "the root helper did not start".into(),
-        Err(err) => format!("sudo: {err}"),
-    }
 }
 
 impl RootHelper {
@@ -149,10 +196,8 @@ impl RootHelper {
     }
 
     /// Undoes the lock. An error means that something is left behind.
-    pub async fn stop(mut self) -> Result<(), String> {
-        let left = |why: String| format!("{why}; run hx shuttle --unlock");
-        ipc::send(&self.stream, &Request::Stop, None)
-            .map_err(|_| left("the root helper is gone and the lock is still on".into()))?;
+    pub async fn stop(mut self) -> Result<(), StopError> {
+        ipc::send(&self.stream, &Request::Stop, None).map_err(|_| StopError::HelperGone)?;
         let stopped = async {
             loop {
                 match self.notices.recv().await {
@@ -164,14 +209,14 @@ impl RootHelper {
         };
         match tokio::time::timeout(STOP_TIMEOUT, stopped).await {
             Ok(Some(problems)) if problems.is_empty() => Ok(()),
-            Ok(Some(problems)) => Err(left(problems.join("; "))),
-            _ => Err(left("the root helper did not undo the lock".into())),
+            Ok(Some(problems)) => Err(StopError::NotUndone(problems)),
+            _ => Err(StopError::NoAnswer),
         }
     }
 }
 
 /// Runs the helper once more to undo what a crashed run left behind.
-pub async fn unlock(hx: &Path, ask: bool) -> Result<(), String> {
+pub async fn unlock(hx: &Path, ask: bool) -> Result<(), UnlockError> {
     let status = sudo_command(ask)
         .arg("--")
         .arg(hx)
@@ -180,8 +225,8 @@ pub async fn unlock(hx: &Path, ask: bool) -> Result<(), String> {
         .await;
     match status {
         Ok(status) if status.success() => Ok(()),
-        Ok(_) => Err("the machine may still be locked".into()),
-        Err(err) => Err(format!("cannot run sudo: {err}")),
+        Ok(_) => Err(UnlockError::NotUndone),
+        Err(err) => Err(UnlockError::Sudo(err)),
     }
 }
 

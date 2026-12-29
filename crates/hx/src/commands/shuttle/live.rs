@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use anyhow::Context;
 use hx_shuttle::session::{self, Ending, SessionCommand, SessionOptions};
 use hx_shuttle::ssh::Destination;
 use hx_shuttle_root::journal::Journal;
@@ -31,7 +32,7 @@ impl Interrupted {
 
 /// Runs the session, shows what happens, and turns its end into an exit
 /// code.
-pub async fn run_tunnel(options: SessionOptions, tui: bool) -> Result<ExitCode, String> {
+pub async fn run_tunnel(options: SessionOptions, tui: bool) -> anyhow::Result<ExitCode> {
     let start = Instant::now();
     let (events, mut queue) = mpsc::unbounded_channel();
     let (commands, wishes) = mpsc::unbounded_channel();
@@ -79,29 +80,26 @@ pub async fn run_tunnel(options: SessionOptions, tui: bool) -> Result<ExitCode, 
     let report = match result {
         Ok(report) => report,
         Err(_) if interrupted.is_set() => return Ok(quit_code),
-        Err(message) => return Err(message),
+        Err(err) => return Err(err.into()),
     };
     if let (Ending::Dead(reason), Some(command)) = (&report.ending, &last_command)
         && let Err(err) = run_command(command, &host, reason).await
     {
-        plain::print_note(&format!("--exec: {err}"));
+        plain::print_note(&format!("--exec: {err:#}"));
     }
     let _ = io::stdout().write_all(plain::summary_text(&report).as_bytes());
     match report.ending {
         Ending::Quit => Ok(quit_code),
-        Ending::Dead(reason) => Err(format!("the connection died: {reason}")),
-        Ending::Broken(message) => Err(message),
+        Ending::Dead(reason) => Err(anyhow::anyhow!("the connection died: {reason}")),
+        Ending::Broken(message) => Err(anyhow::Error::msg(message)),
     }
 }
 
-async fn run_command(command: &str, host: &Destination, reason: &str) -> Result<(), String> {
+async fn run_command(command: &str, host: &Destination, reason: &str) -> anyhow::Result<()> {
     let mut child = session::start_command(command, host, reason, true)?;
-    let status = child.wait().await.map_err(|err| err.to_string())?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("the command ended with {status}"))
-    }
+    let status = child.wait().await.context("cannot wait for the command")?;
+    anyhow::ensure!(status.success(), "the command ended with {status}");
+    Ok(())
 }
 
 async fn quit_on_signal(commands: mpsc::UnboundedSender<SessionCommand>, interrupted: Interrupted) {

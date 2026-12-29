@@ -3,7 +3,7 @@
 use std::net::IpAddr;
 use std::time::Duration;
 
-use hx_shuttle_root::policy::check_private;
+use hx_shuttle_root::policy::{PolicyError, check_private};
 use ipnet::Ipv4Net;
 use serde::{Deserialize, Deserializer, de};
 
@@ -22,17 +22,39 @@ pub struct ShuttleConfig {
     pub dead_after: Option<Duration>,
 }
 
+/// Why a text is no network for `--exclude`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ParseNetworkError {
+    /// It is not an address with a prefix length.
+    #[error("\"{0}\" is not a network like 192.168.1.0/24")]
+    Form(String),
+    /// The network may not be opened.
+    #[error(transparent)]
+    Policy(#[from] PolicyError),
+}
+
+/// Why a text is no time for `--dead-after`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ParseDeadAfterError {
+    /// It is not a number of seconds or minutes.
+    #[error("\"{0}\" is not a time like 15s or 2m")]
+    Form(String),
+    /// The watchdog cannot keep this time.
+    #[error("the time must be between 3s and 60m")]
+    Range,
+}
+
 /// A private network, for `--exclude`.
-pub fn parse_network(text: &str) -> Result<Ipv4Net, String> {
+pub fn parse_network(text: &str) -> Result<Ipv4Net, ParseNetworkError> {
     let net: Ipv4Net = text
         .parse()
-        .map_err(|_| format!("\"{text}\" is not a network like 192.168.1.0/24"))?;
+        .map_err(|_| ParseNetworkError::Form(text.to_string()))?;
     check_private(net)?;
     Ok(net.trunc())
 }
 
 /// A number of seconds or minutes: `15s`, `2m`.
-pub fn parse_dead_after(text: &str) -> Result<Duration, String> {
+pub fn parse_dead_after(text: &str) -> Result<Duration, ParseDeadAfterError> {
     let factor = |unit| match unit {
         's' => Some(1),
         'm' => Some(60),
@@ -43,10 +65,10 @@ pub fn parse_dead_after(text: &str) -> Result<Duration, String> {
         .next_back()
         .and_then(|(at, unit)| Some((text[..at].parse::<u64>().ok()?, factor(unit)?)))
         .and_then(|(number, factor)| number.checked_mul(factor))
-        .ok_or_else(|| format!("\"{text}\" is not a time like 15s or 2m"))?;
+        .ok_or_else(|| ParseDeadAfterError::Form(text.to_string()))?;
     // Pings go out every second: docs/adrs/ADR-0010-shuttle-server-helper-and-transport.md
     if !(3..=3600).contains(&seconds) {
-        return Err("the time must be between 3s and 60m".into());
+        return Err(ParseDeadAfterError::Range);
     }
     Ok(Duration::from_secs(seconds))
 }

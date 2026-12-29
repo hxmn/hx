@@ -6,7 +6,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,12 +16,12 @@ use rustix::process::{Pid, Signal, geteuid, kill_process, setsid};
 use tun_rs::SyncDevice;
 
 use crate::device;
-use crate::ipc::{self, Notice, Reader, Request};
+use crate::ipc::{self, Notice, Reader, Request, error_text};
 use crate::journal::{Journal, LockState};
-use crate::lock::{self, Lock, Os};
+use crate::lock::{self, Lock, LockError, Os};
 use crate::network;
-use crate::policy::{Openings, Policy};
-use crate::system::RealSystem;
+use crate::policy::{Openings, Policy, PolicyError};
+use crate::system::{RealSystem, ToolError};
 use crate::watch::watch;
 
 pub const SUBCOMMAND: &str = "__shuttle-root";
@@ -30,22 +30,106 @@ const DETACHED: &str = "--detached";
 
 const HANDOVER_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Why the root helper did nothing, or not everything.
+#[derive(Debug, thiserror::Error)]
+pub enum HelperError {
+    /// Started without root rights.
+    #[error("{SUBCOMMAND} is started by hx shuttle, as root")]
+    NotRoot,
+    /// Started with other arguments than hx passes.
+    #[error("{SUBCOMMAND} is started by hx shuttle")]
+    WrongArguments,
+    /// Not started by sudo.
+    #[error("SUDO_UID is not set: start hx shuttle instead")]
+    NoUser,
+    /// `SUDO_UID` holds something else than a number.
+    #[error("SUDO_UID is not a user id")]
+    WrongUser,
+    /// The process that outlives sudo cannot be started.
+    #[error("cannot start the root helper")]
+    Start(#[source] io::Error),
+    /// That process gave up, and this is what it said.
+    #[error("{0}")]
+    GaveUp(String),
+    /// The process cannot leave the session of the terminal.
+    #[error("cannot detach")]
+    Detach(#[source] io::Error),
+    /// The socket is not one that the user alone can use.
+    #[error("{}: {problem}", path.display())]
+    Socket {
+        /// The socket.
+        path: PathBuf,
+        /// What is wrong with it.
+        problem: &'static str,
+    },
+    /// Nobody answers at the socket.
+    #[error("cannot reach hx")]
+    Connect(#[source] io::Error),
+    /// Another user is at the other end of the socket.
+    #[error("the socket belongs to another user")]
+    WrongPeer,
+    /// The lock of a crashed run cannot be used.
+    #[error(transparent)]
+    Lock(#[from] StartError),
+    /// Some changes of a crashed run are still there.
+    #[error("{}", lock::joined_texts(.0, "\n"))]
+    NotUndone(Vec<LockError>),
+    /// Reading from or writing to a pipe or the system failed.
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+/// Why the lock could not be taken.
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    /// hx asked for more than it may open.
+    #[error(transparent)]
+    Policy(#[from] PolicyError),
+    /// The directory of the state file cannot be used.
+    #[error("cannot use {}", crate::journal::STATE_DIR)]
+    StateDir(#[source] io::Error),
+    /// It is unknown what an earlier run changed.
+    #[error("cannot read the state file")]
+    ReadState(#[source] io::Error),
+    /// Another hx shuttle runs.
+    #[error("hx shuttle is already running")]
+    Running,
+    /// The helper of a crashed run did not end in time.
+    #[error("another hx shuttle does not let go of the lock")]
+    Held,
+    /// A crashed run left the lock on for another server.
+    #[error("the machine is locked for {0}: run hx shuttle --unlock")]
+    LockedFor(String),
+    /// The addresses and routes of the machine cannot be read.
+    #[error(transparent)]
+    Tool(#[from] ToolError),
+    /// The machine uses the whole range of the tunnel.
+    #[error("every address for the tunnel is in use")]
+    NoAddress,
+    /// There is no TUN device.
+    #[error("cannot open a TUN device")]
+    Device(#[source] io::Error),
+    /// A step of the lock failed.
+    #[error(transparent)]
+    Lock(#[from] LockError),
+}
+
 /// Runs `hx __shuttle-root <args>`.
-pub fn run(args: &[OsString]) -> Result<(), String> {
+pub fn run(args: &[OsString]) -> Result<(), HelperError> {
     if !geteuid().is_root() {
-        return Err(format!("{SUBCOMMAND} is started by hx shuttle, as root"));
+        return Err(HelperError::NotRoot);
     }
     match args {
         [flag] if flag == UNLOCK => unlock(),
         [flag, socket] if flag == DETACHED => run_detached(Path::new(socket)),
         [socket] => start_detached(socket),
-        _ => Err(format!("{SUBCOMMAND} is started by hx shuttle")),
+        _ => Err(HelperError::WrongArguments),
     }
 }
 
-fn start_detached(socket: &OsStr) -> Result<(), String> {
-    let uid = env::var_os("SUDO_UID").ok_or("SUDO_UID is not set: start hx shuttle instead")?;
-    let hx = env::current_exe().map_err(|err| err.to_string())?;
+fn start_detached(socket: &OsStr) -> Result<(), HelperError> {
+    let uid = env::var_os("SUDO_UID").ok_or(HelperError::NoUser)?;
+    let hx = env::current_exe()?;
     let mut child = Command::new(hx)
         .args([OsStr::new(SUBCOMMAND), OsStr::new(DETACHED), socket])
         .env_clear()
@@ -55,7 +139,7 @@ fn start_detached(socket: &OsStr) -> Result<(), String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|err| format!("cannot start the root helper: {err}"))?;
+        .map_err(HelperError::Start)?;
     let mut line = String::new();
     if let Some(stdout) = child.stdout.take() {
         let _ = BufReader::new(stdout).read_line(&mut line);
@@ -68,39 +152,42 @@ fn start_detached(socket: &OsStr) -> Result<(), String> {
         let _ = stderr.read_to_string(&mut message);
     }
     let message = message.trim();
-    Err(message
-        .strip_prefix("error: ")
-        .unwrap_or(message)
-        .to_string())
+    let message = message.strip_prefix("error: ").unwrap_or(message);
+    Err(HelperError::GaveUp(message.to_string()))
 }
 
-fn run_detached(socket: &Path) -> Result<(), String> {
-    setsid().map_err(|err| format!("cannot detach: {err}"))?;
+fn run_detached(socket: &Path) -> Result<(), HelperError> {
+    setsid().map_err(|err| HelperError::Detach(err.into()))?;
     let stream = connect(socket)?;
-    writeln!(io::stdout(), "ready").map_err(|err| err.to_string())?;
+    writeln!(io::stdout(), "ready")?;
     serve(&stream);
     Ok(())
 }
 
-fn connect(socket: &Path) -> Result<UnixStream, String> {
+fn connect(socket: &Path) -> Result<UnixStream, HelperError> {
     let uid: u32 = env::var("SUDO_UID")
         .ok()
         .and_then(|uid| uid.parse().ok())
-        .ok_or("SUDO_UID is not a user id")?;
+        .ok_or(HelperError::WrongUser)?;
     check_socket(socket, uid)?;
-    let stream = UnixStream::connect(socket).map_err(|err| format!("cannot reach hx: {err}"))?;
+    let stream = UnixStream::connect(socket).map_err(HelperError::Connect)?;
     #[cfg(target_os = "linux")]
     {
-        let peer = rustix::net::sockopt::socket_peercred(&stream).map_err(|err| err.to_string())?;
+        let peer = rustix::net::sockopt::socket_peercred(&stream).map_err(io::Error::from)?;
         if peer.uid.as_raw() != uid {
-            return Err("the socket belongs to another user".into());
+            return Err(HelperError::WrongPeer);
         }
     }
     Ok(stream)
 }
 
-fn check_socket(socket: &Path, uid: u32) -> Result<(), String> {
-    let refuse = |what: &str| Err(format!("{}: {what}", socket.display()));
+fn check_socket(socket: &Path, uid: u32) -> Result<(), HelperError> {
+    let refuse = |problem| {
+        Err(HelperError::Socket {
+            path: socket.to_path_buf(),
+            problem,
+        })
+    };
     let dir = socket.parent().unwrap_or(Path::new("/"));
     let (Ok(dir), Ok(meta)) = (fs::symlink_metadata(dir), fs::symlink_metadata(socket)) else {
         return refuse("no such socket");
@@ -125,8 +212,8 @@ fn serve(stream: &UnixStream) {
     let started = start_lock(host, &policy);
     let (mut lock, device, notes, _held) = match started {
         Ok(started) => started,
-        Err(message) => {
-            let _ = ipc::send(stream, &Notice::Failed(message), None);
+        Err(err) => {
+            let _ = ipc::send(stream, &Notice::Failed(error_text(&err)), None);
             return;
         }
     };
@@ -151,29 +238,22 @@ type Started = (
     File,
 );
 
-fn start_lock(host: String, policy: &Policy) -> Result<Started, String> {
+fn start_lock(host: String, policy: &Policy) -> Result<Started, StartError> {
     policy.check()?;
     let journal = Journal::default();
     let held = take_lock_file(&journal)?;
-    let old = journal
-        .read()
-        .map_err(|err| format!("cannot read the state file: {err}"))?;
+    let old = journal.read().map_err(StartError::ReadState)?;
     let mut changes = Vec::new();
     if let Some(old) = old {
         if old.host != host {
-            return Err(format!(
-                "the machine is locked for {}: run hx shuttle --unlock",
-                old.host
-            ));
+            return Err(StartError::LockedFor(old.host));
         }
         changes = old.changes;
     }
     let mut system = RealSystem;
     let (addresses, routes) = network::read_network(&mut system)?;
-    let net = network::free_tunnel_network(&addresses, &routes)
-        .ok_or("every address for the tunnel is in use")?;
-    let (device, tunnel) =
-        device::open(net).map_err(|err| format!("cannot open a TUN device: {err}"))?;
+    let net = network::free_tunnel_network(&addresses, &routes).ok_or(StartError::NoAddress)?;
+    let (device, tunnel) = device::open(net).map_err(StartError::Device)?;
     let openings = Openings::new(policy, &network::connected_networks(&addresses));
     let state = LockState {
         host,
@@ -194,46 +274,42 @@ fn start_lock(host: String, policy: &Policy) -> Result<Started, String> {
     Ok((lock, (device, tunnel), notes, held))
 }
 
-fn take_lock_file(journal: &Journal) -> Result<File, String> {
+fn take_lock_file(journal: &Journal) -> Result<File, StartError> {
     let deadline = Instant::now() + HANDOVER_TIMEOUT;
     let mut told = false;
     loop {
-        let failed = |err: io::Error| format!("cannot use {}: {err}", crate::journal::STATE_DIR);
-        if let Some(file) = journal.try_lock().map_err(failed)? {
+        if let Some(file) = journal.try_lock().map_err(StartError::StateDir)? {
             return Ok(file);
         }
         // The lock holder is alive, so its pid is valid: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
-        match journal.read().map_err(failed)? {
+        match journal.read().map_err(StartError::StateDir)? {
             Some(state) if state.orphaned => {
                 if !told && let Some(pid) = Pid::from_raw(state.pid) {
                     let _ = kill_process(pid, Signal::TERM);
                     told = true;
                 }
             }
-            Some(_) => return Err("hx shuttle is already running".into()),
+            Some(_) => return Err(StartError::Running),
             None => {}
         }
         if Instant::now() > deadline {
-            return Err("another hx shuttle does not let go of the lock".into());
+            return Err(StartError::Held);
         }
         thread::sleep(Duration::from_millis(50));
     }
 }
 
-fn unlock() -> Result<(), String> {
+fn unlock() -> Result<(), HelperError> {
     let journal = Journal::default();
     let _held = take_lock_file(&journal)?;
-    let state = journal
-        .read()
-        .map_err(|err| format!("cannot read the state file: {err}"))?;
-    let Some(state) = state else {
+    let Some(state) = journal.read().map_err(StartError::ReadState)? else {
         return Ok(());
     };
     let problems = lock::undo(Os::CURRENT, &mut RealSystem, &journal, &state);
     if problems.is_empty() {
         Ok(())
     } else {
-        Err(problems.join("\n"))
+        Err(HelperError::NotUndone(problems))
     }
 }
 
@@ -253,7 +329,7 @@ mod tests {
         let socket = tmp.path().join("s");
         let _listener = UnixListener::bind(&socket).unwrap();
         mode(0o700);
-        assert_eq!(check_socket(&socket, uid), Ok(()));
+        check_socket(&socket, uid).unwrap();
         assert!(check_socket(&socket, uid + 1).is_err());
         assert!(check_socket(&tmp.path().join("missing"), uid).is_err());
         let file = tmp.path().join("file");

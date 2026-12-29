@@ -1,5 +1,19 @@
 //! What `ssh -G` says about a destination.
 
+/// Why hx cannot work with the configuration of a host.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SshConfigError {
+    /// The connection goes through another host or program.
+    #[error(
+        "the ssh configuration of this host has {0}: servers behind a jump host are not \
+         supported yet"
+    )]
+    Proxy(&'static str),
+    /// ssh did not say where the host is.
+    #[error("ssh -G names no {0}")]
+    Missing(&'static str),
+}
+
 /// The part of ssh's configuration that hx needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SshConfig {
@@ -13,8 +27,8 @@ pub struct SshConfig {
 /// them, so they are passed only if `ssh -G` lists them.
 pub const NEWER_OPTIONS: [&str; 2] = ["ForkAfterAuthentication=no", "StdinNull=no"];
 
-/// Reads the output of `ssh -G`. The error is for people.
-pub fn parse(text: &str) -> Result<SshConfig, String> {
+/// Reads the output of `ssh -G`.
+pub fn parse(text: &str) -> Result<SshConfig, SshConfigError> {
     let value = |wanted: &str| {
         text.lines().find_map(|line| {
             let (key, value) = line.split_once(' ')?;
@@ -23,10 +37,7 @@ pub fn parse(text: &str) -> Result<SshConfig, String> {
     };
     for option in ["ProxyJump", "ProxyCommand"] {
         if value(option).is_some_and(|value| !value.eq_ignore_ascii_case("none")) {
-            return Err(format!(
-                "the ssh configuration of this host has {option}: servers behind a jump host \
-                 are not supported yet"
-            ));
+            return Err(SshConfigError::Proxy(option));
         }
     }
     let known = NEWER_OPTIONS
@@ -34,10 +45,12 @@ pub fn parse(text: &str) -> Result<SshConfig, String> {
         .filter(|option| value(option.split('=').next().unwrap_or(option)).is_some())
         .collect();
     Ok(SshConfig {
-        hostname: value("hostname").ok_or("ssh -G names no host")?.to_string(),
+        hostname: value("hostname")
+            .ok_or(SshConfigError::Missing("host"))?
+            .to_string(),
         port: value("port")
             .and_then(|port| port.parse().ok())
-            .ok_or("ssh -G names no port")?,
+            .ok_or(SshConfigError::Missing("port"))?,
         known_options: known,
     })
 }
@@ -58,7 +71,8 @@ mod tests {
     #[test]
     fn jump_hosts_are_refused() {
         let with = |line: &str| parse(&format!("hostname vps\nport 22\n{line}\n"));
-        assert!(with("proxyjump bastion").unwrap_err().contains("ProxyJump"));
+        let error = with("proxyjump bastion").unwrap_err();
+        assert_eq!(error, SshConfigError::Proxy("ProxyJump"));
         assert!(with("proxycommand nc %h %p").is_err());
         assert!(with("proxycommand none").is_ok());
         assert!(with("proxyusefdpass no").is_ok());

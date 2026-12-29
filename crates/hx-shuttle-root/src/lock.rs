@@ -1,11 +1,52 @@
 //! Takes the lock, watches it and undoes it, on either system.
 
+use std::io;
 use std::net::Ipv4Addr;
 
+use crate::ipc::error_text;
 use crate::journal::{Change, Journal, LockState};
-use crate::policy::{Openings, check_fast_path};
-use crate::system::System;
+use crate::linux::LinuxError;
+use crate::macos::MacosError;
+use crate::policy::{Openings, PolicyError, check_fast_path};
+use crate::system::{System, ToolError};
 use crate::{linux, macos, nft, pf};
+
+/// Why the lock could not be taken, changed or undone.
+#[derive(Debug, thiserror::Error)]
+pub enum LockError {
+    /// A tool is missing or failed.
+    #[error(transparent)]
+    Tool(#[from] ToolError),
+    /// A step that only Linux has.
+    #[error(transparent)]
+    Linux(#[from] LinuxError),
+    /// A step that only macOS has.
+    #[error(transparent)]
+    Macos(#[from] MacosError),
+    /// hx asked for more than it may open.
+    #[error(transparent)]
+    Policy(#[from] PolicyError),
+    /// The changes cannot be recorded, so they could not be undone.
+    #[error("cannot write the state file")]
+    WriteState(#[source] io::Error),
+    /// Everything is undone, but the record of it stays.
+    #[error("cannot remove the state file")]
+    RemoveState(#[source] io::Error),
+    /// A step failed, and so did undoing the earlier ones.
+    #[error("{}; and undoing failed: {}", error_text(step.as_ref()), joined_texts(problems, "; "))]
+    NotUndone {
+        /// Why the step failed.
+        step: Box<LockError>,
+        /// What could not be undone.
+        problems: Vec<LockError>,
+    },
+}
+
+/// The texts of several errors as one.
+pub fn joined_texts(errors: &[LockError], separator: &str) -> String {
+    let texts: Vec<String> = errors.iter().map(|error| error_text(error)).collect();
+    texts.join(separator)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Os {
@@ -81,7 +122,7 @@ impl<S: System> Lock<S> {
     /// earlier ones, unless this resumes a crashed run: that lock was on
     /// before, and only `--unlock` may open it. Returns notes about what does
     /// not work here.
-    pub fn apply(&mut self) -> Result<Vec<String>, String> {
+    pub fn apply(&mut self) -> Result<Vec<String>, LockError> {
         let resumed = !self.state.changes.is_empty();
         self.apply_steps().map_err(|err| {
             if resumed {
@@ -92,12 +133,15 @@ impl<S: System> Lock<S> {
             if problems.is_empty() {
                 err
             } else {
-                format!("{err}; and undoing failed: {}", problems.join("; "))
+                LockError::NotUndone {
+                    step: Box::new(err),
+                    problems,
+                }
             }
         })
     }
 
-    fn apply_steps(&mut self) -> Result<Vec<String>, String> {
+    fn apply_steps(&mut self) -> Result<Vec<String>, LockError> {
         let mut notes = Vec::new();
         self.record_change(Change::Filter)?;
         self.load_filter(true)?;
@@ -109,7 +153,9 @@ impl<S: System> Lock<S> {
             let v6 = command.contains("::");
             match self.run(&command) {
                 // The filter still drops IPv6 without this route: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
-                Err(err) if v6 => notes.push(format!("IPv6 fails slowly: {err}")),
+                Err(err) if v6 => {
+                    notes.push(format!("IPv6 fails slowly: {}", error_text(&err)));
+                }
                 result => result?,
             }
         }
@@ -117,13 +163,13 @@ impl<S: System> Lock<S> {
         Ok(notes)
     }
 
-    fn apply_dns(&mut self, notes: &mut Vec<String>) -> Result<(), String> {
+    fn apply_dns(&mut self, notes: &mut Vec<String>) -> Result<(), LockError> {
         let TunDevice { name, resolver } = self.device.clone();
         match self.os {
             Os::Linux if linux::uses_resolved(&mut self.system) => {
                 for command in linux::dns_commands(&name, resolver) {
                     if let Err(err) = self.run(&command) {
-                        notes.push(format!("names may not resolve: {err}"));
+                        notes.push(format!("names may not resolve: {}", error_text(&err)));
                     }
                 }
             }
@@ -137,23 +183,23 @@ impl<S: System> Lock<S> {
         Ok(())
     }
 
-    fn run(&mut self, command: &str) -> Result<(), String> {
+    fn run(&mut self, command: &str) -> Result<(), ToolError> {
         let words: Vec<&str> = command.split(' ').collect();
         self.system.run(words[0], &words[1..], "").map(|_| ())
     }
 
-    fn record_change(&mut self, change: Change) -> Result<(), String> {
+    fn record_change(&mut self, change: Change) -> Result<(), LockError> {
         self.state.add(change);
         self.save()
     }
 
-    fn save(&self) -> Result<(), String> {
+    fn save(&self) -> Result<(), LockError> {
         self.journal
             .write(&self.state)
-            .map_err(|err| format!("cannot write the state file: {err}"))
+            .map_err(LockError::WriteState)
     }
 
-    fn load_filter(&mut self, first: bool) -> Result<(), String> {
+    fn load_filter(&mut self, first: bool) -> Result<(), LockError> {
         let TunDevice { name, resolver } = &self.device;
         match self.os {
             Os::Linux => linux::load_filter(&mut self.system, &self.openings, name, *resolver)?,
@@ -168,10 +214,10 @@ impl<S: System> Lock<S> {
         Ok(())
     }
 
-    fn read_filter(&mut self) -> Result<String, String> {
+    fn read_filter(&mut self) -> Result<String, LockError> {
         match self.os {
-            Os::Linux => linux::read_filter(&mut self.system),
-            Os::MacOs => macos::read_filter(&mut self.system),
+            Os::Linux => Ok(linux::read_filter(&mut self.system)?),
+            Os::MacOs => Ok(macos::read_filter(&mut self.system)?),
         }
     }
 
@@ -181,17 +227,20 @@ impl<S: System> Lock<S> {
         let found = match self.read_filter() {
             Ok(text) if text == self.loaded_filter && !text.is_empty() => return Check::Intact,
             Ok(_) => "the rules were changed".to_string(),
-            Err(err) => err,
+            Err(err) => error_text(&err),
         };
         match self.load_filter(false) {
             Ok(()) => Check::Relocked(found),
-            Err(err) => Check::Broken(format!("{found}; loading them again failed: {err}")),
+            Err(err) => {
+                let err = error_text(&err);
+                Check::Broken(format!("{found}; loading them again failed: {err}"))
+            }
         }
     }
 
     /// Follows a change of the network. Returns whether the local networks
     /// are different now.
-    pub fn update_openings(&mut self, mut openings: Openings) -> Result<bool, String> {
+    pub fn update_openings(&mut self, mut openings: Openings) -> Result<bool, LockError> {
         openings.fast_path = self.openings.fast_path;
         if self.os == Os::Linux {
             self.loosen_rp_filters()?;
@@ -207,7 +256,7 @@ impl<S: System> Lock<S> {
 
     /// Opens this UDP port of the server for the fast path, and closes any
     /// other one.
-    pub fn open_fast_path(&mut self, port: Option<u16>) -> Result<(), String> {
+    pub fn open_fast_path(&mut self, port: Option<u16>) -> Result<(), LockError> {
         if let Some(port) = port {
             check_fast_path(port)?;
         }
@@ -221,7 +270,7 @@ impl<S: System> Lock<S> {
         Ok(())
     }
 
-    fn loosen_rp_filters(&mut self) -> Result<(), String> {
+    fn loosen_rp_filters(&mut self) -> Result<(), LockError> {
         for change in linux::read_strict_filters(&self.system) {
             self.record_change(change.clone())?;
             if let Change::RpFilter { interface, .. } = &change {
@@ -236,32 +285,37 @@ impl<S: System> Lock<S> {
     }
 
     /// Notes in the state file that hx is gone.
-    pub fn mark_orphaned(&mut self) -> Result<(), String> {
+    pub fn mark_orphaned(&mut self) -> Result<(), LockError> {
         self.state.orphaned = true;
         self.save()
     }
 
     /// Undoes everything. Returns what did not work.
-    pub fn undo(&mut self) -> Vec<String> {
+    pub fn undo(&mut self) -> Vec<LockError> {
         undo(self.os, &mut self.system, &self.journal, &self.state)
     }
 }
 
 /// Undoes what `state` records, last change first, and removes the state
 /// file if everything worked.
-pub fn undo(os: Os, system: &mut dyn System, journal: &Journal, state: &LockState) -> Vec<String> {
+pub fn undo(
+    os: Os,
+    system: &mut dyn System,
+    journal: &Journal,
+    state: &LockState,
+) -> Vec<LockError> {
     let mut problems = Vec::new();
     for change in state.changes.iter().rev() {
         let result = match os {
-            Os::Linux => linux::undo(system, change),
-            Os::MacOs => macos::undo(system, change),
+            Os::Linux => linux::undo(system, change).map_err(LockError::from),
+            Os::MacOs => macos::undo(system, change).map_err(LockError::from),
         };
         problems.extend(result.err());
     }
     if problems.is_empty()
         && let Err(err) = journal.remove()
     {
-        problems.push(format!("cannot remove the state file: {err}"));
+        problems.push(LockError::RemoveState(err));
     }
     problems
 }
@@ -352,7 +406,7 @@ mod tests {
     #[test]
     fn linux_steps_come_in_order_and_are_undone() {
         let mut setup = setup(Os::Linux);
-        assert_eq!(setup.lock.apply(), Ok(vec![]));
+        assert!(setup.lock.apply().unwrap().is_empty());
         let log = &setup.lock.system.log;
         let at = |start: &str| log.iter().position(|line| line.starts_with(start)).unwrap();
         assert!(at("nft -f -") < at("ip route add 0.0.0.0/1 dev hxtun0"));
@@ -370,7 +424,7 @@ mod tests {
     #[test]
     fn macos_steps_come_in_order_and_are_undone() {
         let mut setup = setup(Os::MacOs);
-        assert_eq!(setup.lock.apply(), Ok(vec![]));
+        assert!(setup.lock.apply().unwrap().is_empty());
         let log = &setup.lock.system.log;
         let at = |start: &str| log.iter().position(|line| line.starts_with(start)).unwrap();
         assert!(at("pfctl -a com.apple/000.hx-shuttle -f -") < at("pfctl -E"));
@@ -494,7 +548,10 @@ mod tests {
             .system
             .files
             .insert("/etc/pf.conf".into(), "pass all\n".into());
-        assert!(setup.lock.apply().unwrap_err().contains("com.apple/*"));
+        assert!(matches!(
+            setup.lock.apply(),
+            Err(LockError::Macos(MacosError::ForeignRules))
+        ));
         assert!(!setup.lock.system.ran("pfctl -f"));
     }
 
@@ -502,14 +559,10 @@ mod tests {
     fn a_new_network_changes_the_openings() {
         let mut setup = setup(Os::Linux);
         setup.lock.apply().unwrap();
-        assert_eq!(
-            setup.lock.update_openings(openings("192.168.1.62/24")),
-            Ok(false)
-        );
-        assert_eq!(
-            setup.lock.update_openings(openings("10.1.2.3/24")),
-            Ok(true)
-        );
+        let same = openings("192.168.1.62/24");
+        assert!(!setup.lock.update_openings(same).unwrap());
+        let other = openings("10.1.2.3/24");
+        assert!(setup.lock.update_openings(other).unwrap());
         let rules = setup
             .lock
             .system

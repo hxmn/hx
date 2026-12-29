@@ -13,10 +13,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use anyhow::Context;
 use hx_shuttle::fast_path::FastPathPort;
 use hx_shuttle::fetch::{BinarySource, tool_dirs};
 use hx_shuttle::link::LinkSettings;
-use hx_shuttle::preflight::{self, PreviousRun};
+use hx_shuttle::preflight::{self, PreflightError, PreviousRun};
 use hx_shuttle::session::SessionOptions;
 use hx_shuttle::ssh::Destination;
 use hx_shuttle::{ShuttleConfig, config, root_helper};
@@ -32,28 +33,29 @@ use crate::cli::{ShuttleArgs, TransportArg, usage_error};
 use crate::config::Config;
 use crate::ui::mode::is_interactive;
 
+const PREVIOUS_RUN_UNREADABLE: &str = "cannot read what an earlier run left";
+
 pub fn run(args: &ShuttleArgs, config: &Config) -> anyhow::Result<ExitCode> {
     if preflight::is_under_sudo() {
         usage_error("run hx shuttle without sudo: it asks for sudo when it needs it");
     }
-    let hx = env::current_exe()?;
-    let runtime = Runtime::new()?;
+    let hx = env::current_exe().context("cannot find the hx program")?;
+    let runtime = Runtime::new().context("cannot start the async runtime")?;
     let interactive = is_interactive();
     if args.unlock {
         return unlock(&runtime, &hx, interactive);
     }
-    start_session(args, &config.shuttle, &runtime, hx, interactive).map_err(anyhow::Error::msg)
+    start_session(args, &config.shuttle, &runtime, hx, interactive)
 }
 
 fn unlock(runtime: &Runtime, hx: &Path, interactive: bool) -> anyhow::Result<ExitCode> {
-    match preflight::read_previous_run(&Journal::default(), "")? {
+    let previous = preflight::read_previous_run(&Journal::default(), "");
+    match previous.context(PREVIOUS_RUN_UNREADABLE)? {
         PreviousRun::Nothing => println!("Nothing to unlock."),
         PreviousRun::Running => anyhow::bail!("hx shuttle is running: quit it instead"),
         PreviousRun::Resume(_) | PreviousRun::Other(_) => {
             require_sudo(runtime, interactive);
-            runtime
-                .block_on(root_helper::unlock(hx, interactive))
-                .map_err(anyhow::Error::msg)?;
+            runtime.block_on(root_helper::unlock(hx, interactive))?;
             println!("Unlocked: the network is as before.");
         }
     }
@@ -72,7 +74,7 @@ fn start_session(
     runtime: &Runtime,
     hx: PathBuf,
     interactive: bool,
-) -> Result<ExitCode, String> {
+) -> anyhow::Result<ExitCode> {
     let destination = destination(args, config)?;
     let mut policy = Policy {
         server: SocketAddrV4::new([0, 0, 0, 0].into(), 0),
@@ -96,19 +98,21 @@ fn start_session(
             },
         );
         let previous = preflight::read_previous_run(&Journal::default(), &destination.to_string());
-        match previous.map_err(|err| format!("cannot read what an earlier run left: {err}"))? {
+        match previous.context(PREVIOUS_RUN_UNREADABLE)? {
             PreviousRun::Nothing => {}
             PreviousRun::Resume(server) => pinned = Some(server),
             PreviousRun::Other(host) => usage_error(&format!(
                 "a crashed run left this machine locked for {host}: run hx shuttle --unlock first"
             )),
-            PreviousRun::Running => return Err("hx shuttle is already running".into()),
+            PreviousRun::Running => anyhow::bail!("hx shuttle is already running"),
         }
         require_sudo(runtime, interactive);
     }
 
-    let ssh =
-        preflight::read_ssh_config(&destination)?.unwrap_or_else(|message| usage_error(&message));
+    let ssh = match preflight::read_ssh_config(&destination) {
+        Err(PreflightError::Config(err)) => usage_error(&err.to_string()),
+        result => result?,
+    };
     policy.server = match pinned {
         // Only the pinned address answers under the old lock: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
         Some(server) => server,
@@ -120,7 +124,7 @@ fn start_session(
     };
     policy
         .check()
-        .unwrap_or_else(|message| usage_error(&message));
+        .unwrap_or_else(|err| usage_error(&err.to_string()));
     let openings = Openings::new(&policy, &networks);
     if policy.lan {
         for net in networks_kept_closed(&networks) {
@@ -128,8 +132,8 @@ fn start_session(
         }
     }
     if args.dry_run {
-        let net =
-            free_tunnel_network(&addresses, &routes).ok_or("no address for the tunnel is free")?;
+        let net = free_tunnel_network(&addresses, &routes)
+            .context("no address for the tunnel is free")?;
         let resolver = net.hosts().nth(1).unwrap_or(net.addr());
         let tunnel = TunDevice {
             name: SAMPLE_NAME.into(),
@@ -185,12 +189,12 @@ fn start_session(
     runtime.block_on(live::run_tunnel(options, tui))
 }
 
-fn destination(args: &ShuttleArgs, config: &ShuttleConfig) -> Result<Destination, String> {
+fn destination(args: &ShuttleArgs, config: &ShuttleConfig) -> anyhow::Result<Destination> {
     match (&args.host, &config.host) {
         (Some(host), _) => Ok(host.clone()),
         (None, Some(host)) => host
             .parse()
-            .map_err(|err| format!("host \"{host}\" in the config file: {err}")),
+            .with_context(|| format!("host \"{host}\" in the config file")),
         (None, None) => {
             usage_error("pass the SSH server, or set host in the [shuttle] section of the config")
         }

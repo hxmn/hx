@@ -2,20 +2,22 @@
 //! connection that is in charge (ADR-0010).
 
 use std::collections::VecDeque;
+use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use hx_shuttle_root::ipc::error_text;
 use quinn::{Connection, VarInt};
 use tokio::io::AsyncReadExt;
 use tokio::sync::{mpsc, oneshot};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinError, JoinHandle};
 use tokio::time::timeout;
 
-use crate::dial;
+use crate::dial::{self, DialError};
 use crate::mux::Mux;
 use crate::protocol::{Offer, Target};
-use crate::quic::{self, Identity};
+use crate::quic::{self, Identity, QuicError};
 
 /// Which UDP port of the server to use, if any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +37,32 @@ const MAX_SILENCE: Duration = Duration::from_secs(5);
 const PING_TIMEOUT: Duration = Duration::from_secs(2);
 
 const RETRY_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Why there is no fast path.
+#[derive(Debug, thiserror::Error)]
+pub enum FastPathError {
+    /// There is no QUIC connection.
+    #[error(transparent)]
+    Quic(#[from] QuicError),
+    /// The server cannot be reached past the tunnel.
+    #[error(transparent)]
+    Dial(#[from] DialError),
+    /// The stream for the arrangements broke.
+    #[error(transparent)]
+    Stream(#[from] io::Error),
+    /// Opening the socket was cut short.
+    #[error(transparent)]
+    Task(#[from] JoinError),
+    /// The server offers no port.
+    #[error("the server has no free UDP port for it")]
+    NoPort,
+    /// The root helper refused, or is gone.
+    #[error("the packet filter was not opened for it")]
+    FilterClosed,
+    /// Something on the way drops UDP.
+    #[error("UDP port {0} does not answer")]
+    NoAnswer(u16),
+}
 
 pub enum FastEvent {
     /// The packet filter must let UDP to this port of the server through.
@@ -62,7 +90,7 @@ impl FastPath {
         let (sender, events) = mpsc::unbounded_channel();
         let task = tokio::spawn(async move {
             if let Err(why) = keep_fast_path(&ssh, server, tun, port, &sender).await {
-                let _ = sender.send(FastEvent::Unavailable(why));
+                let _ = sender.send(FastEvent::Unavailable(error_text(&why)));
             }
         });
         Self { events, task }
@@ -97,30 +125,30 @@ async fn keep_fast_path(
     tun: String,
     port: u16,
     events: &mpsc::UnboundedSender<FastEvent>,
-) -> Result<(), String> {
+) -> Result<(), FastPathError> {
     let identity = Identity::new()?;
     let fingerprint = identity.fingerprint();
     let arrange = async {
         let mut stream = ssh.open(Target::FastPath).await?;
         Offer { port, fingerprint }.write(&mut stream).await?;
         let offer = Offer::read(&mut stream).await?;
-        Ok::<_, std::io::Error>((stream, offer))
+        Ok::<_, io::Error>((stream, offer))
     };
-    let (mut stream, offer) = arrange.await.map_err(|err| err.to_string())?;
+    let (mut stream, offer) = arrange.await?;
     if offer.port == 0 {
-        return Err("the server has no free UDP port for it".into());
+        return Err(FastPathError::NoPort);
     }
     let (open, opened) = oneshot::channel();
     let _ = events.send(FastEvent::Open(offer.port, open));
     if opened.await != Ok(true) {
-        return Err("the packet filter was not opened for it".into());
+        return Err(FastPathError::FilterClosed);
     }
     let to = SocketAddrV4::new(server, offer.port);
     let probing = async {
         loop {
             let event = match connect(to, &tun, &identity, offer.fingerprint).await {
                 Ok(connection) => FastEvent::Down(measure_until_down(connection, events).await),
-                Err(why) => FastEvent::Unavailable(why),
+                Err(why) => FastEvent::Unavailable(error_text(&why)),
             };
             let _ = events.send(event);
             tokio::time::sleep(RETRY_INTERVAL).await;
@@ -139,14 +167,14 @@ async fn connect(
     tun: &str,
     identity: &Identity,
     expected: quic::Fingerprint,
-) -> Result<ClosingConnection, String> {
+) -> Result<ClosingConnection, FastPathError> {
     let tun = tun.to_string();
     let socket = tokio::task::spawn_blocking(move || dial::open_udp_socket(*to.ip(), &tun));
-    let socket = socket.await.map_err(|err| err.to_string())??;
+    let socket = socket.await??;
     let connecting = quic::connect(socket, to, identity, expected);
     match timeout(CONNECT_TIMEOUT, connecting).await {
-        Ok(result) => result.map(ClosingConnection),
-        Err(_) => Err(format!("UDP port {} does not answer", to.port())),
+        Ok(connection) => Ok(ClosingConnection(connection?)),
+        Err(_) => Err(FastPathError::NoAnswer(to.port())),
     }
 }
 

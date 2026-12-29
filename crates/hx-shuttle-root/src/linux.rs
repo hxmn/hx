@@ -1,27 +1,44 @@
 //! Applies the lock on Linux: nftables, iproute2 and systemd-resolved.
 
+use std::io;
 use std::net::Ipv4Addr;
 
 use crate::journal::Change;
 use crate::nft;
 use crate::policy::Openings;
-use crate::system::System;
+use crate::system::{System, ToolError};
 
 const INTERFACES_DIR: &str = "/sys/class/net";
 const SETTINGS_DIR: &str = "/proc/sys/net/ipv4/conf";
+
+/// Why the lock could not be set up or undone on Linux.
+#[derive(Debug, thiserror::Error)]
+pub enum LinuxError {
+    /// A tool is missing or failed.
+    #[error(transparent)]
+    Tool(#[from] ToolError),
+    /// A setting of the kernel cannot be changed.
+    #[error("cannot write {path}")]
+    Setting {
+        /// The file of the setting.
+        path: String,
+        /// What the system reported.
+        source: io::Error,
+    },
+}
 
 pub fn load_filter(
     system: &mut dyn System,
     openings: &Openings,
     tun: &str,
     resolver: Ipv4Addr,
-) -> Result<(), String> {
+) -> Result<(), ToolError> {
     let rules = nft::rules(openings, tun, resolver);
     system.run("nft", &["-f", "-"], &rules).map(|_| ())
 }
 
 /// The filter as the kernel holds it.
-pub fn read_filter(system: &mut dyn System) -> Result<String, String> {
+pub fn read_filter(system: &mut dyn System) -> Result<String, ToolError> {
     let args = ["list", "table", "inet", nft::TABLE];
     system.run("nft", &args, "").map(|output| output.stdout)
 }
@@ -73,32 +90,34 @@ pub fn read_strict_filters(system: &dyn System) -> Vec<Change> {
         .collect()
 }
 
-pub fn loosen_rp_filter(system: &mut dyn System, interface: &str) -> Result<(), String> {
+pub fn loosen_rp_filter(system: &mut dyn System, interface: &str) -> Result<(), LinuxError> {
     write_setting(system, interface, "2")
 }
 
-fn write_setting(system: &mut dyn System, interface: &str, value: &str) -> Result<(), String> {
+fn write_setting(system: &mut dyn System, interface: &str, value: &str) -> Result<(), LinuxError> {
     let path = rp_filter_path(interface);
     system
         .write(&path, &format!("{value}\n"))
-        .map_err(|err| format!("{path}: {err}"))
+        .map_err(|source| LinuxError::Setting { path, source })
 }
 
 fn rp_filter_path(interface: &str) -> String {
     format!("{SETTINGS_DIR}/{interface}/rp_filter")
 }
 
-pub fn undo(system: &mut dyn System, change: &Change) -> Result<(), String> {
+pub fn undo(system: &mut dyn System, change: &Change) -> Result<(), LinuxError> {
     match change {
         Change::Filter => {
             // Deleting a table that does not exist fails: docs/specs/SPEC-0005-linux.md
             let table = nft::TABLE;
             let input = format!("table inet {table}\ndelete table inet {table}\n");
-            system.run("nft", &["-f", "-"], &input).map(|_| ())
+            system.run("nft", &["-f", "-"], &input)?;
+            Ok(())
         }
         // Routes and DNS settings disappear with the device: docs/specs/SPEC-0005-linux.md
         Change::Tunnel(tun) if system.list(INTERFACES_DIR).contains(tun) => {
-            system.run("ip", &["link", "del", tun], "").map(|_| ())
+            system.run("ip", &["link", "del", tun], "")?;
+            Ok(())
         }
         Change::RpFilter { interface, was } if system.list(INTERFACES_DIR).contains(interface) => {
             write_setting(system, interface, was)

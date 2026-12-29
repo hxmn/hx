@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use ipnet::Ipv4Net;
 
-use crate::ipc::{self, Notice, Reader, Request};
+use crate::ipc::{self, Notice, Reader, Request, error_text};
 use crate::lock::{Check, Lock, Os};
 use crate::network;
 use crate::policy::{Openings, Policy};
@@ -97,10 +97,13 @@ fn keep_lock(
             Ok(WatchEvent::Network) => next_check = next_check.min(Instant::now() + SETTLE_TIME),
             Ok(WatchEvent::Request(Request::Start { .. })) => {}
             Ok(WatchEvent::Request(Request::FastPath(port))) => {
-                tell(Notice::FastPath(lock.open_fast_path(port).map(|()| port)));
+                let opened = lock.open_fast_path(port).map(|()| port);
+                tell(Notice::FastPath(opened.map_err(|err| error_text(&err))));
             }
             Ok(WatchEvent::Request(Request::Stop)) => {
-                tell(Notice::Stopped(lock.undo()));
+                let problems = lock.undo();
+                let texts = problems.iter().map(|problem| error_text(problem));
+                tell(Notice::Stopped(texts.collect()));
                 return;
             }
             Ok(WatchEvent::Closed) if policy.restore => {

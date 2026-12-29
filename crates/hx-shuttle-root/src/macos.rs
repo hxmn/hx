@@ -5,10 +5,34 @@ use std::net::Ipv4Addr;
 use crate::journal::Change;
 use crate::pf;
 use crate::policy::Openings;
-use crate::system::System;
+use crate::system::{System, ToolError};
 
 const MAIN_RULES_FILE: &str = "/etc/pf.conf";
 const DNS_KEY: &str = "State:/Network/Service/hx-shuttle/DNS";
+
+/// Why the filter does not work on macOS.
+#[derive(Debug, thiserror::Error)]
+pub enum MacosError {
+    /// A tool is missing or failed.
+    #[error(transparent)]
+    Tool(#[from] ToolError),
+    /// Neither the loaded main rules nor those on disk would evaluate the
+    /// rules of the lock.
+    #[error("the main rules of pf do not evaluate com.apple/*, and neither does {MAIN_RULES_FILE}")]
+    ForeignRules,
+    /// Loading the main rules again did not help.
+    #[error("the main rules of pf do not evaluate com.apple/*")]
+    AnchorUnreached,
+    /// pf was enabled, and nothing could release it again.
+    #[error("pfctl -E did not print a token")]
+    NoToken,
+    /// Something turned pf off while the lock was on.
+    #[error("pf was disabled")]
+    Disabled,
+    /// Something loaded other main rules while the lock was on.
+    #[error("the main rules of pf were replaced")]
+    RulesReplaced,
+}
 
 /// Loads the filter and makes sure that pf runs and evaluates it. Returns a
 /// token when pf had to be enabled, or `enable` asks for one.
@@ -17,17 +41,15 @@ pub fn load_filter(
     openings: &Openings,
     tun: &str,
     enable: bool,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, MacosError> {
     if !reaches_anchor(system)? {
         let stock = system.read(MAIN_RULES_FILE).unwrap_or_default();
         if !stock.contains(pf::PARENT_ANCHOR) {
-            return Err(format!(
-                "the main rules of pf do not evaluate com.apple/*, and neither does {MAIN_RULES_FILE}"
-            ));
+            return Err(MacosError::ForeignRules);
         }
         system.run("pfctl", &["-f", MAIN_RULES_FILE], "")?;
         if !reaches_anchor(system)? {
-            return Err("the main rules of pf do not evaluate com.apple/*".into());
+            return Err(MacosError::AnchorUnreached);
         }
     }
     let rules = pf::rules(openings, tun);
@@ -37,19 +59,19 @@ pub fn load_filter(
         let output = system.run("pfctl", &["-E"], "")?;
         token = Some(parse_token(&output.stderr).or_else(|| parse_token(&output.stdout))).flatten();
         if token.is_none() {
-            return Err("pfctl -E did not print a token".into());
+            return Err(MacosError::NoToken);
         }
     }
     system.run("pfctl", &["-F", "states"], "")?;
     Ok(token)
 }
 
-fn reaches_anchor(system: &mut dyn System) -> Result<bool, String> {
+fn reaches_anchor(system: &mut dyn System) -> Result<bool, ToolError> {
     let output = system.run("pfctl", &["-s", "rules"], "")?;
     Ok(output.stdout.contains(pf::PARENT_ANCHOR))
 }
 
-fn is_enabled(system: &mut dyn System) -> Result<bool, String> {
+fn is_enabled(system: &mut dyn System) -> Result<bool, ToolError> {
     let output = system.run("pfctl", &["-s", "info"], "")?;
     Ok(output.stdout.contains("Status: Enabled"))
 }
@@ -64,12 +86,12 @@ fn parse_token(text: &str) -> Option<String> {
 }
 
 /// The filter as the kernel holds it, with everything the lock depends on.
-pub fn read_filter(system: &mut dyn System) -> Result<String, String> {
+pub fn read_filter(system: &mut dyn System) -> Result<String, MacosError> {
     if !is_enabled(system)? {
-        return Err("pf was disabled".into());
+        return Err(MacosError::Disabled);
     }
     if !reaches_anchor(system)? {
-        return Err("the main rules of pf were replaced".into());
+        return Err(MacosError::RulesReplaced);
     }
     let mut text = system
         .run("pfctl", &["-a", pf::ANCHOR, "-s", "rules"], "")?
@@ -111,12 +133,12 @@ quit
     )
 }
 
-pub fn undo(system: &mut dyn System, change: &Change) -> Result<(), String> {
+pub fn undo(system: &mut dyn System, change: &Change) -> Result<(), ToolError> {
     match change {
         Change::Filter => system
             .run("pfctl", &["-a", pf::ANCHOR, "-F", "all"], "")
-            .map(|_| ()),
-        Change::PfToken(token) => system.run("pfctl", &["-X", token], "").map(|_| ()),
+            .map(drop),
+        Change::PfToken(token) => system.run("pfctl", &["-X", token], "").map(drop),
         Change::Tunnel(tun) => {
             // The routes may have disappeared with the device: docs/specs/SPEC-0004-macos.md
             for command in routes(tun, "delete") {
@@ -127,7 +149,7 @@ pub fn undo(system: &mut dyn System, change: &Change) -> Result<(), String> {
         }
         Change::Dns => {
             let script = format!("remove {DNS_KEY}\nquit\n");
-            system.run("scutil", &[], &script).map(|_| ())
+            system.run("scutil", &[], &script).map(drop)
         }
         Change::RpFilter { .. } => Ok(()),
     }

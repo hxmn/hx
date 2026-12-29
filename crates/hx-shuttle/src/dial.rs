@@ -6,7 +6,7 @@ use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::time::Duration;
 
 use hx_shuttle_root::network::{interface_for, read_network};
-use hx_shuttle_root::system::RealSystem;
+use hx_shuttle_root::system::{RealSystem, ToolError};
 use socket2::SockRef;
 use tokio::io::{AsyncWriteExt, copy};
 use tokio::net::{TcpSocket, TcpStream};
@@ -16,17 +16,54 @@ use crate::fd;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// Why the server cannot be reached past the tunnel.
+#[derive(Debug, thiserror::Error)]
+pub enum DialError {
+    /// The routes of the machine cannot be read.
+    #[error(transparent)]
+    Tool(#[from] ToolError),
+    /// The machine is offline.
+    #[error("no network leads to {0}")]
+    NoRoute(Ipv4Addr),
+    /// The network interface cannot be used.
+    #[error("cannot use {interface}")]
+    Interface {
+        /// The name of the interface.
+        interface: String,
+        /// What the system reported.
+        source: io::Error,
+    },
+    /// The server refused, or the network did.
+    #[error("cannot connect to {server} through {interface}")]
+    Connect {
+        /// The address of the server.
+        server: SocketAddrV4,
+        /// The name of the interface.
+        interface: String,
+        /// What the system reported.
+        source: io::Error,
+    },
+    /// Nothing came back in time.
+    #[error("{0} does not answer")]
+    NoAnswer(SocketAddrV4),
+    /// The connection or a pipe to ssh broke.
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
 /// Copies between stdin, stdout and `server`. `tun` is the interface to
 /// avoid.
-pub async fn run(server: SocketAddrV4, tun: &str) -> Result<(), String> {
+pub async fn run(server: SocketAddrV4, tun: &str) -> Result<(), DialError> {
     let interface = &find_interface(*server.ip(), tun)?;
     let mut socket = timeout(CONNECT_TIMEOUT, connect(server, interface))
         .await
-        .map_err(|_| format!("{server} does not answer"))?
-        .map_err(|err| format!("cannot connect to {server} through {interface}: {err}"))?;
-    let (mut input, mut output) = fd::open_stdio()
-        .map_err(|err| err.to_string())?
-        .into_inner();
+        .map_err(|_| DialError::NoAnswer(server))?
+        .map_err(|source| DialError::Connect {
+            server,
+            interface: interface.clone(),
+            source,
+        })?;
+    let (mut input, mut output) = fd::open_stdio()?.into_inner();
     let (mut from_server, mut to_server) = socket.split();
     let up = async {
         copy(&mut input, &mut to_server).await?;
@@ -37,25 +74,25 @@ pub async fn run(server: SocketAddrV4, tun: &str) -> Result<(), String> {
         result = down => result.map(|_| ()),
         Err(err) = up => Err(err),
     };
-    result.map_err(|err| err.to_string())
+    Ok(result?)
 }
 
-fn find_interface(server: Ipv4Addr, tun: &str) -> Result<String, String> {
+fn find_interface(server: Ipv4Addr, tun: &str) -> Result<String, DialError> {
     let (_, routes) = read_network(&mut RealSystem)?;
     interface_for(&routes, server, Some(tun))
         .map(ToString::to_string)
-        .ok_or_else(|| format!("no network leads to {server}"))
+        .ok_or(DialError::NoRoute(server))
 }
 
 /// A UDP socket that reaches `server` past the tunnel.
-pub fn open_udp_socket(server: Ipv4Addr, tun: &str) -> Result<UdpSocket, String> {
+pub fn open_udp_socket(server: Ipv4Addr, tun: &str) -> Result<UdpSocket, DialError> {
     let interface = find_interface(server, tun)?;
     let bound = || {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
         bind_to(SockRef::from(&socket), &interface)?;
         Ok(socket)
     };
-    bound().map_err(|err: io::Error| format!("cannot use {interface}: {err}"))
+    bound().map_err(|source| DialError::Interface { interface, source })
 }
 
 pub async fn connect(server: SocketAddrV4, interface: &str) -> io::Result<TcpStream> {

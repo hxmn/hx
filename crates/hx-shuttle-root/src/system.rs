@@ -9,6 +9,41 @@ use std::{fs, io};
 // PATH comes from the user and is never used: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
 const TOOL_DIRS: [&str; 4] = ["/usr/sbin", "/sbin", "/usr/bin", "/bin"];
 
+/// Why a tool of the system did not do its work.
+#[derive(Debug, thiserror::Error)]
+pub enum ToolError {
+    /// The tool is not installed.
+    #[error("{tool} is not in {}{}", TOOL_DIRS.join(", "), package_hint(tool))]
+    Missing {
+        /// The name of the tool.
+        tool: String,
+    },
+    /// The tool could not be started.
+    #[error("cannot run {command}")]
+    Start {
+        /// The command line.
+        command: String,
+        /// What the system reported.
+        source: io::Error,
+    },
+    /// The tool ended with an error.
+    #[error("{command}: {message}")]
+    Failed {
+        /// The command line.
+        command: String,
+        /// What the tool printed.
+        message: String,
+    },
+}
+
+fn package_hint(tool: &str) -> &'static str {
+    match tool {
+        "nft" => ": install the package nftables",
+        "ip" => ": install the package iproute2",
+        _ => "",
+    }
+}
+
 /// What a command printed.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Output {
@@ -19,7 +54,7 @@ pub struct Output {
 pub trait System {
     /// Runs a tool with `input` on stdin. A tool that is missing or fails is
     /// an error that names it.
-    fn run(&mut self, tool: &str, args: &[&str], input: &str) -> Result<Output, String>;
+    fn run(&mut self, tool: &str, args: &[&str], input: &str) -> Result<Output, ToolError>;
     fn has_tool(&self, tool: &str) -> bool;
     fn read(&self, path: &str) -> io::Result<String>;
     fn write(&mut self, path: &str, text: &str) -> io::Result<()>;
@@ -36,14 +71,9 @@ pub fn find_tool(tool: &str) -> Option<PathBuf> {
 }
 
 /// A system tool with a clean environment, out of reach of Ctrl-C.
-pub fn tool_command(tool: &str) -> Result<Command, String> {
-    let path = find_tool(tool).ok_or_else(|| {
-        let hint = match tool {
-            "nft" => ": install the package nftables",
-            "ip" => ": install the package iproute2",
-            _ => "",
-        };
-        format!("{tool} is not in {}{hint}", TOOL_DIRS.join(", "))
+pub fn tool_command(tool: &str) -> Result<Command, ToolError> {
+    let path = find_tool(tool).ok_or_else(|| ToolError::Missing {
+        tool: tool.to_string(),
     })?;
     let mut command = Command::new(path);
     command
@@ -58,9 +88,12 @@ pub fn tool_command(tool: &str) -> Result<Command, String> {
 pub struct RealSystem;
 
 impl System for RealSystem {
-    fn run(&mut self, tool: &str, args: &[&str], input: &str) -> Result<Output, String> {
+    fn run(&mut self, tool: &str, args: &[&str], input: &str) -> Result<Output, ToolError> {
         let shown = || format!("{tool} {}", args.join(" "));
-        let failed = |err: io::Error| format!("{}: {err}", shown());
+        let failed = |source: io::Error| ToolError::Start {
+            command: shown(),
+            source,
+        };
         let mut child = tool_command(tool)?
             .args(args)
             .stdin(Stdio::piped())
@@ -79,7 +112,10 @@ impl System for RealSystem {
         if output.status.success() {
             Ok(result)
         } else {
-            Err(format!("{}: {}", shown(), result.stderr.trim()))
+            Err(ToolError::Failed {
+                command: shown(),
+                message: result.stderr.trim().to_string(),
+            })
         }
     }
 
@@ -140,12 +176,15 @@ pub mod fake {
     }
 
     impl System for FakeSystem {
-        fn run(&mut self, tool: &str, args: &[&str], input: &str) -> Result<Output, String> {
+        fn run(&mut self, tool: &str, args: &[&str], input: &str) -> Result<Output, ToolError> {
             let line = format!("{tool} {}", args.join(" "));
             self.log.push(line.clone());
             self.inputs.push(input.into());
             if self.fails.iter().any(|start| line.starts_with(start)) {
-                return Err(format!("{line}: made to fail"));
+                return Err(ToolError::Failed {
+                    command: line,
+                    message: "made to fail".into(),
+                });
             }
             let known = self
                 .answers
@@ -189,8 +228,10 @@ mod tests {
         let output = system.run("cat", &[], "text").unwrap();
         assert_eq!(output.stdout, "text");
         let err = system.run("cat", &["/no/such/file"], "").unwrap_err();
+        let err = err.to_string();
         assert!(err.starts_with("cat /no/such/file: "), "{err}");
         let err = system.run("no-such-tool", &[], "").unwrap_err();
+        let err = err.to_string();
         assert!(err.contains("no-such-tool is not in /usr/sbin"), "{err}");
     }
 }

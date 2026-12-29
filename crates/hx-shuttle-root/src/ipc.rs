@@ -1,5 +1,6 @@
 //! Messages between hx and its root helper (`docs/specs/SPEC-0007-shuttle-root.md`).
 
+use std::error::Error;
 use std::io::{self, IoSlice, IoSliceMut, Write};
 use std::mem::MaybeUninit;
 use std::net::Ipv4Addr;
@@ -56,6 +57,15 @@ pub enum Notice {
     Unlocked(String),
     /// Everything is undone, except for these problems.
     Stopped(Vec<String>),
+}
+
+/// The text of an error in a message to people: its own, and that of
+/// everything that caused it.
+pub fn error_text(error: &(dyn Error + 'static)) -> String {
+    std::iter::successors(Some(error), |&error| error.source())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
 }
 
 /// Sends a message, together with a descriptor if there is one.
@@ -192,6 +202,16 @@ mod tests {
 
         drop(helper);
         assert_eq!(reader.receive::<Notice>().unwrap(), None);
+    }
+
+    #[test]
+    fn an_error_text_names_every_cause() {
+        let cause = io::Error::other("disk full");
+        let error = crate::linux::LinuxError::Setting {
+            path: "/proc/x".into(),
+            source: cause,
+        };
+        assert_eq!(error_text(&error), "cannot write /proc/x: disk full");
     }
 
     #[test]

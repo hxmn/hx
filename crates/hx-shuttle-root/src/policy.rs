@@ -5,6 +5,33 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 use ipnet::Ipv4Net;
 use serde::{Deserialize, Serialize};
 
+/// What would open more than hx may open.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PolicyError {
+    /// No SSH server can have this address.
+    #[error("{0} cannot be the address of an SSH server")]
+    ServerAddress(Ipv4Addr),
+    /// The port of the server is 0.
+    #[error("port 0 cannot be reached")]
+    PortZero,
+    /// The port of the server is the one of DNS.
+    #[error("port 53 is reserved for DNS, which never leaves directly")]
+    DnsPort,
+    /// The fast path may not use this port.
+    #[error("UDP port {0} cannot be used for the fast path")]
+    FastPathPort(u16),
+    /// The network is not completely inside a private range.
+    #[error("{network} is not a private network: only {}", private_ranges())]
+    PublicNetwork {
+        /// The network that was refused.
+        network: Ipv4Net,
+    },
+}
+
+fn private_ranges() -> String {
+    PRIVATE_RANGES.map(|range| range.to_string()).join(", ")
+}
+
 /// Only networks inside these ranges can be allowed as local.
 // What a network claims about its size is not trusted: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
 pub const PRIVATE_RANGES: [Ipv4Net; 4] = [
@@ -33,7 +60,7 @@ pub struct Policy {
 
 impl Policy {
     /// Why this policy is refused, if it is.
-    pub fn check(&self) -> Result<(), String> {
+    pub fn check(&self) -> Result<(), PolicyError> {
         let ip = self.server.ip();
         if ip.is_loopback()
             || ip.is_multicast()
@@ -41,11 +68,11 @@ impl Policy {
             || ip.octets()[0] == 0
             || TUNNEL_RANGE.contains(ip)
         {
-            return Err(format!("{ip} cannot be the address of an SSH server"));
+            return Err(PolicyError::ServerAddress(*ip));
         }
         match self.server.port() {
-            0 => return Err("port 0 cannot be reached".into()),
-            53 => return Err("port 53 is reserved for DNS, which never leaves directly".into()),
+            0 => return Err(PolicyError::PortZero),
+            53 => return Err(PolicyError::DnsPort),
             _ => {}
         }
         self.exclude.iter().try_for_each(|net| check_private(*net))
@@ -53,22 +80,21 @@ impl Policy {
 }
 
 /// Refuses a UDP port for the fast path that would open something else.
-pub fn check_fast_path(port: u16) -> Result<(), String> {
+pub fn check_fast_path(port: u16) -> Result<(), PolicyError> {
     // Lower ports, DNS among them, stay closed: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
     if port >= 1024 {
         Ok(())
     } else {
-        Err(format!("UDP port {port} cannot be used for the fast path"))
+        Err(PolicyError::FastPathPort(port))
     }
 }
 
 /// Refuses a network that is not completely inside a private range.
-pub fn check_private(network: Ipv4Net) -> Result<(), String> {
+pub fn check_private(network: Ipv4Net) -> Result<(), PolicyError> {
     if PRIVATE_RANGES.iter().any(|range| range.contains(&network)) {
         Ok(())
     } else {
-        let ranges = PRIVATE_RANGES.map(|range| range.to_string()).join(", ");
-        Err(format!("{network} is not a private network: only {ranges}"))
+        Err(PolicyError::PublicNetwork { network })
     }
 }
 
