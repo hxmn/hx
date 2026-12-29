@@ -1,0 +1,35 @@
+# Read by `cargo deny`: `make lint` checks bans, licenses and sources, `make audit` advisories.
+# The reasons behind it are in docs/adrs/ADR-0013-dependencies.md.
+
+[graph]
+# The targets .github/workflows/release.yml builds.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
+all-features = true
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true
+skip = [
+    { crate = "bitflags@1", reason = "smoltcp 0.14 uses it" },
+    { crate = "netlink-packet-route@0.33", reason = "netconfig-rs, which tun-rs uses, is behind route_manager" },
+    { crate = "nix@0.30", reason = "netconfig-rs, which tun-rs uses, is behind tun-rs" },
+    { crate = "syn@2", reason = "derive_more and strum, which crossterm and ratatui use, are behind syn 3" },
+]
+
+[licenses]
+allow = ["0BSD", "Apache-2.0", "BSD-3-Clause", "ISC", "MIT", "Unicode-3.0", "Zlib"]
+
+[licenses.private]
+ignore = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

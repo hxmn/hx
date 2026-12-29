@@ -7,8 +7,8 @@ ARGS ?=
 PREFIX ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help setup build release format format-check lint clippy conventions \
-	test test-all e2e e2e-all test-net check run install uninstall docs docs-build clean
+.PHONY: help setup build release format format-check lint clippy conventions deny \
+	audit test test-all e2e e2e-all test-net check run install uninstall docs docs-build clean
 
 help: ## List the targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) \
@@ -18,10 +18,10 @@ setup: ## Install what development needs (rustup and uv must be there)
 	./scripts/setup.py
 
 build: ## Debug build of the workspace
-	$(CARGO) build --workspace
+	$(CARGO) build --locked --workspace
 
 release: ## Optimised build; binary at target/release/hx
-	$(CARGO) build --release -p hx
+	$(CARGO) build --locked --release -p hx
 
 format: ## Format all code
 	$(CARGO) fmt --all
@@ -29,25 +29,34 @@ format: ## Format all code
 format-check: ## Fail if any code is not formatted
 	$(CARGO) fmt --all --check
 
-lint: clippy conventions ## Every lint, warnings are errors
+lint: clippy conventions deny ## Every lint, warnings are errors
 
 clippy: ## Clippy on all targets
-	$(CARGO) clippy --workspace --all-targets -- -D warnings
+	CARGO_BUILD_WARNINGS=deny $(CARGO) clippy --locked --workspace --all-targets --all-features
 
 conventions: ## Check the rules of docs/CONVENTIONS.md that a script can check
 	./scripts/check_conventions.py
 
-test: ## Run the fast unit tests, which are all of them
-	$(CARGO) test --workspace --lib
-	$(CARGO) test --workspace --bins
+deny: ## Check the licenses, sources and versions of the dependencies
+	$(CARGO) deny --locked check bans licenses sources
 
-test-all: test ## Run every unit test and documentation test
-	$(CARGO) test --workspace --doc
+audit: ## Check the dependencies for published vulnerabilities (needs the network)
+	$(CARGO) deny --locked check advisories
+
+test: ## Run the fast unit tests, which are all of them
+	$(CARGO) test --locked --workspace --lib
+	$(CARGO) test --locked --workspace --bins
+
+test-all: ## Run every unit test and documentation test
+	$(CARGO) test --locked --workspace --lib -- --include-ignored
+	$(CARGO) test --locked --workspace --bins -- --include-ignored
+	$(CARGO) test --locked --workspace --doc
 
 e2e: ## Run the end-to-end tests that need no VM
-	$(CARGO) test --workspace --test '*'
+	$(CARGO) test --locked --workspace --test '*'
 
-e2e-all: e2e test-net ## Run every end-to-end test
+e2e-all: test-net ## Run every end-to-end test
+	$(CARGO) test --locked --workspace --test '*' -- --include-ignored
 
 test-net: ## Leak tests of hx shuttle in Linux VMs (needs Lima and cargo-zigbuild)
 	./scripts/test_net.py
@@ -55,7 +64,7 @@ test-net: ## Leak tests of hx shuttle in Linux VMs (needs Lima and cargo-zigbuil
 check: format-check lint docs-build test-all e2e ## The commit gate: everything but the VMs
 
 run: ## Run hx with ARGS, e.g. make run ARGS="clean --dry-run"
-	$(CARGO) run -q -p hx -- $(ARGS)
+	$(CARGO) run --locked -q -p hx -- $(ARGS)
 
 install: ## Install hx and its shell completions (PREFIX=dir to choose where)
 	./scripts/install.py $(if $(PREFIX),--prefix $(PREFIX))
@@ -64,10 +73,10 @@ uninstall: ## Remove what `make install` installed
 	./scripts/install.py --uninstall $(if $(PREFIX),--prefix $(PREFIX))
 
 docs: ## Build the API docs and open them in a browser
-	$(CARGO) doc --workspace --no-deps --open
+	$(CARGO) doc --locked --workspace --no-deps --open
 
 docs-build: ## Build the API docs, warnings are errors
-	RUSTDOCFLAGS="-D warnings" $(CARGO) doc --workspace --no-deps
+	RUSTDOCFLAGS="-D warnings" $(CARGO) doc --locked --workspace --no-deps
 
 clean: ## Remove build output (target/)
 	$(CARGO) clean

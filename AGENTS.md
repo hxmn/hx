@@ -27,6 +27,7 @@ make check                          # the gate: format, lints, docs, all tests
 make format                         # format before committing
 make test                           # unit tests only
 make e2e                            # end-to-end tests that need no VM
+make audit                          # published vulnerabilities; run it before a release
 make run ARGS="clean --dry-run"     # run the debug build
 make test-net                       # leak tests of hx shuttle in Linux VMs (Lima)
 make                                # list every target
@@ -72,6 +73,7 @@ docs/plans/         plans and handoffs, one per feature
 docs/scenarios/     what the end-to-end tests cover, one file per command
 docs/specs/         facts about git, ssh, macOS and Linux; formats and protocols
 CHANGELOG.md        Keep a Changelog; embedded in the binary
+deny.toml           what make lint allows as a dependency (ADR-0013)
 LICENSE-MIT, LICENSE-APACHE   dual license (MIT OR Apache-2.0)
 .github/workflows/release.yml builds and publishes a release for a pushed tag
 ```

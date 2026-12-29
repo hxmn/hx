@@ -10,6 +10,8 @@ import sys
 
 from plumbum import FG, local
 
+CARGO_DENY = "0.22.3"
+
 # Only make test-net needs these; each is also the name of a Homebrew formula.
 NET_TOOLS = {"limactl": "lima", "zig": "zig", "cargo-zigbuild": "cargo-zigbuild"}
 
@@ -22,6 +24,7 @@ def main():
     rustup["toolchain", "install"] & FG
     rustup["target", "add", f"{cpu}-unknown-linux-musl"] & FG
     local["cargo"]["fetch", "--locked"] & FG
+    local["cargo"]["install", "--locked", f"cargo-deny@{CARGO_DENY}"] & FG
 
     missing = [formula for tool, formula in NET_TOOLS.items() if tool not in local]
     if missing and "brew" in local:

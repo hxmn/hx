@@ -26,3 +26,8 @@ needs is recorded in the ADR of that feature: `plist` in ADR-0006, `blake3` and
 
 Only the features in use are turned on. `tun-rs` keeps its default ones until
 the leak tests have run without them (BACKLOG-0004).
+
+`deny.toml` allows only permissive licenses, and one version of each crate. The
+exceptions are second versions that dependencies of dependencies still use; each
+has its reason there. `make lint` checks both. Advisories appear without a
+commit, so `make audit` checks them separately.
