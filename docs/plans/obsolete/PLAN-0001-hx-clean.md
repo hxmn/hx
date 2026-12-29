@@ -5,7 +5,7 @@
 | Status | Ready for implementation |
 | Date | 2026-11-30 |
 | Delivers | hx 0.1.0: the workspace, the meta flags, and `hx clean` |
-| Decisions | [ADR-0001](../adrs/ADR-0001-workspace-and-crate-boundaries.md) to [ADR-0005](../adrs/ADR-0005-clean-interaction-and-deletion.md) |
+| Decisions | [ADR-0001](../../adrs/ADR-0001-workspace-and-crate-boundaries.md) to [ADR-0005](../../adrs/ADR-0005-clean-interaction-and-deletion.md) |
 | Toolchain | Rust 1.100 stable, edition 2024 |
 
 ## 1. Goal

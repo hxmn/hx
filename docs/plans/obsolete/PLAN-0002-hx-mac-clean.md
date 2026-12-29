@@ -6,7 +6,7 @@
 | Date | 2026-11-30 |
 | Delivers | hx 0.2.0: `hx mac-clean` |
 | Builds on | hx 0.1.0 at commit `ec75aba` (`docs: add AGENTS.md for coding agents`) |
-| Decisions | [ADR-0006](../adrs/ADR-0006-mac-clean-detection-and-safety.md), [ADR-0007](../adrs/ADR-0007-mac-clean-deletion-scope-and-interaction.md); conventions of [ADR-0001](../adrs/ADR-0001-workspace-and-crate-boundaries.md), [ADR-0002](../adrs/ADR-0002-embedded-changelog-and-versioning.md), [ADR-0003](../adrs/ADR-0003-agent-help.md) |
+| Decisions | [ADR-0006](../../adrs/ADR-0006-mac-clean-detection-and-safety.md), [ADR-0007](../../adrs/ADR-0007-mac-clean-deletion-scope-and-interaction.md); conventions of [ADR-0001](../../adrs/ADR-0001-workspace-and-crate-boundaries.md), [ADR-0002](../../adrs/ADR-0002-embedded-changelog-and-versioning.md), [ADR-0003](../../adrs/ADR-0003-agent-help.md) |
 | Toolchain | Rust 1.100 stable, edition 2024 |
 
 ## 1. Goal
