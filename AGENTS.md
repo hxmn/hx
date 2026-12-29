@@ -15,7 +15,7 @@ branches. `hx shuttle` sends all TCP and DNS through an SSH server and
 blocks every other way out.
 More commands will follow, each built the same way.
 
-- Rust stable, edition 2024, Cargo workspace (resolver 3).
+- Rust at the version `rust-toolchain.toml` pins, edition 2024, Cargo workspace (resolver 3).
 - `unsafe` is forbidden workspace-wide.
 - Linux and macOS are supported; Windows is not promised.
 

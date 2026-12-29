@@ -19,7 +19,7 @@ def main():
         sys.exit("setup: install rustup first: https://rustup.rs")
     cpu = "aarch64" if platform.machine() in ("arm64", "aarch64") else "x86_64"
     rustup = local["rustup"]
-    rustup["component", "add", "rustfmt", "clippy"] & FG
+    rustup["toolchain", "install"] & FG
     rustup["target", "add", f"{cpu}-unknown-linux-musl"] & FG
     local["cargo"]["fetch", "--locked"] & FG
 

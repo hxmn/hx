@@ -76,7 +76,7 @@ brew install hxmn/tap/hx
 | macOS Apple silicon | `hx-v<version>-aarch64-apple-darwin.tar.gz` |
 | macOS Intel | `hx-v<version>-x86_64-apple-darwin.tar.gz` |
 
-**From source**, with a stable Rust toolchain and [uv](https://docs.astral.sh/uv/):
+**From source**, with [rustup](https://rustup.rs) and [uv](https://docs.astral.sh/uv/):
 
 ```bash
 git clone https://github.com/hxmn/hx.git && cd hx
