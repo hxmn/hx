@@ -4,7 +4,7 @@ Three layers, because the command changes the network of the whole machine.
 
 ## The command line
 
-`crates/hx/tests/shuttle.rs`. A fake `ssh` answers `ssh -G`, and nothing is
+`crates/hx/tests/e2e/scenario_0006_shuttle.rs`. A fake `ssh` answers `ssh -G`, and nothing is
 locked. Tests that need `ip` or `ifconfig` end early without them.
 
 | Scenario | Expected |
@@ -20,7 +20,7 @@ locked. Tests that need `ip` or `ifconfig` end early without them.
 
 ## The tunnel
 
-`crates/hx-shuttle/tests/tunnel.rs`. Programs, hx and the server helper in one
+`crates/hx-shuttle/tests/e2e/scenario_0006_tunnel.rs`. Programs, hx and the server helper in one
 process: packets in memory on one side, sockets on loopback on the other.
 Where it matters, over ssh's mux and over QUIC.
 

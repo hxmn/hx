@@ -52,7 +52,7 @@ crates/hx/          binary: clap types, dispatch, rendering, prompts, exit codes
                       shuttle: mod, live, plain, tui, hidden)
   src/ui/             shared by commands: mode table, prompts, spinner, text
   agents-help/        Markdown reference for agents, embedded in the binary
-  tests/              end-to-end tests with assert_cmd
+  tests/e2e/          end-to-end tests, one module per file in docs/scenarios/
 crates/hx-core/     shared helpers: human-readable formatting, config loading
 crates/hx-clean/    domain logic of hx clean: rules, scan, filter, git guard, measure, delete
 crates/hx-mac-clean/ domain logic of hx mac-clean: locations, installed apps, scan, delete
@@ -145,7 +145,8 @@ Every command must keep these; `hx --agents-help` promises them to users.
 ## Testing
 
 - Domain logic gets unit tests on temporary directories (`tempfile`);
-  `crates/hx/tests/` holds thin end-to-end tests.
+  `crates/hx/tests/e2e/` holds thin end-to-end tests. A new module needs a
+  `mod` line in its `main.rs`: an undeclared one is silently skipped.
 - Never run a deleting `hx clean` (without `--dry-run`) outside a directory
   you created with `tempfile` or `mktemp -d`. It deletes permanently, and the
   machine you run on holds real projects.

@@ -6,12 +6,12 @@ The names in the tables are the names of the test functions, so
 
 | File | Tests |
 |------|-------|
-| [SCENARIO-0001-hx.md](SCENARIO-0001-hx.md) | `crates/hx/tests/meta.rs` |
-| [SCENARIO-0002-clean.md](SCENARIO-0002-clean.md) | `crates/hx/tests/clean.rs` |
-| [SCENARIO-0003-mac-clean.md](SCENARIO-0003-mac-clean.md) | `crates/hx/tests/mac_clean.rs` |
-| [SCENARIO-0004-dedup.md](SCENARIO-0004-dedup.md) | `crates/hx/tests/dedup.rs` |
-| [SCENARIO-0005-pull.md](SCENARIO-0005-pull.md) | `crates/hx/tests/pull.rs` |
-| [SCENARIO-0006-shuttle.md](SCENARIO-0006-shuttle.md) | `crates/hx/tests/shuttle.rs`, `crates/hx-shuttle/tests/tunnel.rs`, `tests/net/leaks.py` |
+| [SCENARIO-0001-hx.md](SCENARIO-0001-hx.md) | `crates/hx/tests/e2e/scenario_0001_hx.rs` |
+| [SCENARIO-0002-clean.md](SCENARIO-0002-clean.md) | `crates/hx/tests/e2e/scenario_0002_clean.rs` |
+| [SCENARIO-0003-mac-clean.md](SCENARIO-0003-mac-clean.md) | `crates/hx/tests/e2e/scenario_0003_mac_clean.rs` |
+| [SCENARIO-0004-dedup.md](SCENARIO-0004-dedup.md) | `crates/hx/tests/e2e/scenario_0004_dedup.rs` |
+| [SCENARIO-0005-pull.md](SCENARIO-0005-pull.md) | `crates/hx/tests/e2e/scenario_0005_pull.rs` |
+| [SCENARIO-0006-shuttle.md](SCENARIO-0006-shuttle.md) | `crates/hx/tests/e2e/scenario_0006_shuttle.rs`, `crates/hx-shuttle/tests/e2e/scenario_0006_tunnel.rs`, `tests/net/leaks.py` |
 
 Every test runs hx with an empty config directory and works only inside
 temporary directories. The prompt needs a terminal and is covered by unit

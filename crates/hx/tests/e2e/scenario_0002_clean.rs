@@ -1,6 +1,7 @@
 //! End-to-end tests of `hx clean`. Every run deletes only inside a fresh
 //! temporary directory.
 
+use anyhow::{Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
@@ -14,52 +15,51 @@ struct Hx {
 }
 
 impl Hx {
-    fn new() -> Self {
-        Self {
-            config_home: tempfile::tempdir().unwrap(),
-        }
+    fn new() -> Result<Self> {
+        Ok(Self {
+            config_home: tempfile::tempdir()?,
+        })
     }
 
-    fn command(&self) -> assert_cmd::Command {
-        let mut command = assert_cmd::Command::cargo_bin("hx").unwrap();
+    fn command(&self) -> Result<assert_cmd::Command> {
+        let mut command = assert_cmd::Command::cargo_bin("hx")?;
         command
             .env("XDG_CONFIG_HOME", self.config_home.path())
             .env_remove("HX_CONFIG");
-        command
+        Ok(command)
     }
 
-    fn clean(&self, root: &Path, args: &[&str]) -> assert_cmd::Command {
-        let mut command = self.command();
+    fn clean(&self, root: &Path, args: &[&str]) -> Result<assert_cmd::Command> {
+        let mut command = self.command()?;
         command.arg("clean").arg(root).args(args);
-        command
+        Ok(command)
     }
 }
 
-fn write(path: &Path, contents: &[u8], age_days: u64) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, contents).unwrap();
+fn write(path: &Path, contents: &[u8], age_days: u64) -> Result<()> {
+    fs::create_dir_all(path.parent().context("the path has a parent")?)?;
+    fs::write(path, contents)?;
     let time = SystemTime::now() - Duration::from_secs(age_days * 86_400);
     fs::File::options()
         .write(true)
-        .open(path)
-        .unwrap()
-        .set_modified(time)
-        .unwrap();
+        .open(path)?
+        .set_modified(time)?;
+    Ok(())
 }
 
-fn fixture() -> TempDir {
-    let tmp = tempfile::tempdir().unwrap();
+fn fixture() -> Result<TempDir> {
+    let tmp = tempfile::tempdir()?;
     let r = tmp.path();
-    write(&r.join("fresh/Cargo.toml"), b"[package]\n", 0);
-    write(&r.join("fresh/src/main.rs"), b"fn main() {}\n", 0);
-    write(&r.join("fresh/target/debug/app"), &[7u8; 64 * 1024], 0);
-    write(&r.join("stale/package.json"), b"{}\n", 400);
-    write(&r.join("stale/node_modules/m/index.js"), b"x\n", 0);
-    write(&r.join("py/.venv/pyvenv.cfg"), b"home = /usr\n", 0);
-    write(&r.join("nomarker/target/file"), b"x\n", 0);
-    write(&r.join(".hidden/p/Cargo.toml"), b"[package]\n", 0);
-    write(&r.join(".hidden/p/target/file"), b"x\n", 0);
-    tmp
+    write(&r.join("fresh/Cargo.toml"), b"[package]\n", 0)?;
+    write(&r.join("fresh/src/main.rs"), b"fn main() {}\n", 0)?;
+    write(&r.join("fresh/target/debug/app"), &[7u8; 64 * 1024], 0)?;
+    write(&r.join("stale/package.json"), b"{}\n", 400)?;
+    write(&r.join("stale/node_modules/m/index.js"), b"x\n", 0)?;
+    write(&r.join("py/.venv/pyvenv.cfg"), b"home = /usr\n", 0)?;
+    write(&r.join("nomarker/target/file"), b"x\n", 0)?;
+    write(&r.join(".hidden/p/Cargo.toml"), b"[package]\n", 0)?;
+    write(&r.join(".hidden/p/target/file"), b"x\n", 0)?;
+    Ok(tmp)
 }
 
 fn artifact_dirs(root: &Path) -> [PathBuf; 3] {
@@ -70,9 +70,9 @@ fn artifact_dirs(root: &Path) -> [PathBuf; 3] {
     ]
 }
 
-fn stdout_of(command: &mut assert_cmd::Command) -> String {
+fn stdout_of(command: &mut assert_cmd::Command) -> Result<String> {
     let output = command.assert().success().get_output().stdout.clone();
-    String::from_utf8(output).unwrap()
+    Ok(String::from_utf8(output)?)
 }
 
 fn git_installed() -> bool {
@@ -81,9 +81,9 @@ fn git_installed() -> bool {
 
 #[test]
 fn dry_run_lists_candidates() {
-    let hx = Hx::new();
-    let root = fixture();
-    let out = stdout_of(&mut hx.clean(root.path(), &["--dry-run"]));
+    let hx = Hx::new().unwrap();
+    let root = fixture().unwrap();
+    let out = stdout_of(&mut hx.clean(root.path(), &["--dry-run"]).unwrap()).unwrap();
     for expected in [
         "target",
         "node_modules",
@@ -102,9 +102,14 @@ fn dry_run_lists_candidates() {
 
 #[test]
 fn older_than_keeps_only_stale_projects() {
-    let hx = Hx::new();
-    let root = fixture();
-    let out = stdout_of(&mut hx.clean(root.path(), &["--older-than", "30d", "--dry-run"]));
+    let hx = Hx::new().unwrap();
+    let root = fixture().unwrap();
+    let out = stdout_of(
+        &mut hx
+            .clean(root.path(), &["--older-than", "30d", "--dry-run"])
+            .unwrap(),
+    )
+    .unwrap();
     assert!(out.contains("node_modules"), "{out}");
     assert!(out.contains("Found 1 directory in 1 project"), "{out}");
     assert!(!out.contains("fresh"), "{out}");
@@ -112,10 +117,10 @@ fn older_than_keeps_only_stale_projects() {
 
 #[test]
 fn yes_deletes_listed_directories() {
-    let hx = Hx::new();
-    let root = fixture();
+    let hx = Hx::new().unwrap();
+    let root = fixture().unwrap();
     let r = root.path();
-    let out = stdout_of(&mut hx.clean(r, &["--yes"]));
+    let out = stdout_of(&mut hx.clean(r, &["--yes"]).unwrap()).unwrap();
     assert!(out.contains("Deleted 3 directories"), "{out}");
     for dir in artifact_dirs(r) {
         assert!(!dir.exists(), "{} still exists", dir.display());
@@ -132,17 +137,18 @@ fn yes_deletes_listed_directories() {
 
 #[test]
 fn hidden_flag_enters_hidden_directories() {
-    let hx = Hx::new();
-    let root = fixture();
-    let out = stdout_of(&mut hx.clean(root.path(), &["--hidden", "--dry-run"]));
+    let hx = Hx::new().unwrap();
+    let root = fixture().unwrap();
+    let out = stdout_of(&mut hx.clean(root.path(), &["--hidden", "--dry-run"]).unwrap()).unwrap();
     assert!(out.contains("Found 4 directories"), "{out}");
 }
 
 #[test]
 fn without_terminal_requires_a_mode_flag() {
-    let hx = Hx::new();
-    let root = fixture();
+    let hx = Hx::new().unwrap();
+    let root = fixture().unwrap();
     hx.clean(root.path(), &[])
+        .unwrap()
         .assert()
         .code(2)
         .stderr(predicate::str::contains("not running in a terminal"));
@@ -153,9 +159,10 @@ fn without_terminal_requires_a_mode_flag() {
 
 #[test]
 fn dry_run_conflicts_with_yes() {
-    let hx = Hx::new();
-    let root = fixture();
+    let hx = Hx::new().unwrap();
+    let root = fixture().unwrap();
     hx.clean(root.path(), &["--dry-run", "--yes"])
+        .unwrap()
         .assert()
         .code(2);
     for dir in artifact_dirs(root.path()) {
@@ -165,9 +172,10 @@ fn dry_run_conflicts_with_yes() {
 
 #[test]
 fn invalid_age_is_usage_error() {
-    let hx = Hx::new();
-    let root = fixture();
+    let hx = Hx::new().unwrap();
+    let root = fixture().unwrap();
     hx.clean(root.path(), &["--older-than", "6x", "--dry-run"])
+        .unwrap()
         .assert()
         .code(2)
         .stderr(predicate::str::contains("invalid age"));
@@ -175,9 +183,10 @@ fn invalid_age_is_usage_error() {
 
 #[test]
 fn missing_root_fails() {
-    let hx = Hx::new();
+    let hx = Hx::new().unwrap();
     let root = tempfile::tempdir().unwrap();
     hx.clean(&root.path().join("missing"), &["--dry-run"])
+        .unwrap()
         .assert()
         .code(1)
         .stderr(predicate::str::contains("cannot scan"));
@@ -185,9 +194,10 @@ fn missing_root_fails() {
 
 #[test]
 fn empty_tree_reports_nothing_to_clean() {
-    let hx = Hx::new();
+    let hx = Hx::new().unwrap();
     let root = tempfile::tempdir().unwrap();
     hx.clean(root.path(), &["--dry-run"])
+        .unwrap()
         .assert()
         .success()
         .stdout("Nothing to clean.\n");
@@ -195,13 +205,15 @@ fn empty_tree_reports_nothing_to_clean() {
 
 #[test]
 fn default_root_is_current_directory() {
-    let hx = Hx::new();
-    let root = fixture();
+    let hx = Hx::new().unwrap();
+    let root = fixture().unwrap();
     let out = stdout_of(
         hx.command()
+            .unwrap()
             .args(["clean", "--dry-run"])
             .current_dir(root.path()),
-    );
+    )
+    .unwrap();
     for project in ["fresh", "stale", "py"] {
         let suffix = format!("  {project}");
         assert!(
@@ -213,48 +225,50 @@ fn default_root_is_current_directory() {
 
 #[test]
 fn config_disables_and_adds_rules() {
-    let hx = Hx::new();
-    let root = fixture();
-    write(&root.path().join("nomarker/file-marker"), b"", 0);
+    let hx = Hx::new().unwrap();
+    let root = fixture().unwrap();
+    write(&root.path().join("nomarker/file-marker"), b"", 0).unwrap();
     let config = root.path().join("config.toml");
     fs::write(
         &config,
         "[clean]\ndisable = [\"rust\"]\n\n[[clean.rules]]\nname = \"custom\"\ndirs = [\"target\"]\nmarkers = [\"file-marker\"]\n",
     )
     .unwrap();
-    let mut command = hx.command();
+    let mut command = hx.command().unwrap();
     command
         .arg("--config")
         .arg(&config)
         .arg("clean")
         .arg(root.path())
         .arg("--dry-run");
-    let out = stdout_of(&mut command);
+    let out = stdout_of(&mut command).unwrap();
     assert!(out.contains("nomarker"), "{out}");
     assert!(!out.contains("fresh"), "{out}");
 }
 
 #[test]
 fn config_from_environment_is_used() {
-    let hx = Hx::new();
-    let root = fixture();
+    let hx = Hx::new().unwrap();
+    let root = fixture().unwrap();
     let config = root.path().join("config.toml");
     fs::write(&config, "[clean]\ndisable = [\"node\"]\n").unwrap();
     let out = stdout_of(
         hx.clean(root.path(), &["--dry-run"])
+            .unwrap()
             .env("HX_CONFIG", &config),
-    );
+    )
+    .unwrap();
     assert!(!out.contains("node_modules"), "{out}");
     assert!(out.contains("Found 2 directories"), "{out}");
 }
 
 #[test]
 fn invalid_config_fails() {
-    let hx = Hx::new();
-    let root = fixture();
+    let hx = Hx::new().unwrap();
+    let root = fixture().unwrap();
     let config = root.path().join("config.toml");
     fs::write(&config, "[clean]\ncolour = true\n").unwrap();
-    let mut command = hx.command();
+    let mut command = hx.command().unwrap();
     command
         .arg("--config")
         .arg(&config)
@@ -273,8 +287,8 @@ fn git_tracked_directories_are_skipped() {
         eprintln!("git not installed; skipping");
         return;
     }
-    let hx = Hx::new();
-    let root = fixture();
+    let hx = Hx::new().unwrap();
+    let root = fixture().unwrap();
     let r = root.path();
     let git = |args: &[&str]| {
         let ok = Process::new("git")
@@ -288,7 +302,7 @@ fn git_tracked_directories_are_skipped() {
     };
     git(&["init", "-q"]);
     git(&["add", "-f", "fresh/target/debug/app"]);
-    let assert = hx.clean(r, &["--dry-run"]).assert().success();
+    let assert = hx.clean(r, &["--dry-run"]).unwrap().assert().success();
     let output = assert.get_output();
     let out = String::from_utf8_lossy(&output.stdout);
     let err = String::from_utf8_lossy(&output.stderr);
@@ -299,28 +313,34 @@ fn git_tracked_directories_are_skipped() {
 
 #[test]
 fn clean_agents_help_prints_only_clean_section() {
-    let hx = Hx::new();
+    let hx = Hx::new().unwrap();
     hx.command()
+        .unwrap()
         .args(["clean", "--agents-help"])
         .assert()
         .success()
         .stdout(predicate::str::starts_with("## hx clean"));
-    hx.command().arg("--agents-help").assert().success().stdout(
-        predicate::str::contains("# hx agent reference")
-            .and(predicate::str::contains("## hx clean")),
-    );
+    hx.command()
+        .unwrap()
+        .arg("--agents-help")
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("# hx agent reference")
+                .and(predicate::str::contains("## hx clean")),
+        );
 }
 
-fn json_of(command: &mut assert_cmd::Command) -> serde_json::Value {
+fn json_of(command: &mut assert_cmd::Command) -> Result<serde_json::Value> {
     let assert = command.assert().success().stderr("");
-    serde_json::from_slice(&assert.get_output().stdout).unwrap()
+    Ok(serde_json::from_slice(&assert.get_output().stdout)?)
 }
 
 #[test]
 fn json_lists_what_a_dry_run_would_delete() {
-    let hx = Hx::new();
-    let root = fixture();
-    let report = json_of(&mut hx.clean(root.path(), &["--dry-run", "--json"]));
+    let hx = Hx::new().unwrap();
+    let root = fixture().unwrap();
+    let report = json_of(&mut hx.clean(root.path(), &["--dry-run", "--json"]).unwrap()).unwrap();
     assert_eq!(report["schema_version"], 1);
     assert_eq!(report["dry_run"], true);
     let artifacts = report["artifacts"].as_array().unwrap();
@@ -347,9 +367,9 @@ fn json_lists_what_a_dry_run_would_delete() {
 
 #[test]
 fn json_reports_what_was_deleted() {
-    let hx = Hx::new();
-    let root = fixture();
-    let report = json_of(&mut hx.clean(root.path(), &["--yes", "--json"]));
+    let hx = Hx::new().unwrap();
+    let root = fixture().unwrap();
+    let report = json_of(&mut hx.clean(root.path(), &["--yes", "--json"]).unwrap()).unwrap();
     assert_eq!(report["dry_run"], false);
     let artifacts = report["artifacts"].as_array().unwrap();
     assert!(artifacts.iter().all(|a| a["status"] == "deleted"));
@@ -362,18 +382,19 @@ fn json_reports_what_was_deleted() {
 
 #[test]
 fn json_of_an_empty_tree_lists_nothing() {
-    let hx = Hx::new();
+    let hx = Hx::new().unwrap();
     let root = tempfile::tempdir().unwrap();
-    let report = json_of(&mut hx.clean(root.path(), &["--dry-run", "--json"]));
+    let report = json_of(&mut hx.clean(root.path(), &["--dry-run", "--json"]).unwrap()).unwrap();
     assert_eq!(report["artifacts"], serde_json::json!([]));
     assert_eq!(report["summary"]["found"], 0);
 }
 
 #[test]
 fn json_requires_mode_flag() {
-    let hx = Hx::new();
-    let root = fixture();
+    let hx = Hx::new().unwrap();
+    let root = fixture().unwrap();
     hx.clean(root.path(), &["--json"])
+        .unwrap()
         .assert()
         .code(2)
         .stderr(predicate::str::contains(
@@ -385,25 +406,25 @@ fn json_requires_mode_flag() {
 }
 
 #[cfg(unix)]
-fn with_read_only(dir: &Path, action: impl FnOnce()) -> bool {
+fn with_read_only(dir: &Path, action: impl FnOnce()) -> Result<bool> {
     use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o555)).unwrap();
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o555))?;
     let enforced = fs::write(dir.join("probe"), b"").is_err();
     if enforced {
         action();
     }
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
-    enforced
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o755))?;
+    Ok(enforced)
 }
 
 #[cfg(unix)]
 #[test]
 fn failed_deletion_is_reported_and_exits_1() {
-    let hx = Hx::new();
-    let root = fixture();
+    let hx = Hx::new().unwrap();
+    let root = fixture().unwrap();
     let r = root.path();
     let ran = with_read_only(&r.join("stale"), || {
-        let assert = hx.clean(r, &["--yes"]).assert().code(1);
+        let assert = hx.clean(r, &["--yes"]).unwrap().assert().code(1);
         let output = assert.get_output();
         let out = String::from_utf8_lossy(&output.stdout);
         let err = String::from_utf8_lossy(&output.stderr);
@@ -411,7 +432,8 @@ fn failed_deletion_is_reported_and_exits_1() {
         assert!(out.contains("; 1 failed."), "{out}");
         assert!(err.contains("error: cannot delete"), "{err}");
         assert!(err.contains("node_modules"), "{err}");
-    });
+    })
+    .unwrap();
     if !ran {
         eprintln!("permissions not enforced; skipping");
         return;
@@ -423,12 +445,13 @@ fn failed_deletion_is_reported_and_exits_1() {
 #[cfg(unix)]
 #[test]
 fn json_reports_a_failed_deletion() {
-    let hx = Hx::new();
-    let root = fixture();
+    let hx = Hx::new().unwrap();
+    let root = fixture().unwrap();
     let r = root.path();
     with_read_only(&r.join("stale"), || {
         let assert = hx
             .clean(r, &["--yes", "--json"])
+            .unwrap()
             .assert()
             .code(1)
             .stderr("");
@@ -444,5 +467,6 @@ fn json_reports_a_failed_deletion() {
             .expect("no failed entry");
         assert_eq!(failed["dir"], "node_modules");
         assert!(failed["error"].is_string(), "{failed}");
-    });
+    })
+    .unwrap();
 }

@@ -2,6 +2,7 @@
 //! fresh temporary directory, and its hash cache lives in another one: the
 //! command deletes permanently and caches in the home directory.
 
+use anyhow::{Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -14,24 +15,24 @@ struct Hx {
 }
 
 impl Hx {
-    fn new() -> Self {
-        Self {
-            config_home: tempfile::tempdir().unwrap(),
-            cache_home: tempfile::tempdir().unwrap(),
-        }
+    fn new() -> Result<Self> {
+        Ok(Self {
+            config_home: tempfile::tempdir()?,
+            cache_home: tempfile::tempdir()?,
+        })
     }
 
-    fn command(&self) -> assert_cmd::Command {
-        let mut command = assert_cmd::Command::cargo_bin("hx").unwrap();
+    fn command(&self) -> Result<assert_cmd::Command> {
+        let mut command = assert_cmd::Command::cargo_bin("hx")?;
         command
             .env("XDG_CONFIG_HOME", self.config_home.path())
             .env("XDG_CACHE_HOME", self.cache_home.path())
             .env_remove("HX_CONFIG");
-        command
+        Ok(command)
     }
 
-    fn dedup(&self, trees: &Trees, args: &[&str]) -> assert_cmd::Command {
-        let mut command = self.command();
+    fn dedup(&self, trees: &Trees, args: &[&str]) -> Result<assert_cmd::Command> {
+        let mut command = self.command()?;
         command
             .arg("dedup")
             .arg("--duplicates")
@@ -39,7 +40,7 @@ impl Hx {
             .arg("--originals")
             .arg(&trees.originals)
             .args(args);
-        command
+        Ok(command)
     }
 
     fn cache_file(&self) -> PathBuf {
@@ -53,32 +54,34 @@ struct Trees {
     originals: PathBuf,
 }
 
-fn trees() -> Trees {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(tmp.path()).unwrap();
+fn trees() -> Result<Trees> {
+    let tmp = tempfile::tempdir()?;
+    let root = fs::canonicalize(tmp.path())?;
     let (duplicates, originals) = (root.join("duplicates"), root.join("originals"));
-    write(&originals.join("2026/photo.jpg"), "photo bytes");
-    write(&originals.join("notes.txt"), "some notes");
-    write(&duplicates.join("import/IMG_0001.jpg"), "photo bytes");
-    write(&duplicates.join("notes copy.txt"), "some notes");
-    write(&duplicates.join("unique.txt"), "only here");
-    Trees {
+    write(&originals.join("2026/photo.jpg"), "photo bytes")?;
+    write(&originals.join("notes.txt"), "some notes")?;
+    write(&duplicates.join("import/IMG_0001.jpg"), "photo bytes")?;
+    write(&duplicates.join("notes copy.txt"), "some notes")?;
+    write(&duplicates.join("unique.txt"), "only here")?;
+    Ok(Trees {
         _temp_dir: tmp,
         duplicates,
         originals,
-    }
+    })
 }
 
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
+fn write(path: &Path, text: &str) -> Result<()> {
+    fs::create_dir_all(path.parent().context("the path has a parent")?)?;
+    fs::write(path, text)?;
+    Ok(())
 }
 
 #[test]
 fn dry_run_lists_and_changes_nothing() {
-    let hx = Hx::new();
-    let t = trees();
+    let hx = Hx::new().unwrap();
+    let t = trees().unwrap();
     hx.dedup(&t, &["--dry-run"])
+        .unwrap()
         .assert()
         .success()
         .stdout(predicate::str::contains("SIZE  DUPLICATE"))
@@ -94,9 +97,10 @@ fn dry_run_lists_and_changes_nothing() {
 
 #[test]
 fn yes_deletes_duplicates_and_emptied_directories() {
-    let hx = Hx::new();
-    let t = trees();
+    let hx = Hx::new().unwrap();
+    let t = trees().unwrap();
     hx.dedup(&t, &["--yes"])
+        .unwrap()
         .assert()
         .success()
         .stdout(predicate::str::contains(
@@ -116,9 +120,10 @@ fn yes_deletes_duplicates_and_emptied_directories() {
 #[cfg(unix)]
 #[test]
 fn symlink_mode_links_to_the_originals() {
-    let hx = Hx::new();
-    let t = trees();
+    let hx = Hx::new().unwrap();
+    let t = trees().unwrap();
     hx.dedup(&t, &["--mode", "symlink", "--yes"])
+        .unwrap()
         .assert()
         .success()
         .stdout(predicate::str::contains(
@@ -142,9 +147,10 @@ fn symlink_mode_links_to_the_originals() {
 #[test]
 fn hardlink_mode_shares_the_file_and_is_idempotent() {
     use std::os::unix::fs::MetadataExt;
-    let hx = Hx::new();
-    let t = trees();
+    let hx = Hx::new().unwrap();
+    let t = trees().unwrap();
     hx.dedup(&t, &["--mode", "hardlink", "--yes"])
+        .unwrap()
         .assert()
         .success()
         .stdout(predicate::str::contains(
@@ -154,6 +160,7 @@ fn hardlink_mode_shares_the_file_and_is_idempotent() {
     let original = fs::metadata(t.originals.join("notes.txt")).unwrap();
     assert_eq!(duplicate.ino(), original.ino());
     hx.dedup(&t, &["--mode", "hardlink", "--yes"])
+        .unwrap()
         .assert()
         .success()
         .stdout(predicate::str::contains("No duplicates found."))
@@ -164,9 +171,9 @@ fn hardlink_mode_shares_the_file_and_is_idempotent() {
 
 #[test]
 fn hashes_are_cached_in_the_cache_home() {
-    let hx = Hx::new();
-    let t = trees();
-    hx.dedup(&t, &["--dry-run"]).assert().success();
+    let hx = Hx::new().unwrap();
+    let t = trees().unwrap();
+    hx.dedup(&t, &["--dry-run"]).unwrap().assert().success();
     let text = fs::read_to_string(hx.cache_file()).unwrap();
     assert!(text.starts_with(r#"{"version":1,"#), "{text}");
     assert!(text.contains("notes copy.txt"), "{text}");
@@ -175,15 +182,17 @@ fn hashes_are_cached_in_the_cache_home() {
 
 #[test]
 fn a_broken_cache_is_a_warning() {
-    let hx = Hx::new();
-    let t = trees();
-    write(&hx.cache_file(), "garbage");
+    let hx = Hx::new().unwrap();
+    let t = trees().unwrap();
+    write(&hx.cache_file(), "garbage").unwrap();
     hx.dedup(&t, &["--dry-run"])
+        .unwrap()
         .assert()
         .success()
         .stderr(predicate::str::contains("warning: ignored the hash cache"))
         .stdout(predicate::str::contains("Found 2 duplicates"));
     hx.dedup(&t, &["--dry-run"])
+        .unwrap()
         .assert()
         .success()
         .stderr(predicate::str::is_empty());
@@ -191,11 +200,12 @@ fn a_broken_cache_is_a_warning() {
 
 #[test]
 fn unique_files_leave_nothing_to_do() {
-    let hx = Hx::new();
-    let t = trees();
+    let hx = Hx::new().unwrap();
+    let t = trees().unwrap();
     fs::remove_file(t.originals.join("notes.txt")).unwrap();
     fs::remove_file(t.originals.join("2026/photo.jpg")).unwrap();
     hx.dedup(&t, &["--yes"])
+        .unwrap()
         .assert()
         .success()
         .stdout("No duplicates found.\n");
@@ -203,9 +213,10 @@ fn unique_files_leave_nothing_to_do() {
 
 #[test]
 fn outside_a_terminal_a_mode_flag_is_required() {
-    let hx = Hx::new();
-    let t = trees();
+    let hx = Hx::new().unwrap();
+    let t = trees().unwrap();
     hx.dedup(&t, &[])
+        .unwrap()
         .assert()
         .code(2)
         .stderr(predicate::str::contains("not running in a terminal"));
@@ -214,9 +225,10 @@ fn outside_a_terminal_a_mode_flag_is_required() {
 
 #[test]
 fn outside_a_terminal_both_directories_are_required() {
-    let hx = Hx::new();
-    let t = trees();
+    let hx = Hx::new().unwrap();
+    let t = trees().unwrap();
     hx.command()
+        .unwrap()
         .args(["dedup", "--dry-run", "--originals"])
         .arg(&t.originals)
         .assert()
@@ -225,6 +237,7 @@ fn outside_a_terminal_both_directories_are_required() {
             "pass --duplicates <DIR> and --originals <DIR>",
         ));
     hx.command()
+        .unwrap()
         .args(["dedup", "--yes", "--duplicates"])
         .arg(&t.duplicates)
         .assert()
@@ -234,9 +247,10 @@ fn outside_a_terminal_both_directories_are_required() {
 
 #[test]
 fn overlapping_directories_are_refused() {
-    let hx = Hx::new();
-    let t = trees();
+    let hx = Hx::new().unwrap();
+    let t = trees().unwrap();
     hx.command()
+        .unwrap()
         .args(["dedup", "--yes", "--duplicates"])
         .arg(t.originals.join("2026"))
         .arg("--originals")
@@ -245,6 +259,7 @@ fn overlapping_directories_are_refused() {
         .code(2)
         .stderr(predicate::str::contains("overlap"));
     hx.command()
+        .unwrap()
         .args(["dedup", "--yes", "--duplicates"])
         .arg(&t.duplicates)
         .arg("--originals")
@@ -257,9 +272,10 @@ fn overlapping_directories_are_refused() {
 
 #[test]
 fn a_missing_directory_is_a_runtime_error() {
-    let hx = Hx::new();
-    let t = trees();
+    let hx = Hx::new().unwrap();
+    let t = trees().unwrap();
     hx.command()
+        .unwrap()
         .args(["dedup", "--dry-run", "--duplicates"])
         .arg(t.duplicates.join("missing"))
         .arg("--originals")
@@ -271,9 +287,10 @@ fn a_missing_directory_is_a_runtime_error() {
 
 #[test]
 fn unknown_mode_is_a_usage_error() {
-    let hx = Hx::new();
-    let t = trees();
+    let hx = Hx::new().unwrap();
+    let t = trees().unwrap();
     hx.dedup(&t, &["--mode", "copy", "--dry-run"])
+        .unwrap()
         .assert()
         .code(2)
         .stderr(predicate::str::contains(
@@ -283,15 +300,17 @@ fn unknown_mode_is_a_usage_error() {
 
 #[test]
 fn min_size_and_hidden_change_what_is_compared() {
-    let hx = Hx::new();
-    let t = trees();
-    write(&t.originals.join(".config/x"), "hidden twin");
-    write(&t.duplicates.join(".config/x"), "hidden twin");
+    let hx = Hx::new().unwrap();
+    let t = trees().unwrap();
+    write(&t.originals.join(".config/x"), "hidden twin").unwrap();
+    write(&t.duplicates.join(".config/x"), "hidden twin").unwrap();
     hx.dedup(&t, &["--dry-run", "--min-size", "11"])
+        .unwrap()
         .assert()
         .success()
         .stdout(predicate::str::contains("Found 1 duplicate (11 B)."));
     hx.dedup(&t, &["--dry-run", "--hidden"])
+        .unwrap()
         .assert()
         .success()
         .stdout(predicate::str::contains("Found 3 duplicates"));
@@ -303,9 +322,13 @@ fn json(output: &[u8]) -> serde_json::Value {
 
 #[test]
 fn json_lists_what_a_dry_run_would_delete() {
-    let hx = Hx::new();
-    let t = trees();
-    let output = hx.dedup(&t, &["--dry-run", "--json"]).output().unwrap();
+    let hx = Hx::new().unwrap();
+    let t = trees().unwrap();
+    let output = hx
+        .dedup(&t, &["--dry-run", "--json"])
+        .unwrap()
+        .output()
+        .unwrap();
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
     let report = json(&output.stdout);
@@ -336,11 +359,15 @@ fn json_lists_what_a_dry_run_would_delete() {
 
 #[test]
 fn json_reports_what_was_done() {
-    let hx = Hx::new();
-    let t = trees();
-    hx.dedup(&t, &["--dry-run", "--json"]).assert().success();
+    let hx = Hx::new().unwrap();
+    let t = trees().unwrap();
+    hx.dedup(&t, &["--dry-run", "--json"])
+        .unwrap()
+        .assert()
+        .success();
     let output = hx
         .dedup(&t, &["--yes", "--json", "--mode", "hardlink"])
+        .unwrap()
         .output()
         .unwrap();
     assert!(output.status.success());
@@ -354,15 +381,17 @@ fn json_reports_what_was_done() {
 
 #[test]
 fn json_needs_a_mode_flag_and_both_directories() {
-    let hx = Hx::new();
-    let t = trees();
+    let hx = Hx::new().unwrap();
+    let t = trees().unwrap();
     hx.dedup(&t, &["--json"])
+        .unwrap()
         .assert()
         .code(2)
         .stderr(predicate::str::contains(
             "--json requires --dry-run or --yes",
         ));
     hx.command()
+        .unwrap()
         .args(["dedup", "--json", "--dry-run"])
         .assert()
         .code(2)
@@ -371,8 +400,9 @@ fn json_needs_a_mode_flag_and_both_directories() {
 
 #[test]
 fn agents_help_prints_only_the_dedup_section() {
-    let hx = Hx::new();
+    let hx = Hx::new().unwrap();
     hx.command()
+        .unwrap()
         .args(["dedup", "--agents-help"])
         .assert()
         .success()
