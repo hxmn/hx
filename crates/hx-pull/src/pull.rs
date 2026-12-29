@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 
 use rayon::prelude::*;
 
-use crate::git::{self, run_git};
+use crate::git::{self, GitError, run_git};
 use crate::model::{Outcome, PullStep, Repository, SkipReason};
 
 /// How many repositories are worked on at once.
@@ -19,11 +19,14 @@ pub struct PullOptions {
     pub fetch_only: bool,
 }
 
+/// Why no repository was pulled.
 #[derive(Debug, thiserror::Error)]
 pub enum PullError {
-    #[error("cannot run git: {0}")]
-    Git(std::io::Error),
-    #[error("cannot start threads: {0}")]
+    /// Git is missing or cannot be started.
+    #[error("cannot run git")]
+    Git(#[source] std::io::Error),
+    /// The system gave no threads.
+    #[error("cannot start threads")]
     Threads(#[from] rayon::ThreadPoolBuildError),
 }
 
@@ -75,9 +78,18 @@ pub fn pull_all(
     }))
 }
 
+struct StepError {
+    step: PullStep,
+    source: GitError,
+}
+
+fn failed_at(step: PullStep) -> impl Fn(GitError) -> StepError {
+    move |source| StepError { step, source }
+}
+
 fn pull(
     path: &Path,
-    kind: &Result<git::RepositoryKind, String>,
+    kind: &Result<git::RepositoryKind, GitError>,
     options: PullOptions,
 ) -> Repository {
     let mut repo = Repository {
@@ -87,14 +99,16 @@ fn pull(
         outcome: Outcome::UpToDate { ahead: 0 },
     };
     repo.outcome = match kind {
-        Err(message) => Outcome::Failed {
+        Err(err) => Outcome::Failed {
             step: PullStep::Read,
-            message: message.clone(),
+            message: err.to_string(),
         },
         Ok(kind) if kind.submodule => Outcome::Skipped(SkipReason::Submodule),
         Ok(kind) if kind.bare => Outcome::Skipped(SkipReason::Bare),
-        Ok(_) => fetch_and_forward(&mut repo, options)
-            .unwrap_or_else(|(step, message)| Outcome::Failed { step, message }),
+        Ok(_) => fetch_and_forward(&mut repo, options).unwrap_or_else(|err| Outcome::Failed {
+            step: err.step,
+            message: err.source.to_string(),
+        }),
     };
     repo
 }
@@ -102,14 +116,14 @@ fn pull(
 fn fetch_and_forward(
     repository: &mut Repository,
     options: PullOptions,
-) -> Result<Outcome, (PullStep, String)> {
+) -> Result<Outcome, StepError> {
     let path = repository.path.clone();
-    let remotes = run_git(&path, &["remote"]).map_err(|message| (PullStep::Read, message))?;
+    let remotes = run_git(&path, &["remote"]).map_err(failed_at(PullStep::Read))?;
     if !remotes.is_empty() {
-        run_git(&path, &["fetch", "--quiet"]).map_err(|message| (PullStep::Fetch, message))?;
+        run_git(&path, &["fetch", "--quiet"]).map_err(failed_at(PullStep::Fetch))?;
     }
 
-    let status = git::read_branch_status(&path).map_err(|message| (PullStep::Read, message))?;
+    let status = git::read_branch_status(&path).map_err(failed_at(PullStep::Read))?;
     repository.branch = status.branch;
     repository.upstream = status.upstream;
     let skipped = |reason| Ok(Outcome::Skipped(reason));
@@ -141,7 +155,7 @@ fn fetch_and_forward(
                     "@{upstream}",
                 ],
             )
-            .map_err(|message| (PullStep::FastForward, message))?;
+            .map_err(failed_at(PullStep::FastForward))?;
             Ok(Outcome::Updated { commits })
         }
         Some((ahead, behind)) => Ok(Outcome::Diverged { ahead, behind }),

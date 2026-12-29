@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
+use anyhow::Context;
 use hx_pull::{PullOptions, ScanOptions, Warning, pull_all, scan};
 
 use super::{canonicalize, default_excludes};
@@ -24,7 +25,7 @@ pub use report::DOCUMENTED_NAMES as REPORT_NAMES;
 pub fn run(args: &PullArgs) -> anyhow::Result<ExitCode> {
     let show_progress = !args.json && io::stderr().is_terminal();
     let roots = if args.paths.is_empty() {
-        vec![std::env::current_dir()?]
+        vec![std::env::current_dir().context("cannot find the current directory")?]
     } else {
         args.paths.clone()
     };
@@ -66,7 +67,10 @@ pub fn run(args: &PullArgs) -> anyhow::Result<ExitCode> {
     let failed = summary.failed > 0 || (summary.diverged > 0 && !args.fetch_only);
     if args.json {
         let report = Report::new(args.fetch_only, &found, &repos, summary);
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).context("cannot write the report")?
+        );
     } else {
         let current_dir = std::env::current_dir().ok().and_then(canonicalize);
         let home = std::env::var_os("HOME")

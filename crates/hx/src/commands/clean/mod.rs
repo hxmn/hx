@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::SystemTime;
 
+use anyhow::Context;
 use hx_clean::{
     Artifact, GitCheck, RuleSet, ScanOptions, SkipReason, Skipped, Warning, check_git, measure,
     retain_older_than, scan,
@@ -19,7 +20,7 @@ use crate::config::Config;
 use crate::ui::mode::{RunMode, is_interactive, resolve_run_mode};
 use crate::ui::progress::start_spinner;
 use crate::ui::prompt::{self, Selection, TerminalPrompter, Wording};
-use crate::ui::text::{RenderContext, plural};
+use crate::ui::text::{RenderContext, error_chain, plural};
 use report::{Outcome, Report, ReportInput};
 
 const WORDING: Wording = Wording {
@@ -37,7 +38,7 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
 
     let rules = RuleSet::from_config(&config.clean)?;
     let roots = if args.paths.is_empty() {
-        vec![std::env::current_dir()?]
+        vec![std::env::current_dir().context("cannot find the current directory")?]
     } else {
         args.paths.clone()
     };
@@ -101,7 +102,7 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
         RunMode::DryRun => Vec::new(),
         RunMode::DeleteAll => (0..artifacts.len()).collect(),
         RunMode::Interactive => {
-            io::stdout().flush()?;
+            io::stdout().flush().context("cannot write to stdout")?;
             let sizes: Vec<u64> = artifacts.iter().map(|a| a.size_bytes).collect();
             let mut prompter = TerminalPrompter { wording: WORDING };
             match prompt::select_rows(&mut prompter, &sizes, &table.rows)? {
@@ -128,12 +129,13 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
         outcomes[index] = match hx_clean::delete(artifact) {
             Ok(()) => Outcome::Deleted,
             Err(err) => {
+                let reason = error_chain(&err);
                 if human {
                     progress.suspend(|| {
-                        eprintln!("error: cannot delete {}: {err}", cx.path(&artifact.path));
+                        eprintln!("error: cannot delete {}: {reason}", cx.path(&artifact.path));
                     });
                 }
-                Outcome::Failed(err.to_string())
+                Outcome::Failed(reason)
             }
         };
     }
@@ -160,7 +162,10 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
             );
         }
     } else {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).context("cannot write the report")?
+        );
     }
     Ok(if report.summary.failed == 0 {
         ExitCode::SUCCESS

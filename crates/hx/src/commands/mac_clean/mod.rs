@@ -19,7 +19,7 @@ use crate::config::Config;
 use crate::ui::mode::{RunMode, is_interactive, resolve_run_mode};
 use crate::ui::progress::start_spinner;
 use crate::ui::prompt::{self, Selection, TerminalPrompter, Wording};
-use crate::ui::text::{RenderContext, plural};
+use crate::ui::text::{RenderContext, error_chain, plural};
 use dirs::{DirInputs, MacCleanDirs};
 use report::{Outcome, Report, ReportInput};
 
@@ -106,7 +106,7 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
         RunMode::DryRun => Vec::new(),
         RunMode::DeleteAll => (0..items.len()).collect(),
         RunMode::Interactive => {
-            io::stdout().flush()?;
+            io::stdout().flush().context("cannot write to stdout")?;
             let sizes: Vec<u64> = items.iter().map(|item| item.size_bytes).collect();
             let mut prompter = TerminalPrompter { wording: WORDING };
             match prompt::select_rows(&mut prompter, &sizes, &table.rows)? {
@@ -133,12 +133,13 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
         outcomes[index] = match hx_mac_clean::delete(&home, &item.path) {
             Ok(()) => Outcome::Deleted,
             Err(err) => {
+                let reason = error_chain(&err);
                 if human {
                     progress.suspend(|| {
-                        eprintln!("error: cannot delete {}: {err}", cx.path(&item.path));
+                        eprintln!("error: cannot delete {}: {reason}", cx.path(&item.path));
                     });
                 }
-                Outcome::Failed(err.to_string())
+                Outcome::Failed(reason)
             }
         };
     }
@@ -159,7 +160,10 @@ pub fn run(args: &MacCleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     });
     let summary = &report.summary;
     if !human {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).context("cannot write the report")?
+        );
     } else if mode == RunMode::DryRun {
         println!("Dry run: nothing deleted.");
     } else {

@@ -9,21 +9,38 @@ use std::path::{Path, PathBuf};
 use crate::hash::has_same_content;
 use crate::model::{Match, Mode, device_and_inode};
 
-/// Why a duplicate was left as it was. A message holds the cause.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+/// Why a duplicate was left as it was.
+#[derive(Debug, thiserror::Error)]
 pub enum ApplyError {
+    /// The path is not inside the duplicates directory.
     #[error("not below the duplicates directory")]
     OutsideRoot,
+    /// The duplicate was replaced by something else since the scan.
     #[error("no longer a regular file")]
     NotAFile,
+    /// The original was replaced by something else since the scan.
     #[error("the original {} is no longer a regular file", .0.display())]
     OriginalNotAFile(PathBuf),
+    /// Both paths lead to one file, so there is no copy to remove.
     #[error("already the same file as the original")]
     SameFile,
+    /// One of the files was changed since the scan.
     #[error("content differs from the original {}", .0.display())]
     Changed(PathBuf),
-    #[error("{0}")]
-    Io(String),
+    /// The original is gone or cannot be examined.
+    #[error("cannot read the original {}", path.display())]
+    Original {
+        /// The original.
+        path: PathBuf,
+        /// What the system reported.
+        source: io::Error,
+    },
+    /// The link could not be created.
+    #[error("cannot create the link")]
+    Link(#[source] io::Error),
+    /// The files could not be read, or the duplicate could not be changed.
+    #[error(transparent)]
+    Io(#[from] io::Error),
 }
 
 /// Checks `found` again and then deletes or replaces the duplicate. Nothing
@@ -34,12 +51,14 @@ pub fn apply(mode: Mode, root: &Path, found: &Match) -> Result<(), ApplyError> {
     if duplicate == root || !duplicate.starts_with(root) {
         return Err(ApplyError::OutsideRoot);
     }
-    let duplicate_meta = fs::symlink_metadata(duplicate).map_err(io_error)?;
+    let duplicate_meta = fs::symlink_metadata(duplicate)?;
     if !duplicate_meta.is_file() {
         return Err(ApplyError::NotAFile);
     }
-    let original_meta = fs::symlink_metadata(original)
-        .map_err(|err| ApplyError::Io(format!("original {}: {err}", original.display())))?;
+    let original_meta = fs::symlink_metadata(original).map_err(|source| ApplyError::Original {
+        path: original.clone(),
+        source,
+    })?;
     if !original_meta.is_file() {
         return Err(ApplyError::OriginalNotAFile(original.clone()));
     }
@@ -50,11 +69,11 @@ pub fn apply(mode: Mode, root: &Path, found: &Match) -> Result<(), ApplyError> {
     if duplicate_id.1 != 0 && duplicate_id == original_id {
         return Err(ApplyError::SameFile);
     }
-    if !has_same_content(duplicate, original).map_err(io_error)? {
+    if !has_same_content(duplicate, original)? {
         return Err(ApplyError::Changed(original.clone()));
     }
     match mode {
-        Mode::Delete => fs::remove_file(duplicate).map_err(io_error),
+        Mode::Delete => fs::remove_file(duplicate).map_err(ApplyError::Io),
         Mode::Symlink => replace(duplicate, |tmp| symlink(original, tmp)),
         Mode::Hardlink => replace(duplicate, |tmp| fs::hard_link(original, tmp)),
     }
@@ -63,10 +82,10 @@ pub fn apply(mode: Mode, root: &Path, found: &Match) -> Result<(), ApplyError> {
 // The path of the duplicate never goes missing: docs/adrs/ADR-0008-dedup-matching-cache-and-replacement.md
 fn replace(path: &Path, create: impl FnOnce(&Path) -> io::Result<()>) -> Result<(), ApplyError> {
     let tmp = temporary_path(path).ok_or(ApplyError::NotAFile)?;
-    create(&tmp).map_err(|err| ApplyError::Io(format!("cannot create the link: {err}")))?;
+    create(&tmp).map_err(ApplyError::Link)?;
     fs::rename(&tmp, path).map_err(|err| {
         let _ = fs::remove_file(&tmp);
-        io_error(err)
+        ApplyError::Io(err)
     })
 }
 
@@ -90,10 +109,6 @@ fn symlink(_target: &Path, _link: &Path) -> io::Result<()> {
         io::ErrorKind::Unsupported,
         "symlinks are not supported on this system",
     ))
-}
-
-fn io_error(error: io::Error) -> ApplyError {
-    ApplyError::Io(error.to_string())
 }
 
 /// Removes the directories below `root` that deleting `deleted` left empty,
@@ -181,10 +196,10 @@ mod tests {
         let duplicate = device_and_inode(&fs::metadata(&m.duplicate).unwrap());
         let original = device_and_inode(&fs::metadata(&m.original).unwrap());
         assert_eq!(duplicate, original);
-        assert_eq!(
+        assert!(matches!(
             apply(Mode::Delete, &t.duplicates, &m),
             Err(ApplyError::SameFile)
-        );
+        ));
         assert!(m.duplicate.exists());
     }
 
@@ -194,9 +209,8 @@ mod tests {
             let t = trees();
             let m = pair(&t, "a", "same");
             fs::write(&m.duplicate, "diff").unwrap();
-            assert_eq!(
-                apply(mode, &t.duplicates, &m),
-                Err(ApplyError::Changed(m.original.clone()))
+            assert!(
+                matches!(apply(mode, &t.duplicates, &m), Err(ApplyError::Changed(path)) if path == m.original)
             );
             assert_eq!(fs::read_to_string(&m.duplicate).unwrap(), "diff");
         }
@@ -206,15 +220,15 @@ mod tests {
     fn paths_outside_the_root_are_refused() {
         let t = trees();
         let mut m = pair(&t, "a", "same");
-        assert_eq!(
+        assert!(matches!(
             apply(Mode::Delete, &t.originals, &m),
             Err(ApplyError::OutsideRoot)
-        );
+        ));
         m.duplicate = t.duplicates.clone();
-        assert_eq!(
+        assert!(matches!(
             apply(Mode::Delete, &t.duplicates, &m),
             Err(ApplyError::OutsideRoot)
-        );
+        ));
     }
 
     #[test]
@@ -224,7 +238,7 @@ mod tests {
         fs::remove_file(&m.original).unwrap();
         assert!(matches!(
             apply(Mode::Delete, &t.duplicates, &m),
-            Err(ApplyError::Io(message)) if message.starts_with("original ")
+            Err(ApplyError::Original { path, .. }) if path == m.original
         ));
         assert!(m.duplicate.exists());
         fs::remove_file(&m.duplicate).unwrap();
@@ -243,18 +257,18 @@ mod tests {
         fs::write(&target, "same").unwrap();
         fs::remove_file(&m.duplicate).unwrap();
         std::os::unix::fs::symlink(&target, &m.duplicate).unwrap();
-        assert_eq!(
+        assert!(matches!(
             apply(Mode::Delete, &t.duplicates, &m),
             Err(ApplyError::NotAFile)
-        );
+        ));
         fs::remove_file(&m.original).unwrap();
         std::os::unix::fs::symlink(&target, &m.original).unwrap();
         fs::remove_file(&m.duplicate).unwrap();
         fs::write(&m.duplicate, "same").unwrap();
-        assert_eq!(
+        assert!(matches!(
             apply(Mode::Delete, &t.duplicates, &m),
-            Err(ApplyError::OriginalNotAFile(m.original.clone()))
-        );
+            Err(ApplyError::OriginalNotAFile(path)) if path == m.original
+        ));
         assert!(target.exists());
     }
 
@@ -264,9 +278,7 @@ mod tests {
         let m = pair(&t, "a", "same");
         fs::write(t.duplicates.join(".a.hx-dedup-tmp"), "someone's").unwrap();
         let err = apply(Mode::Hardlink, &t.duplicates, &m).unwrap_err();
-        assert!(
-            matches!(err, ApplyError::Io(ref message) if message.starts_with("cannot create the link"))
-        );
+        assert!(matches!(err, ApplyError::Link(_)), "{err:?}");
         assert_eq!(fs::read_to_string(&m.duplicate).unwrap(), "same");
         assert_eq!(
             fs::read_to_string(t.duplicates.join(".a.hx-dedup-tmp")).unwrap(),

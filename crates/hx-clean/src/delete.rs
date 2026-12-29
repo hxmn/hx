@@ -5,25 +5,26 @@ use std::path::PathBuf;
 
 use crate::model::Artifact;
 
+/// Why a directory was not deleted, or not completely.
 #[derive(Debug, thiserror::Error)]
 pub enum DeleteError {
+    /// The artifact was replaced by a file or a symlink since the scan.
     #[error("{} is no longer a directory", .0.display())]
     NotADirectory(PathBuf),
-    #[error("{source}")]
-    Io {
-        #[source]
-        source: std::io::Error,
-    },
+    /// The directory cannot be examined or removed.
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
 }
 
 /// Removes the artifact directory recursively, after checking once more that
 /// it is a real directory and not a symlink.
 pub fn delete(artifact: &Artifact) -> Result<(), DeleteError> {
-    let meta = fs::symlink_metadata(&artifact.path).map_err(|source| DeleteError::Io { source })?;
+    let meta = fs::symlink_metadata(&artifact.path)?;
     if !meta.is_dir() {
         return Err(DeleteError::NotADirectory(artifact.path.clone()));
     }
-    fs::remove_dir_all(&artifact.path).map_err(|source| DeleteError::Io { source })
+    fs::remove_dir_all(&artifact.path)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -59,7 +60,7 @@ mod tests {
     fn missing_path_is_error() {
         let tmp = tempfile::tempdir().unwrap();
         let err = delete(&artifact(&tmp.path().join("gone"))).unwrap_err();
-        assert!(matches!(err, DeleteError::Io { .. }), "{err:?}");
+        assert!(matches!(err, DeleteError::Io(_)), "{err:?}");
     }
 
     #[cfg(unix)]

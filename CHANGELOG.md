@@ -32,6 +32,10 @@ All notable changes to hx are documented in this file. The format follows
   `--dry-run` prints the packet filter rules, routes and DNS changes.
 - `make install` also installs completions for bash, zsh and fish.
 
+### Fixed
+
+- An error of the operating system is printed once, not twice.
+
 ## [0.4.0] - 2026-12-01
 
 ### Added

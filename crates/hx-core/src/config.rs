@@ -6,12 +6,25 @@ use std::{env, fs, io};
 
 use serde::de::DeserializeOwned;
 
+/// Why the config file could not be used.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    #[error("cannot read config file {}: {source}", path.display())]
-    Read { path: PathBuf, source: io::Error },
-    #[error("invalid config file {}:\n{message}", path.display())]
-    Parse { path: PathBuf, message: String },
+    /// The file is missing or cannot be read.
+    #[error("cannot read config file {}", path.display())]
+    Read {
+        /// The config file.
+        path: PathBuf,
+        /// What the system reported.
+        source: io::Error,
+    },
+    /// The file is not valid TOML, or has unknown or wrong settings.
+    #[error("invalid config file {}", path.display())]
+    Parse {
+        /// The config file.
+        path: PathBuf,
+        /// Where and what the mistake is.
+        source: toml::de::Error,
+    },
 }
 
 /// The default config location: `$XDG_CONFIG_HOME/hx/config.toml` when that
@@ -48,10 +61,7 @@ pub fn load<T: DeserializeOwned + Default>(explicit: Option<&Path>) -> Result<T,
         }
         Err(source) => return Err(ConfigError::Read { path, source }),
     };
-    toml::from_str(&text).map_err(|err| ConfigError::Parse {
-        path,
-        message: err.to_string(),
-    })
+    toml::from_str(&text).map_err(|source| ConfigError::Parse { path, source })
 }
 
 #[cfg(test)]

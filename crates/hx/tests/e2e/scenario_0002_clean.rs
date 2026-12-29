@@ -189,7 +189,8 @@ fn missing_root_fails() {
         .unwrap()
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("cannot scan"));
+        .stderr(predicate::str::contains("cannot scan"))
+        .stderr(predicate::str::contains("(os error").count(1));
 }
 
 #[test]
@@ -278,7 +279,8 @@ fn invalid_config_fails() {
     command
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("invalid config file"));
+        .stderr(predicate::str::contains("invalid config file"))
+        .stderr(predicate::str::contains("unknown field `colour`").count(1));
 }
 
 #[test]

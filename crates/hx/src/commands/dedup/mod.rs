@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
 
+use anyhow::Context;
 use hx_dedup::{
     CACHE_FILE_NAME, FindOptions, Found, HashCache, Mode, Progress, apply, find_matches,
     remove_emptied_dirs,
@@ -20,7 +21,7 @@ use crate::cli::{DedupArgs, usage_error};
 use crate::ui::mode::{self, is_interactive, resolve_run_mode};
 use crate::ui::progress::start_spinner;
 use crate::ui::prompt::{self, Selection, TerminalPrompter};
-use crate::ui::text::{RenderContext, plural};
+use crate::ui::text::{RenderContext, error_chain, plural};
 use ask::{AskDir, DedupDirs, TerminalAsker};
 use report::{Outcome, Report, ReportInput, Summary};
 
@@ -64,7 +65,10 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
         Some(path) => {
             let (cache, problem) = HashCache::load(path.clone());
             if let Some(problem) = problem {
-                notes.push(format!("warning: ignored the hash cache: {problem}"));
+                notes.push(format!(
+                    "warning: ignored the hash cache: {}",
+                    error_chain(&problem)
+                ));
             }
             cache
         }
@@ -85,8 +89,11 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
     });
     progress.finish_and_clear();
     let saved = cache.save();
-    if let Some(err) = found.cache_error.clone().or(saved.err()) {
-        notes.push(format!("warning: could not save the hash cache: {err}"));
+    if let Some(err) = found.cache_error.as_ref().or(saved.as_ref().err()) {
+        notes.push(format!(
+            "warning: could not save the hash cache: {}",
+            error_chain(err)
+        ));
     }
     notes.splice(0..0, scan_notes(&found));
 
@@ -118,7 +125,7 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
         mode::RunMode::DryRun => Vec::new(),
         mode::RunMode::DeleteAll => (0..matches.len()).collect(),
         mode::RunMode::Interactive => {
-            io::stdout().flush()?;
+            io::stdout().flush().context("cannot write to stdout")?;
             let sizes: Vec<u64> = matches.iter().map(|m| m.size_bytes).collect();
             let mut prompter = TerminalPrompter {
                 wording: render::wording(action),
@@ -153,10 +160,11 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
                 Outcome::Done
             }
             Err(err) => {
+                let reason = error_chain(&err);
                 if human {
-                    progress.suspend(|| eprintln!("error: cannot {verb} {shown}: {err}"));
+                    progress.suspend(|| eprintln!("error: cannot {verb} {shown}: {reason}"));
                 }
-                Outcome::Failed(err.to_string())
+                Outcome::Failed(reason)
             }
         };
     }
@@ -175,7 +183,10 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
             outcomes: &outcomes,
             removed_dirs,
         });
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).context("cannot write the report")?
+        );
     } else if run_mode == mode::RunMode::DryRun {
         println!("Dry run: nothing changed.");
     } else {

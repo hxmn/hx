@@ -16,12 +16,41 @@ pub const CACHE_FILE_NAME: &str = "dedup-hashes.json";
 
 const VERSION: u32 = 1;
 
-/// The cache could not be read or written. The message holds the cause.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{}: {message}", path.display())]
-pub struct CacheError {
-    pub path: PathBuf,
-    pub message: String,
+/// Why the cache could not be read or written.
+#[derive(Debug, thiserror::Error)]
+pub enum CacheError {
+    /// The file exists but cannot be read.
+    #[error("cannot read {}", path.display())]
+    Read {
+        /// The cache file.
+        path: PathBuf,
+        /// What the system reported.
+        source: io::Error,
+    },
+    /// The file is not in the cache's format.
+    #[error("{} is not a valid cache file", path.display())]
+    Parse {
+        /// The cache file.
+        path: PathBuf,
+        /// Where and what the mistake is.
+        source: serde_json::Error,
+    },
+    /// Another version of hx wrote the file.
+    #[error("{} has the unknown cache version {version}", path.display())]
+    UnknownVersion {
+        /// The cache file.
+        path: PathBuf,
+        /// The format version it names.
+        version: u32,
+    },
+    /// The file could not be saved.
+    #[error("cannot write {}", path.display())]
+    Write {
+        /// The cache file.
+        path: PathBuf,
+        /// What the system reported.
+        source: io::Error,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,26 +103,13 @@ impl HashCache {
     /// that cannot be read or understood also gives an empty cache, which
     /// replaces it on save, and the error says why.
     pub fn load(path: PathBuf) -> (Self, Option<CacheError>) {
-        let error = |message: String| CacheError {
-            path: path.clone(),
-            message,
+        let (files, problem) = match read_files(&path) {
+            Ok(files) => (files, None),
+            Err(problem) => (BTreeMap::new(), Some(problem)),
         };
-        let problem = match fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice::<CacheFile>(&bytes) {
-                Ok(stored) if stored.version == VERSION => {
-                    let mut cache = Self::with_path(Some(path));
-                    cache.files = stored.files;
-                    return (cache, None);
-                }
-                Ok(stored) => error(format!("unknown cache version {}", stored.version)),
-                Err(err) => error(format!("not a valid cache file: {err}")),
-            },
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                return (Self::with_path(Some(path)), None);
-            }
-            Err(err) => error(err.to_string()),
-        };
-        (Self::with_path(Some(path)), Some(problem))
+        let mut cache = Self::with_path(Some(path));
+        cache.files = files;
+        (cache, problem)
     }
 
     /// Where the cache is saved; `None` when it is not.
@@ -169,9 +185,9 @@ impl HashCache {
         if !self.dirty {
             return Ok(());
         }
-        let error = |err: io::Error| CacheError {
+        let error = |source: io::Error| CacheError::Write {
             path: path.clone(),
-            message: err.to_string(),
+            source,
         };
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(error)?;
@@ -196,6 +212,30 @@ impl HashCache {
         self.last_save = Instant::now();
         Ok(())
     }
+}
+
+fn read_files(path: &Path) -> Result<BTreeMap<String, CachedHash>, CacheError> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(source) => {
+            return Err(CacheError::Read {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
+    let stored: CacheFile = serde_json::from_slice(&bytes).map_err(|source| CacheError::Parse {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if stored.version != VERSION {
+        return Err(CacheError::UnknownVersion {
+            path: path.to_path_buf(),
+            version: stored.version,
+        });
+    }
+    Ok(stored.files)
 }
 
 #[cfg(test)]
@@ -294,14 +334,16 @@ mod tests {
         fs::write(&path, "not json").unwrap();
         let (cache, problem) = HashCache::load(path.clone());
         assert!(cache.is_empty());
-        let problem = problem.unwrap();
         assert!(
-            problem.message.starts_with("not a valid cache file"),
-            "{problem}"
+            matches!(problem, Some(CacheError::Parse { .. })),
+            "{problem:?}"
         );
         fs::write(&path, r#"{"version":2,"files":{}}"#).unwrap();
         let (mut cache, problem) = HashCache::load(path.clone());
-        assert_eq!(problem.unwrap().message, "unknown cache version 2");
+        assert!(
+            matches!(problem, Some(CacheError::UnknownVersion { version: 2, .. })),
+            "{problem:?}"
+        );
         cache.insert(&scanned_file("/o/a", 1, 1, 1), blake3::hash(b"a"));
         cache.save().unwrap();
         assert!(HashCache::load(path).1.is_none());

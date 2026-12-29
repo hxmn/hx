@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use anyhow::Context;
+
 /// One answer to a directory question.
 #[derive(Debug, PartialEq, Eq)]
 pub enum DirAnswer {
@@ -102,7 +104,7 @@ impl AskDir for TerminalAsker {
             Ok(text) => Ok(DirAnswer::Dir(expand_home(&text, self.home.as_deref()))),
             Err(inquire::InquireError::OperationCanceled) => Ok(DirAnswer::Cancelled),
             Err(inquire::InquireError::OperationInterrupted) => Ok(DirAnswer::Interrupted),
-            Err(err) => Err(err.into()),
+            Err(err) => Err(err).context("cannot ask for a directory"),
         }
     }
 }

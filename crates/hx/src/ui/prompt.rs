@@ -6,6 +6,7 @@
 
 use std::io::{self, BufRead, Write};
 
+use anyhow::Context;
 use hx_core::human::format_size;
 
 use super::text::plural;
@@ -130,7 +131,8 @@ impl TerminalPrompter {
 impl Prompter for TerminalPrompter {
     fn confirm_all(&mut self, count: usize, bytes: u64) -> anyhow::Result<AllChoice> {
         let question = self.wording.all_question(count, bytes);
-        Ok(parse_all_choice(&Self::ask_line(&question)?))
+        let answer = Self::ask_line(&question).context("cannot ask for confirmation")?;
+        Ok(parse_all_choice(&answer))
     }
 
     fn pick(&mut self, rows: &[String]) -> anyhow::Result<Picked> {
@@ -144,13 +146,14 @@ impl Prompter for TerminalPrompter {
             )),
             Err(inquire::InquireError::OperationCanceled) => Ok(Picked::Cancelled),
             Err(inquire::InquireError::OperationInterrupted) => Ok(Picked::Interrupted),
-            Err(err) => Err(err.into()),
+            Err(err) => Err(err).context("cannot show the checklist"),
         }
     }
 
     fn confirm_selected(&mut self, count: usize, bytes: u64) -> anyhow::Result<bool> {
         let question = self.wording.selected_question(count, bytes);
-        Ok(parse_yes(&Self::ask_line(&question)?))
+        let answer = Self::ask_line(&question).context("cannot ask for confirmation")?;
+        Ok(parse_yes(&answer))
     }
 }
 

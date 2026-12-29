@@ -23,15 +23,23 @@ pub struct Scan {
     pub warnings: Vec<Warning>,
 }
 
+/// Why nothing was scanned.
 #[derive(Debug, thiserror::Error)]
 pub enum ScanError {
-    #[error("cannot scan {}: {source}", path.display())]
+    /// The root is missing or cannot be examined.
+    #[error("cannot scan {}", path.display())]
     InvalidRoot {
+        /// The root as it was given.
         path: PathBuf,
+        /// What the system reported.
         source: std::io::Error,
     },
+    /// The root is not a directory.
     #[error("cannot scan {}: not a directory", path.display())]
-    NotADirectory { path: PathBuf },
+    NotADirectory {
+        /// The root as it was given.
+        path: PathBuf,
+    },
 }
 
 const NEVER_ENTER: &[&str] = &["node_modules", "site-packages"];

@@ -160,5 +160,6 @@ fn nothing_found_is_a_success() {
         .unwrap()
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("cannot scan missing"));
+        .stderr(predicate::str::contains("cannot scan missing"))
+        .stderr(predicate::str::contains("(os error").count(1));
 }

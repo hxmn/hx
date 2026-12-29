@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 
 // Set when hx runs from a git hook or alias: docs/specs/SPEC-0001-git.md
 const REPOSITORY_VARS: &[&str] = &[
@@ -13,9 +13,28 @@ const REPOSITORY_VARS: &[&str] = &[
     "GIT_PREFIX",
 ];
 
-/// Runs git in `repository` and returns its stdout, or what it said when it
-/// failed. Git and ssh never ask anything.
-pub fn run_git(repository: &Path, args: &[&str]) -> Result<String, String> {
+/// Why a git command gave no answer.
+#[derive(Debug, thiserror::Error)]
+pub enum GitError {
+    /// Git could not be started.
+    #[error(transparent)]
+    Run(#[from] std::io::Error),
+    /// Git failed and said why.
+    #[error("{0}")]
+    Refused(String),
+    /// Git failed without a word.
+    #[error("git {subcommand} failed: {status}")]
+    Silent {
+        /// The git command, such as `fetch`.
+        subcommand: String,
+        /// How git ended.
+        status: ExitStatus,
+    },
+}
+
+/// Runs git in `repository` and returns its stdout. Git and ssh never ask
+/// anything.
+pub fn run_git(repository: &Path, args: &[&str]) -> Result<String, GitError> {
     let mut command = Command::new("git");
     command
         // No question can be answered here: docs/adrs/ADR-0011-pull-fast-forward-only.md
@@ -34,15 +53,18 @@ pub fn run_git(repository: &Path, args: &[&str]) -> Result<String, String> {
     for name in REPOSITORY_VARS {
         command.env_remove(name);
     }
-    let output = command.output().map_err(|err| err.to_string())?;
+    let output = command.output()?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
     let message = error_message(&String::from_utf8_lossy(&output.stderr));
     Err(if message.is_empty() {
-        format!("git {} failed: {}", args[0], output.status)
+        GitError::Silent {
+            subcommand: args.first().copied().unwrap_or_default().to_string(),
+            status: output.status,
+        }
     } else {
-        message
+        GitError::Refused(message)
     })
 }
 
@@ -64,7 +86,7 @@ pub struct RepositoryKind {
     pub common_dir: PathBuf,
 }
 
-pub fn read_kind(repository: &Path) -> Result<RepositoryKind, String> {
+pub fn read_kind(repository: &Path) -> Result<RepositoryKind, GitError> {
     let out = run_git(
         repository,
         &[
@@ -97,7 +119,7 @@ pub struct BranchStatus {
     pub ahead_behind: Option<(u64, u64)>,
 }
 
-pub fn read_branch_status(repository: &Path) -> Result<BranchStatus, String> {
+pub fn read_branch_status(repository: &Path) -> Result<BranchStatus, GitError> {
     run_git(
         repository,
         &[
