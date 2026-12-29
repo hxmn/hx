@@ -72,9 +72,10 @@ def item_problems(node):
         yield 2, f"{name}: {len(words)} words, at most {MAX_WORDS}"
     if node.type == "mod_item" and VAGUE & set(words):
         yield 4, f"{name}: not a word from the domain"
-    in_trait = node.parent.parent and node.parent.parent.type == "trait_item"
+    owner = node.parent.parent
+    inherits = owner and owner.type in ("trait_item", "enum_variant")
     is_public = any(child.type == "visibility_modifier" for child in node.children)
-    if not (is_public or in_trait or node.type in ("enum_variant", "parameter")):
+    if not (is_public or inherits or node.type in ("enum_variant", "parameter")):
         if any(text.startswith("///") for _, text in above):
             yield 7, f"{name}: a doc comment on an item that is not public"
 
