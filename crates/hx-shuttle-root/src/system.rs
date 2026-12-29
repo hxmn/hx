@@ -85,6 +85,14 @@ pub fn tool_command(tool: &str) -> Result<Command, ToolError> {
     Ok(command)
 }
 
+/// Runs a command line whose words are separated by single spaces.
+pub fn run_line(system: &mut dyn System, line: &str) -> Result<(), ToolError> {
+    let mut words = line.split(' ');
+    let tool = words.next().unwrap_or_default();
+    let args: Vec<&str> = words.collect();
+    system.run(tool, &args, "").map(drop)
+}
+
 pub struct RealSystem;
 
 impl System for RealSystem {

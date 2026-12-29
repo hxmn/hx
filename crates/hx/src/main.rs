@@ -54,23 +54,28 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         eprint!("{}", Cli::command().render_help());
         return Ok(ExitCode::from(2));
     };
-    // A broken config must not break the start of a shell: docs/adrs/ADR-0003-agent-help.md
-    if let Command::Completion(args) = &command {
-        clap_complete::generate(
-            args.shell,
-            &mut Cli::command(),
-            "hx",
-            &mut std::io::stdout(),
-        );
-        return Ok(ExitCode::SUCCESS);
-    }
-    let config = config::load(cli.config.as_deref())?;
+    let config = || config::load(cli.config.as_deref());
     match command {
-        Command::Clean(args) => commands::clean::run(&args, &config),
-        Command::MacClean(args) => commands::mac_clean::run(&args, &config),
-        Command::Dedup(args) => commands::dedup::run(&args),
-        Command::Pull(args) => commands::pull::run(&args),
-        Command::Shuttle(args) => commands::shuttle::run(&args, &config),
-        Command::Completion(_) => unreachable!("handled before the config is loaded"),
+        Command::Clean(args) => commands::clean::run(&args, &config()?),
+        Command::MacClean(args) => commands::mac_clean::run(&args, &config()?),
+        Command::Dedup(args) => {
+            config()?;
+            commands::dedup::run(&args)
+        }
+        Command::Pull(args) => {
+            config()?;
+            commands::pull::run(&args)
+        }
+        Command::Shuttle(args) => commands::shuttle::run(&args, &config()?),
+        // A broken config must not break the start of a shell: docs/adrs/ADR-0003-agent-help.md
+        Command::Completion(args) => {
+            clap_complete::generate(
+                args.shell,
+                &mut Cli::command(),
+                "hx",
+                &mut std::io::stdout(),
+            );
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }

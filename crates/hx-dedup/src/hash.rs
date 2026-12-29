@@ -7,6 +7,8 @@ use std::path::Path;
 /// A BLAKE3 hash of a file's content.
 pub use blake3::Hash;
 
+const CHUNK_SIZE: usize = 64 * 1024;
+
 /// The BLAKE3 hash of the file at `path`.
 pub fn hash_file(path: &Path) -> io::Result<Hash> {
     let mut hasher = blake3::Hasher::new();
@@ -16,37 +18,28 @@ pub fn hash_file(path: &Path) -> io::Result<Hash> {
 
 /// Whether the two files have exactly the same bytes.
 pub fn has_same_content(first: &Path, second: &Path) -> io::Result<bool> {
-    let mut a = File::open(first)?;
-    let mut b = File::open(second)?;
+    let (a, b) = (File::open(first)?, File::open(second)?);
     if a.metadata()?.len() != b.metadata()?.len() {
         return Ok(false);
     }
-    const BUFFER_SIZE: usize = 64 * 1024;
-    let mut buf_a = vec![0u8; BUFFER_SIZE];
-    let mut buf_b = vec![0u8; BUFFER_SIZE];
+    let mut chunk_a = Vec::with_capacity(CHUNK_SIZE);
+    let mut chunk_b = Vec::with_capacity(CHUNK_SIZE);
     loop {
-        let n = read_full(&mut a, &mut buf_a)?;
-        let m = read_full(&mut b, &mut buf_b)?;
-        if n != m || buf_a[..n] != buf_b[..m] {
+        read_chunk(&a, &mut chunk_a)?;
+        read_chunk(&b, &mut chunk_b)?;
+        if chunk_a != chunk_b {
             return Ok(false);
         }
-        if n < BUFFER_SIZE {
+        if chunk_a.len() < CHUNK_SIZE {
             return Ok(true);
         }
     }
 }
 
-fn read_full(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
-    let mut filled = 0;
-    while filled < buffer.len() {
-        match file.read(&mut buffer[filled..]) {
-            Ok(0) => break,
-            Ok(n) => filled += n,
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-            Err(err) => return Err(err),
-        }
-    }
-    Ok(filled)
+fn read_chunk(file: &File, chunk: &mut Vec<u8>) -> io::Result<()> {
+    chunk.clear();
+    file.take(CHUNK_SIZE as u64).read_to_end(chunk)?;
+    Ok(())
 }
 
 #[cfg(test)]

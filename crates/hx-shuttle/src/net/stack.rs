@@ -179,7 +179,7 @@ pub async fn run_stack(
     let result = loop {
         match tun.read(&mut packet).await {
             Ok(0) => break Err(io::ErrorKind::UnexpectedEof.into()),
-            Ok(len) => stack.on_packet(&packet[..len]),
+            Ok(len) => stack.on_packet(packet.get(..len).unwrap_or_default()),
             Err(err) => break Err(err),
         }
     };

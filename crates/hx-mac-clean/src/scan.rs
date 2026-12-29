@@ -128,7 +128,9 @@ pub fn scan(home: &Path, apps: &InstalledApps, options: &ScanOptions) -> Scan {
             .uninstalled_id(apps)
             .filter(|id| proven.contains(id.key()));
         if let Some(id) = leftover {
-            let vendor = &vendors[id.vendor()];
+            let Some(vendor) = vendors.get(id.vendor()) else {
+                continue;
+            };
             if vendor.unreadable || incomplete {
                 continue;
             }

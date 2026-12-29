@@ -5,7 +5,7 @@
 pub struct BundleId {
     text: String,
     key: String,
-    vendor_len: usize,
+    vendor: String,
 }
 
 impl BundleId {
@@ -14,9 +14,9 @@ impl BundleId {
     /// two letters and nothing else.
     pub fn parse(text: &str) -> Option<Self> {
         let labels: Vec<&str> = text.split('.').collect();
-        if labels.len() < 3 {
+        let [first, _, _, ..] = labels.as_slice() else {
             return None;
-        }
+        };
         let valid = |label: &&str| {
             !label.is_empty()
                 && label
@@ -26,14 +26,13 @@ impl BundleId {
         if !labels.iter().all(valid) {
             return None;
         }
-        let first = labels[0];
         if first.len() < 2 || !first.bytes().all(|b| b.is_ascii_alphabetic()) {
             return None;
         }
         Some(Self {
             text: text.to_string(),
             key: text.to_ascii_lowercase(),
-            vendor_len: first.len() + 1 + labels[1].len(),
+            vendor: vendor_of(text),
         })
     }
 
@@ -49,7 +48,7 @@ impl BundleId {
 
     /// The first two labels in lower case: `com.example`.
     pub fn vendor(&self) -> &str {
-        &self.key[..self.vendor_len]
+        &self.vendor
     }
 }
 
@@ -57,10 +56,7 @@ impl BundleId {
 /// whole identifier when it has fewer than three.
 pub fn vendor_of(id: &str) -> String {
     let lower = id.to_ascii_lowercase();
-    match lower.match_indices('.').nth(1) {
-        Some((second_dot, _)) => lower[..second_dot].to_string(),
-        None => lower,
-    }
+    lower.split('.').take(2).collect::<Vec<_>>().join(".")
 }
 
 #[cfg(test)]

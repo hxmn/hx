@@ -153,7 +153,7 @@ pub async fn connect(
         .spawn()
         .map_err(LinkError::NoSsh)?;
     let (Some(mut to), Some(from)) = (ssh.stdin.take(), ssh.stdout.take()) else {
-        unreachable!("both are pipes");
+        return Err(LinkError::NoSsh(io::Error::other("ssh has no pipes")));
     };
     let mut last_words = collect_last_words(ssh.stderr.take());
     let alive = LastSeen::new();
@@ -163,13 +163,13 @@ pub async fn connect(
     });
     let started = async {
         let system = bootstrap::read_system(&mut from).await?;
-        if server.binary.is_none() {
-            let source = server.source.clone();
-            let found = tokio::task::spawn_blocking(move || source.find_binary(&system)).await;
-            server.binary = Some(found??);
-        }
-        let Some(binary) = &server.binary else {
-            unreachable!("set above");
+        let binary = match &mut server.binary {
+            Some(binary) => binary,
+            unknown => {
+                let source = server.source.clone();
+                let found = tokio::task::spawn_blocking(move || source.find_binary(&system));
+                unknown.insert(found.await??)
+            }
         };
         bootstrap::start_server(&mut from, &mut to, binary).await?;
         let mux = mux::client(tokio::io::join(from, to));

@@ -130,6 +130,9 @@ pub fn find_matches(
         else {
             continue;
         };
+        let Some(original) = originals.first() else {
+            continue;
+        };
         if originals
             .iter()
             .any(|original| original.is_same_file(duplicate))
@@ -139,7 +142,7 @@ pub fn find_matches(
         }
         found.matches.push(Match {
             duplicate: duplicate.path.clone(),
-            original: originals[0].path.clone(),
+            original: original.path.clone(),
             size_bytes: duplicate.size,
         });
     }

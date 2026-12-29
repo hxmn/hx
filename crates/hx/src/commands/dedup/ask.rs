@@ -72,9 +72,9 @@ pub fn ask_missing_dirs(
 /// `~/` replaced by `home`, since no shell sees the answer.
 pub fn expand_home(answer: &str, home: Option<&Path>) -> PathBuf {
     let answer = answer.trim();
-    match (answer.strip_prefix('~'), home) {
-        (Some(""), Some(home)) => home.to_path_buf(),
-        (Some(rest), Some(home)) if rest.starts_with('/') => home.join(&rest[1..]),
+    match (home, answer.strip_prefix("~/")) {
+        (Some(home), _) if answer == "~" => home.to_path_buf(),
+        (Some(home), Some(rest)) => home.join(rest),
         _ => PathBuf::from(answer),
     }
 }

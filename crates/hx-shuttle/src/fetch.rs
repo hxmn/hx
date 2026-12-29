@@ -117,7 +117,7 @@ impl BinarySource {
         })?;
         let hash = blake3::hash(&bytes).to_hex();
         Ok(Binary {
-            key: format!("{}-{}", self.version, &hash[..16]),
+            key: format!("{}-{:.16}", self.version, hash.as_str()),
             bytes: bytes.into(),
         })
     }

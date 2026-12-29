@@ -151,8 +151,8 @@ async fn read_marked(from: &mut (impl AsyncBufRead + Unpin)) -> Result<String, B
         }
         let line = String::from_utf8_lossy(&line);
         // The noise may have no line break: docs/specs/SPEC-0002-ssh.md
-        if let Some(at) = line.find(MARKER) {
-            return Ok(line[at + MARKER.len()..].trim_end().to_string());
+        if let Some((_, answer)) = line.split_once(MARKER) {
+            return Ok(answer.trim_end().to_string());
         }
     }
 }

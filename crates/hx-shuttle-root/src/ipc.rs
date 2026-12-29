@@ -90,7 +90,7 @@ pub fn send(
             &mut control,
             SendFlags::empty(),
         )?;
-        rest = &rest[sent..];
+        rest = rest.get(sent..).unwrap_or_default();
     }
     stream.write_all(rest)
 }
@@ -153,7 +153,7 @@ impl Reader {
                 }
             }
         }
-        self.buffer.extend_from_slice(&bytes[..received.bytes]);
+        self.buffer.extend(bytes.iter().take(received.bytes));
         Ok(received.bytes)
     }
 }

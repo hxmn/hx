@@ -27,7 +27,8 @@ pub async fn relay(mut socket: TcpStream, stream: Stream) {
             if len == 0 {
                 return write_end(&mut to_client).await;
             }
-            write_frame(&mut to_client, &mut frame[..FRAME_HEADER + len]).await?;
+            let filled = frame.get_mut(..FRAME_HEADER + len).unwrap_or_default();
+            write_frame(&mut to_client, filled).await?;
         }
     };
     if tokio::try_join!(up, down).is_err() {
@@ -40,7 +41,7 @@ pub async fn write_frame(
     stream: &mut (impl AsyncWrite + Unpin),
     frame: &mut [u8],
 ) -> io::Result<()> {
-    seal_frame(frame);
+    seal_frame(frame)?;
     stream.write_all(frame).await?;
     stream.flush().await
 }

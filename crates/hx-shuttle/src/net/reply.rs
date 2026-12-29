@@ -1,7 +1,7 @@
 //! Packets hx answers with itself. They go back into the TUN device and
 //! never leave this machine.
 
-use std::net::SocketAddrV4;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4};
 
 use smoltcp::phy::ChecksumCapabilities;
 use smoltcp::wire::{
@@ -60,7 +60,15 @@ pub fn tcp_reset(packet: &[u8]) -> Option<Vec<u8>> {
         &source,
         &ChecksumCapabilities::default(),
     );
-    Some(ip_packet(target, source, IpProtocol::Tcp, &segment))
+    match (target, source) {
+        (IpAddress::Ipv4(from), IpAddress::Ipv4(to)) => {
+            Some(ipv4_packet(from, to, IpProtocol::Tcp, &segment))
+        }
+        (IpAddress::Ipv6(from), IpAddress::Ipv6(to)) => {
+            Some(ipv6_packet(from, to, IpProtocol::Tcp, &segment))
+        }
+        _ => None,
+    }
 }
 
 /// "Port unreachable" for a UDP packet over IPv4.
@@ -85,16 +93,16 @@ fn icmpv4_error(packet: &[u8], reason: Icmpv4DstUnreachable) -> Option<Vec<u8>> 
             payload_len: body.len(),
             hop_limit: ip.hop_limit(),
         },
-        data: &body[..body.len().min(MAX_QUOTED)],
+        data: body.get(..MAX_QUOTED).unwrap_or(body),
     };
     let mut message = vec![0; repr.buffer_len()];
     repr.emit(
         &mut Icmpv4Packet::new_unchecked(&mut message[..]),
         &ChecksumCapabilities::default(),
     );
-    Some(ip_packet(
-        ip.dst_addr().into(),
-        ip.src_addr().into(),
+    Some(ipv4_packet(
+        ip.dst_addr(),
+        ip.src_addr(),
         IpProtocol::Icmp,
         &message,
     ))
@@ -113,7 +121,7 @@ pub fn v6_unreachable(packet: &[u8]) -> Option<Vec<u8>> {
             payload_len: body.len(),
             hop_limit: ip.hop_limit(),
         },
-        data: &body[..body.len().min(MAX_QUOTED)],
+        data: body.get(..MAX_QUOTED).unwrap_or(body),
     };
     let mut message = vec![0; repr.buffer_len()];
     repr.emit(
@@ -122,9 +130,9 @@ pub fn v6_unreachable(packet: &[u8]) -> Option<Vec<u8>> {
         &mut Icmpv6Packet::new_unchecked(&mut message[..]),
         &ChecksumCapabilities::default(),
     );
-    Some(ip_packet(
-        ip.dst_addr().into(),
-        ip.src_addr().into(),
+    Some(ipv6_packet(
+        ip.dst_addr(),
+        ip.src_addr(),
         IpProtocol::Icmpv6,
         &message,
     ))
@@ -136,53 +144,46 @@ pub fn udp_packet(from: SocketAddrV4, to: SocketAddrV4, payload: &[u8]) -> Vec<u
         src_port: from.port(),
         dst_port: to.port(),
     };
-    let (source, target) = ((*from.ip()).into(), (*to.ip()).into());
     let mut body = vec![0; repr.header_len() + payload.len()];
     repr.emit(
         &mut UdpPacket::new_unchecked(&mut body[..]),
-        &source,
-        &target,
+        &(*from.ip()).into(),
+        &(*to.ip()).into(),
         payload.len(),
         |buffer| buffer.copy_from_slice(payload),
         &ChecksumCapabilities::default(),
     );
-    ip_packet(source, target, IpProtocol::Udp, &body)
+    ipv4_packet(*from.ip(), *to.ip(), IpProtocol::Udp, &body)
 }
 
-fn ip_packet(source: IpAddress, target: IpAddress, protocol: IpProtocol, body: &[u8]) -> Vec<u8> {
-    let mut packet;
-    let header_len;
-    match (source, target) {
-        (IpAddress::Ipv4(src_addr), IpAddress::Ipv4(dst_addr)) => {
-            let repr = Ipv4Repr {
-                src_addr,
-                dst_addr,
-                next_header: protocol,
-                payload_len: body.len(),
-                hop_limit: HOP_LIMIT,
-            };
-            header_len = repr.buffer_len();
-            packet = vec![0; header_len + body.len()];
-            repr.emit(
-                &mut Ipv4Packet::new_unchecked(&mut packet[..]),
-                &ChecksumCapabilities::default(),
-            );
-        }
-        (IpAddress::Ipv6(src_addr), IpAddress::Ipv6(dst_addr)) => {
-            let repr = Ipv6Repr {
-                src_addr,
-                dst_addr,
-                next_header: protocol,
-                payload_len: body.len(),
-                hop_limit: HOP_LIMIT,
-            };
-            header_len = repr.buffer_len();
-            packet = vec![0; header_len + body.len()];
-            repr.emit(&mut Ipv6Packet::new_unchecked(&mut packet[..]));
-        }
-        _ => unreachable!("both addresses come from one packet"),
-    }
-    packet[header_len..].copy_from_slice(body);
+fn ipv4_packet(from: Ipv4Addr, to: Ipv4Addr, protocol: IpProtocol, body: &[u8]) -> Vec<u8> {
+    let repr = Ipv4Repr {
+        src_addr: from,
+        dst_addr: to,
+        next_header: protocol,
+        payload_len: body.len(),
+        hop_limit: HOP_LIMIT,
+    };
+    let mut packet = vec![0; repr.buffer_len()];
+    packet.extend_from_slice(body);
+    repr.emit(
+        &mut Ipv4Packet::new_unchecked(&mut packet[..]),
+        &ChecksumCapabilities::default(),
+    );
+    packet
+}
+
+fn ipv6_packet(from: Ipv6Addr, to: Ipv6Addr, protocol: IpProtocol, body: &[u8]) -> Vec<u8> {
+    let repr = Ipv6Repr {
+        src_addr: from,
+        dst_addr: to,
+        next_header: protocol,
+        payload_len: body.len(),
+        hop_limit: HOP_LIMIT,
+    };
+    let mut packet = vec![0; repr.buffer_len()];
+    packet.extend_from_slice(body);
+    repr.emit(&mut Ipv6Packet::new_unchecked(&mut packet[..]));
     packet
 }
 

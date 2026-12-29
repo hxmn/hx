@@ -72,7 +72,7 @@ pub fn select_rows(
         return Ok(Selection::Cancelled);
     }
     indices.sort_unstable();
-    let bytes: u64 = indices.iter().map(|&i| sizes[i]).sum();
+    let bytes: u64 = indices.iter().filter_map(|&index| sizes.get(index)).sum();
     if prompter.confirm_selected(indices.len(), bytes)? {
         Ok(Selection::Delete(indices))
     } else {

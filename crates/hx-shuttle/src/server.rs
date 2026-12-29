@@ -159,7 +159,8 @@ async fn ask_resolver(query: &[u8], resolver: SocketAddr) -> io::Result<Vec<u8>>
     loop {
         let len = socket.recv(&mut answer).await?;
         // The first two bytes are the id of the query: docs/specs/SPEC-0003-ip.md
-        if len >= 2 && query.len() >= 2 && answer[..2] == query[..2] {
+        let id = query.first_chunk::<2>();
+        if len >= 2 && id.is_some() && answer.first_chunk() == id {
             answer.truncate(len);
             return Ok(answer);
         }

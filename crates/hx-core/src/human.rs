@@ -4,20 +4,21 @@ use std::path::Path;
 use std::time::Duration;
 
 const SECONDS_PER_DAY: u64 = 86_400;
-const SIZE_UNITS: [&str; 4] = ["KiB", "MiB", "GiB", "TiB"];
+const SIZE_UNITS: [(&str, u64); 4] = [
+    ("TiB", 1 << 40),
+    ("GiB", 1 << 30),
+    ("MiB", 1 << 20),
+    ("KiB", 1 << 10),
+];
+const SIZE_SUFFIXES: [(char, u64); 3] = [('K', 1 << 10), ('M', 1 << 20), ('G', 1 << 30)];
+const AGE_SUFFIXES: [(char, u64); 4] = [('d', 1), ('w', 7), ('m', 30), ('y', 365)];
 
 /// Formats a byte count with binary units: `512 B`, `1.5 KiB`, `12.4 GiB`.
 pub fn format_size(bytes: u64) -> String {
-    if bytes < 1024 {
-        return format!("{bytes} B");
+    match SIZE_UNITS.iter().find(|(_, divisor)| bytes >= *divisor) {
+        Some((unit, divisor)) => format!("{:.1} {unit}", bytes as f64 / *divisor as f64),
+        None => format!("{bytes} B"),
     }
-    let mut unit = 0;
-    let mut divisor: u64 = 1024;
-    while unit + 1 < SIZE_UNITS.len() && bytes / divisor >= 1024 {
-        unit += 1;
-        divisor *= 1024;
-    }
-    format!("{:.1} {}", bytes as f64 / divisor as f64, SIZE_UNITS[unit])
 }
 
 /// Formats an age as `today`, `N days ago`, `N months ago` or `N years ago`.
@@ -47,18 +48,10 @@ pub struct ParseAgeError(pub String);
 /// Parses `30d`, `8w`, `6m` (30 days each) or `1y` (365 days).
 pub fn parse_age(text: &str) -> Result<Duration, ParseAgeError> {
     let error = || ParseAgeError(text.to_string());
-    let unit = text.chars().last().ok_or_else(error)?;
-    let number = &text[..text.len() - unit.len_utf8()];
+    let (number, days_per_unit) = split_suffix(text, &AGE_SUFFIXES).ok_or_else(error)?;
     if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
         return Err(error());
     }
-    let days_per_unit: u64 = match unit {
-        'd' => 1,
-        'w' => 7,
-        'm' => 30,
-        'y' => 365,
-        _ => return Err(error()),
-    };
     let seconds = number
         .parse::<u64>()
         .ok()
@@ -80,12 +73,7 @@ pub struct ParseSizeError(pub String);
 /// Parses `4096` (bytes), `500K` (KiB), `1M` (MiB) or `2G` (GiB).
 pub fn parse_size(text: &str) -> Result<u64, ParseSizeError> {
     let error = || ParseSizeError(text.to_string());
-    let (number, multiplier): (&str, u64) = match text.as_bytes().last() {
-        Some(b'K') => (&text[..text.len() - 1], 1 << 10),
-        Some(b'M') => (&text[..text.len() - 1], 1 << 20),
-        Some(b'G') => (&text[..text.len() - 1], 1 << 30),
-        _ => (text, 1),
-    };
+    let (number, multiplier) = split_suffix(text, &SIZE_SUFFIXES).unwrap_or((text, 1));
     if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
         return Err(error());
     }
@@ -94,6 +82,12 @@ pub fn parse_size(text: &str) -> Result<u64, ParseSizeError> {
         .ok()
         .and_then(|n| n.checked_mul(multiplier))
         .ok_or_else(error)
+}
+
+fn split_suffix<'a>(text: &'a str, suffixes: &[(char, u64)]) -> Option<(&'a str, u64)> {
+    suffixes
+        .iter()
+        .find_map(|(suffix, factor)| Some((text.strip_suffix(*suffix)?, *factor)))
 }
 
 /// Shows `path` relative to `cwd` when it lies inside it, else with the home

@@ -8,7 +8,7 @@ use crate::journal::{Change, Journal, LockState};
 use crate::linux::LinuxError;
 use crate::macos::MacosError;
 use crate::policy::{Openings, PolicyError, check_fast_path};
-use crate::system::{System, ToolError};
+use crate::system::{System, ToolError, run_line};
 use crate::{linux, macos, nft, pf};
 
 /// Why the lock could not be taken, changed or undone.
@@ -151,7 +151,7 @@ impl<S: System> Lock<S> {
         self.record_change(Change::Tunnel(self.device.name.clone()))?;
         for command in self.os.route_commands(&self.device.name) {
             let v6 = command.contains("::");
-            match self.run(&command) {
+            match run_line(&mut self.system, &command) {
                 // The filter still drops IPv6 without this route: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
                 Err(err) if v6 => {
                     notes.push(format!("IPv6 fails slowly: {}", error_text(&err)));
@@ -168,7 +168,7 @@ impl<S: System> Lock<S> {
         match self.os {
             Os::Linux if linux::uses_resolved(&mut self.system) => {
                 for command in linux::dns_commands(&name, resolver) {
-                    if let Err(err) = self.run(&command) {
+                    if let Err(err) = run_line(&mut self.system, &command) {
                         notes.push(format!("names may not resolve: {}", error_text(&err)));
                     }
                 }
@@ -181,11 +181,6 @@ impl<S: System> Lock<S> {
             }
         }
         Ok(())
-    }
-
-    fn run(&mut self, command: &str) -> Result<(), ToolError> {
-        let words: Vec<&str> = command.split(' ').collect();
-        self.system.run(words[0], &words[1..], "").map(|_| ())
     }
 
     fn record_change(&mut self, change: Change) -> Result<(), LockError> {

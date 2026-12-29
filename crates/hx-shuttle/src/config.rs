@@ -55,16 +55,10 @@ pub fn parse_network(text: &str) -> Result<Ipv4Net, ParseNetworkError> {
 
 /// A number of seconds or minutes: `15s`, `2m`.
 pub fn parse_dead_after(text: &str) -> Result<Duration, ParseDeadAfterError> {
-    let factor = |unit| match unit {
-        's' => Some(1),
-        'm' => Some(60),
-        _ => None,
-    };
-    let seconds = text
-        .char_indices()
-        .next_back()
-        .and_then(|(at, unit)| Some((text[..at].parse::<u64>().ok()?, factor(unit)?)))
-        .and_then(|(number, factor)| number.checked_mul(factor))
+    let seconds = [('s', 1), ('m', 60)]
+        .into_iter()
+        .find_map(|(unit, factor)| Some((text.strip_suffix(unit)?, factor)))
+        .and_then(|(number, factor)| number.parse::<u64>().ok()?.checked_mul(factor))
         .ok_or_else(|| ParseDeadAfterError::Form(text.to_string()))?;
     // Pings go out every second: docs/adrs/ADR-0010-shuttle-server-helper-and-transport.md
     if !(3..=3600).contains(&seconds) {

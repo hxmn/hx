@@ -47,16 +47,20 @@ pub fn pull_all(
         .num_threads(PARALLEL)
         .build()?;
     Ok(pool.install(|| {
-        let kinds: Vec<_> = paths.par_iter().map(|path| git::read_kind(path)).collect();
+        let kinds: Vec<_> = paths
+            .par_iter()
+            .enumerate()
+            .map(|(index, path)| (index, path, git::read_kind(path)))
+            .collect();
 
         // Worktrees share refs, and git's locks fail at once: docs/adrs/ADR-0011-pull-fast-forward-only.md
-        let mut groups: BTreeMap<PathBuf, Vec<usize>> = BTreeMap::new();
-        for (index, kind) in kinds.iter().enumerate() {
-            let key = match kind {
+        let mut groups: BTreeMap<PathBuf, Vec<_>> = BTreeMap::new();
+        for (index, path, kind) in kinds {
+            let key = match &kind {
                 Ok(kind) => kind.common_dir.clone(),
-                Err(_) => paths[index].clone(),
+                Err(_) => path.clone(),
             };
-            groups.entry(key).or_default().push(index);
+            groups.entry(key).or_default().push((index, path, kind));
         }
 
         let mut repos: Vec<(usize, Repository)> = groups
@@ -64,10 +68,9 @@ pub fn pull_all(
             .collect::<Vec<_>>()
             .into_par_iter()
             .with_max_len(1)
-            .flat_map_iter(|indices| {
-                let kinds = &kinds;
-                indices.into_iter().map(move |index| {
-                    let repo = pull(&paths[index], &kinds[index], options);
+            .flat_map_iter(|group| {
+                group.into_iter().map(|(index, path, kind)| {
+                    let repo = pull(path, &kind, options);
                     on_done();
                     (index, repo)
                 })

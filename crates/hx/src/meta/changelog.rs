@@ -10,7 +10,7 @@ pub fn section<'a>(changelog: &'a str, name: &str) -> Option<&'a str> {
     for line in changelog.split_inclusive('\n') {
         if line.starts_with("## ") {
             if let Some(start) = start {
-                return Some(changelog[start..offset].trim_end());
+                return changelog.get(start..offset).map(str::trim_end);
             }
             if heading_name(line).is_some_and(|h| h.eq_ignore_ascii_case(name)) {
                 start = Some(offset);
@@ -18,13 +18,12 @@ pub fn section<'a>(changelog: &'a str, name: &str) -> Option<&'a str> {
         }
         offset += line.len();
     }
-    start.map(|start| changelog[start..].trim_end())
+    changelog.get(start?..).map(str::trim_end)
 }
 
 fn heading_name(line: &str) -> Option<&str> {
-    let rest = line.strip_prefix("## [")?;
-    let end = rest.find(']')?;
-    Some(&rest[..end])
+    let (name, _) = line.strip_prefix("## [")?.split_once(']')?;
+    Some(name)
 }
 
 /// The entry for the running version, or the unreleased notes when this

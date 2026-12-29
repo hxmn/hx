@@ -133,7 +133,9 @@ async fn carry(
         }
 
         if let Some((data, sent)) = &mut rest {
-            *sent += socket.send_slice(&data[*sent..]).unwrap_or(0);
+            *sent += socket
+                .send_slice(data.get(*sent..).unwrap_or_default())
+                .unwrap_or(0);
             if *sent == data.len() {
                 rest = None;
             }

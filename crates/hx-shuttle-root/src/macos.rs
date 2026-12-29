@@ -5,7 +5,7 @@ use std::net::Ipv4Addr;
 use crate::journal::Change;
 use crate::pf;
 use crate::policy::Openings;
-use crate::system::{System, ToolError};
+use crate::system::{System, ToolError, run_line};
 
 const MAIN_RULES_FILE: &str = "/etc/pf.conf";
 const DNS_KEY: &str = "State:/Network/Service/hx-shuttle/DNS";
@@ -142,8 +142,7 @@ pub fn undo(system: &mut dyn System, change: &Change) -> Result<(), ToolError> {
         Change::Tunnel(tun) => {
             // The routes may have disappeared with the device: docs/specs/SPEC-0004-macos.md
             for command in routes(tun, "delete") {
-                let words: Vec<&str> = command.split(' ').collect();
-                let _ = system.run(words[0], &words[1..], "");
+                let _ = run_line(system, &command);
             }
             Ok(())
         }

@@ -158,13 +158,18 @@ pub async fn read_frame(
 
 /// Fills in the header of a frame whose payload starts at [`FRAME_HEADER`].
 ///
-/// # Panics
+/// # Errors
 ///
 /// When the payload is empty or longer than [`MAX_FRAME`].
-pub fn seal_frame(frame: &mut [u8]) {
-    let len = frame.len() - FRAME_HEADER;
-    assert!((1..=MAX_FRAME).contains(&len), "frame of {len} bytes");
-    frame[..FRAME_HEADER].copy_from_slice(&(len as u16).to_be_bytes());
+pub fn seal_frame(frame: &mut [u8]) -> io::Result<()> {
+    let Some((header, payload)) = frame.split_first_chunk_mut::<FRAME_HEADER>() else {
+        return Err(invalid_data("frame without a header"));
+    };
+    match u16::try_from(payload.len()) {
+        Ok(len) if (1..=MAX_FRAME).contains(&payload.len()) => *header = len.to_be_bytes(),
+        _ => return Err(invalid_data("frame of a wrong length")),
+    }
+    Ok(())
 }
 
 /// Marks the regular end of the data.
@@ -212,7 +217,7 @@ mod tests {
         let mut wire = Vec::new();
         let mut frame = vec![0; FRAME_HEADER];
         frame.extend_from_slice(b"hello");
-        seal_frame(&mut frame);
+        seal_frame(&mut frame).unwrap();
         wire.extend_from_slice(&frame);
         write_end(&mut wire).await.unwrap();
 
@@ -227,6 +232,8 @@ mod tests {
             let err = read_frame(&mut broken, &mut buffer).await.unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof, "cut at {cut}");
         }
+        assert!(seal_frame(&mut [0; FRAME_HEADER]).is_err());
+        assert!(seal_frame(&mut [0; FRAME_HEADER + MAX_FRAME + 1]).is_err());
         let mut long = &[0xff, 0xff, 0][..];
         assert!(read_frame(&mut long, &mut buffer).await.is_err());
     }
