@@ -330,6 +330,30 @@ fn a_drive_of_a_virtual_machine_is_neither_hdd_nor_ssd() {
 }
 
 #[test]
+fn an_sd_card_is_told_from_soldered_flash_memory() {
+    let system = FakeSystem::new().unwrap();
+    let bus = "platform/soc/fe340000.mmc/mmc_host";
+    let files = |kind, name| {
+        [
+            ("queue/rotational", "0"),
+            ("device/type", kind),
+            ("device/name", name),
+        ]
+    };
+    let card = format!("{bus}/mmc0/mmc0:aaaa/block/mmcblk0");
+    system.add(&card, "179:0", &files("SD", "SC128")).unwrap();
+    let soldered = format!("{bus}/mmc1/mmc1:0001/block/mmcblk1");
+    system
+        .add(&soldered, "179:8", &files("MMC", "DG4032"))
+        .unwrap();
+    let card = &system.read(179, 0).unwrap().drives[0];
+    assert_eq!(card.medium, Some(Medium::SdCard));
+    assert_eq!(card.model.as_deref(), Some("SC128"));
+    let soldered = &system.read(179, 8).unwrap().drives[0];
+    assert_eq!(soldered.medium, Some(Medium::Ssd));
+}
+
+#[test]
 fn a_device_the_system_does_not_know_is_an_error() {
     let system = FakeSystem::new().unwrap();
     let error = system.read(8, 0).unwrap_err();

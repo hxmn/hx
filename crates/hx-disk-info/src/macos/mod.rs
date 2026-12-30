@@ -13,6 +13,9 @@ use crate::graph::{Parents, natural_key, needed_drives, related};
 use crate::model::{DiskInfo, Drive, Filesystem, Layer, LayerKind, Medium, Mount, Partition};
 use crate::read::{ReadError, read_space};
 
+// The slot of a Mac, not a card reader on USB: docs/specs/SPEC-0008-disks.md
+const SD_BUS: &str = "Secure Digital";
+
 /// Runs a program and returns what it printed.
 pub type Run<'a> = dyn Fn(&str, &[&str]) -> io::Result<Vec<u8>> + 'a;
 
@@ -182,13 +185,15 @@ fn is_volume(id: &str, list: &Dictionary) -> bool {
 }
 
 fn read_drive(id: &str, info: &Dictionary) -> Drive {
+    let bus = string(info, "BusProtocol");
     let is_virtual = string(info, "VirtualOrPhysical").as_deref() == Some("Virtual")
-        || string(info, "BusProtocol").as_deref() == Some("Disk Image");
-    let medium = boolean(info, "SolidState").map(
-        |is_solid| {
-            if is_solid { Medium::Ssd } else { Medium::Hdd }
-        },
-    );
+        || bus.as_deref() == Some("Disk Image");
+    let medium = match boolean(info, "SolidState") {
+        _ if bus.as_deref() == Some(SD_BUS) => Some(Medium::SdCard),
+        Some(true) => Some(Medium::Ssd),
+        Some(false) => Some(Medium::Hdd),
+        None => None,
+    };
     let table = string(info, "Content").map(|content| match content.as_str() {
         "GUID_partition_scheme" => "gpt".to_string(),
         "FDisk_partition_scheme" => "mbr".to_string(),
@@ -201,7 +206,7 @@ fn read_drive(id: &str, info: &Dictionary) -> Drive {
         medium: medium.filter(|_| !is_virtual),
         is_virtual,
         model: string(info, "MediaName").or_else(|| string(info, "IORegistryEntryName")),
-        bus: string(info, "BusProtocol"),
+        bus,
         logical_sector: unsigned(info, "DeviceBlockSize"),
         partition_table: table,
         removable: boolean(info, "RemovableMedia") == Some(true),

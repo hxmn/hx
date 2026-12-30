@@ -6,7 +6,7 @@ use hx_disk_info::testing::self_test::Outcome;
 use hx_disk_info::testing::speed::{Latency, Speed};
 use hx_disk_info::testing::surface::Surface;
 use hx_disk_info::volume::LogicalVolume;
-use hx_disk_info::{Drive, Filesystem, Medium, Mount, RaidRole, Space, TestLevel, assess};
+use hx_disk_info::{Filesystem, Mount, RaidRole, Space, TestLevel, assess};
 
 use super::*;
 
@@ -313,6 +313,25 @@ fn the_drives_behind_an_array_are_compared_without_it() {
     );
     assert!(lines.contains(&"  Kind             RAID array".to_string()));
     assert!(lines.contains(&"  Place            behind RAID controller 0".to_string()));
+}
+
+#[test]
+fn an_sd_card_says_how_to_check_it() {
+    let info = DiskInfo {
+        selected: "disk18".into(),
+        layers: vec![layer("disk18", LayerKind::Drive, &[])],
+        drives: vec![Drive {
+            id: "disk18".into(),
+            medium: Some(Medium::SdCard),
+            removable: true,
+            ..Drive::default()
+        }],
+    };
+    let lines = plain(&info, &Inspection::default());
+    assert!(lines[1].ends_with("? HEALTH UNKNOWN"));
+    assert!(lines[3].contains("--allow-full-test"));
+    assert!(lines[3].chars().count() <= 80);
+    assert!(lines.contains(&"  Kind             SD card, removable".to_string()));
 }
 
 #[test]

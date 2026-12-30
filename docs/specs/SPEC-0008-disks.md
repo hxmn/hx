@@ -31,6 +31,8 @@ documentation and has not been checked on a Mac yet (BACKLOG-0005).
 - A read with `O_DIRECT` needs a buffer, an offset and a length that are
   multiples of the logical sector size. Some file systems refuse the flag with
   `EINVAL`; block devices do not.
+- `device/type` of an `mmcblk<n>` is `SD` or `SDcombo` for an SD card and `MMC`
+  for soldered eMMC.
 - `lvs` and `cryptsetup status` need root.
 - A SCSI device lies in a directory `<host>:<channel>:<target>:<lun>`.
   `class/scsi_host/host<n>/proc_name` names the driver. `megaraid_sas` shows its
@@ -72,6 +74,8 @@ documentation and has not been checked on a Mac yet (BACKLOG-0005).
   such as `AVAGO AsustekPIKE3108`, give a report without any health.
 - For a SATA drive behind such a controller, `passed` comes from the attributes,
   because the controller does not hand on the answer of the drive.
+- It cannot ask SD cards and eMMC. For `/dev/mmcblk<n>` it says "Unable to detect
+  device type", on macOS "Operation not supported by device".
 - Unknown USB adapters are refused with "Unknown USB bridge"; most of them work
   with `-d sat`.
 
@@ -89,3 +93,6 @@ documentation and has not been checked on a Mac yet (BACKLOG-0005).
   `TEMPERATURE` is in Kelvin. `WritableMedia` is false for a locked SD card.
   `WritableVolume` is false for everything that is not mounted, also for a
   whole drive.
+- An SD card in the slot of a Mac has the `BusProtocol` `Secure Digital`, no
+  `SolidState`, and as `MediaName` the name of the reader, such as
+  `Built In SDXC Reader`.

@@ -26,6 +26,8 @@ running system.
   drives. Without it hx says how to install it and shows the rest. On macOS
   `diskutil` then gives a part of the values.
 - A virtual drive has no health of its own, so `smartctl` is not run on it.
+- Nor is it run on an SD card, which has no SMART. hx points to
+  `--allow-full-test` instead, and asks for no password without a test.
 - Neither has an array of a RAID controller. For the driver `megaraid_sas`, hx
   asks each drive that `smartctl --scan` finds behind the controller. These
   physical drives are drives of the report, but not layers: which array they

@@ -338,7 +338,8 @@ hx disk-info /dev/sda --no-color           # monochrome, also with NO_COLOR
 Without it hx shows the rest. Do not trust the drive's own word alone: many
 drives with unreadable sectors still call themselves healthy, so hx also
 looks at bad sectors, wear, temperature, failed self-tests, file system
-errors and degraded arrays, and names each reason.
+errors and degraded arrays, and names each reason. An SD card has no health
+data; only `--allow-full-test`, which reads all of it, finds its errors.
 
 **Root.** Drives tell only root about their health. hx asks for `sudo` when
 something needs it, and runs only that part as root.

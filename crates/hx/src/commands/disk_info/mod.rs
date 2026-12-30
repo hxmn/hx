@@ -95,8 +95,8 @@ fn choose_device(paint: Paint, json: bool) -> anyhow::Result<ControlFlow<ExitCod
 
 fn notes(info: &DiskInfo, inspection: &Inspection, no_sudo: bool) -> Vec<String> {
     let mut notes = Vec::new();
-    let is_hardware = info.drives.iter().any(|drive| !drive.is_virtual);
-    if is_hardware && !smart::is_installed() {
+    let is_missed = info.drives.iter().any(Drive::supports_smart);
+    if is_missed && !smart::is_installed() {
         let command = if cfg!(target_os = "macos") {
             "brew install smartmontools"
         } else {

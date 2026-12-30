@@ -110,6 +110,7 @@ impl DriveEntry {
             medium: drive.medium.map(|medium| match medium {
                 Medium::Hdd => "hdd",
                 Medium::Ssd => "ssd",
+                Medium::SdCard => "sd_card",
             }),
             model: prefer(&smart.model, &drive.model),
             family: smart.family.clone(),

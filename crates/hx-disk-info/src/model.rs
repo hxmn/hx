@@ -194,6 +194,12 @@ impl Drive {
         self.smart = Some(smart);
     }
 
+    /// Whether it can have SMART, so that asking `smartctl` makes sense.
+    #[must_use]
+    pub fn supports_smart(&self) -> bool {
+        !self.is_virtual && self.medium != Some(Medium::SdCard)
+    }
+
     /// The RAID controller that shows it to the system as one drive.
     #[must_use]
     pub fn array_controller(&self) -> Option<u32> {
@@ -220,6 +226,8 @@ pub enum Medium {
     Hdd,
     /// Flash memory.
     Ssd,
+    /// An SD card.
+    SdCard,
 }
 
 /// What a drive has done since the system started.

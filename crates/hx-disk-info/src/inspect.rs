@@ -80,7 +80,7 @@ impl Request {
         let of_kind = |kind| info.layers.iter().filter(move |layer| layer.kind == kind);
         let is_asked = smart::is_installed() || level.is_some();
         let drives = info.drives.iter();
-        let drives = drives.filter(|drive| is_asked && !drive.is_virtual);
+        let drives = drives.filter(|drive| is_asked && drive.supports_smart());
         let mut controllers: Vec<u32> =
             drives.clone().filter_map(Drive::array_controller).collect();
         controllers.sort_unstable();
@@ -243,7 +243,7 @@ fn chain(error: &dyn Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Layer, RaidRole};
+    use crate::model::{Layer, Medium, RaidRole};
 
     fn layer(name: &str, kind: LayerKind) -> Layer {
         Layer {
@@ -276,6 +276,16 @@ mod tests {
         let request = Request::new(&info, Some(TestLevel::Lite));
         assert_eq!(request.drives, []);
         assert_eq!(request.test.unwrap().size, 10);
+    }
+
+    #[test]
+    fn an_sd_card_is_read_but_not_asked_for_its_health() {
+        let mut info = info(false, vec![layer("sda", LayerKind::Drive)]);
+        info.drives[0].medium = Some(Medium::SdCard);
+        assert!(Request::new(&info, None).is_empty());
+        let request = Request::new(&info, Some(TestLevel::Full));
+        assert_eq!(request.drives, []);
+        assert_eq!(request.test.unwrap().path, PathBuf::from("/dev/sda"));
     }
 
     #[test]
@@ -328,7 +338,7 @@ mod tests {
         assert_eq!(info.drives[0].smart, None);
         assert_eq!(info.drives[2].raid, Some(RaidRole::Physical(0)));
         assert_eq!(info.drives[2].size, Some(4000));
-        assert_eq!(info.drives[2].medium, Some(crate::model::Medium::Ssd));
+        assert_eq!(info.drives[2].medium, Some(Medium::Ssd));
     }
 
     #[test]

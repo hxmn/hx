@@ -8,7 +8,8 @@ mod sheet;
 
 use hx_core::human::format_size;
 use hx_disk_info::{
-    DiskInfo, Finding, Inspection, Layer, LayerKind, Verdict, verdict::percent, verdict::verdict,
+    DiskInfo, Drive, Finding, Inspection, Layer, LayerKind, Medium, Verdict, verdict::percent,
+    verdict::verdict,
 };
 use ratatui::crossterm::terminal;
 
@@ -70,6 +71,11 @@ fn add_headline(sheet: &mut Sheet, info: &DiskInfo, findings: &[Finding]) {
     }
     if !info.drives.is_empty() && info.drives.iter().all(|drive| drive.is_virtual) {
         let text = "A virtual drive has no health of its own: look at the host.";
+        sheet.line(&sheet.paint(Tone::Dim, text));
+    }
+    let is_card = |drive: &Drive| drive.medium == Some(Medium::SdCard);
+    if info.drives.iter().any(is_card) {
+        let text = "An SD card has no health data: --allow-full-test reads all of it instead.";
         sheet.line(&sheet.paint(Tone::Dim, text));
     }
     if !findings.is_empty() {

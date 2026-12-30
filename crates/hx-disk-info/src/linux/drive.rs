@@ -36,6 +36,7 @@ impl Linux {
         let controller = self.read_array_controller(dir);
         let medium = match number(dir, "queue/rotational") {
             _ if is_virtual || controller.is_some() => None,
+            _ if is_sd_card(bus, &device) => Some(Medium::SdCard),
             Some(0) => Some(Medium::Ssd),
             Some(_) => Some(Medium::Hdd),
             None => None,
@@ -116,6 +117,11 @@ impl Linux {
 fn is_vendor_name(vendor: &str) -> bool {
     // SATA drives have no vendor, virtio has a number: docs/specs/SPEC-0008-disks.md
     vendor != "ATA" && !vendor.starts_with("0x")
+}
+
+fn is_sd_card(bus: Option<&str>, device: &Path) -> bool {
+    // Soldered eMMC is on the same bus and says MMC: docs/specs/SPEC-0008-disks.md
+    bus == Some("MMC") && text(device, "type").is_some_and(|kind| kind.starts_with("SD"))
 }
 
 fn bus_name(dir: &Path) -> Option<&'static str> {
