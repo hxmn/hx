@@ -1,6 +1,7 @@
 use super::*;
 use crate::inspect::TestResults;
-use crate::model::{Drive, Filesystem, Mount, Space};
+use crate::model::{Drive, Filesystem, Medium, Mount, Space};
+use crate::smart::{Attribute, AttributeFailure, SelfTestEntry};
 use crate::testing::TestLevel;
 
 fn info(smart: Smart) -> DiskInfo {
