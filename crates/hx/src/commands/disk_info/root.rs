@@ -3,7 +3,9 @@
 
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use hx_disk_info::inspect::{SUBCOMMAND, is_root};
@@ -16,6 +18,7 @@ use crate::ui::mode::is_interactive;
 use crate::ui::output::Output;
 
 const NOT_FOR_PEOPLE: &str = "this subcommand is started by hx disk-info";
+const HELPER_LIMIT: Duration = Duration::from_secs(5);
 const WORKING: &str = "Asking the drives…";
 
 // A variable is ignored by a sudo that does not know it: docs/specs/SPEC-0002-ssh.md
@@ -74,14 +77,29 @@ fn run_as_root(request: &Request, interactive: bool, output: Output) -> anyhow::
                     spinner.set_message(progress_message(&progress));
                 }
             }
-            Message::Done(result) => inspection = Some(*result),
+            Message::Done(result) => {
+                inspection = Some(*result);
+                break;
+            }
         }
     }
     if let Some(spinner) = spinner {
         spinner.finish_and_clear();
     }
+    if let Some(inspection) = inspection {
+        leave_helper(&mut child);
+        return Ok(inspection);
+    }
     let status = child.wait().context("cannot wait for sudo")?;
-    inspection.with_context(|| format!("sudo ended with {status}"))
+    anyhow::bail!("sudo ended with {status}")
+}
+
+fn leave_helper(child: &mut Child) {
+    // A helper whose read hangs cannot end: docs/adrs/ADR-0016-disk-info-sources-root-and-tests.md
+    let end = Instant::now() + HELPER_LIMIT;
+    while matches!(child.try_wait(), Ok(None)) && Instant::now() < end {
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn sudo(interactive: bool) -> Command {

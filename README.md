@@ -348,7 +348,8 @@ something needs it, and runs only that part as root.
 **Tests only read**, so they are safe while the disk is in use, though it is
 slower meanwhile. The lite test measures the read speed across the disk and
 runs the drive's short self-test. The full test runs the extended one, or
-reads every byte if the drive has none. After Ctrl-C a self-test goes on
+reads every byte if the drive has none. A drive that does not answer for 3
+minutes is given up and called failing. After Ctrl-C a self-test goes on
 inside the drive; `sudo smartctl -X <DEVICE>` stops it.
 
 **RAID controllers.** The system sees only the array that the controller makes,

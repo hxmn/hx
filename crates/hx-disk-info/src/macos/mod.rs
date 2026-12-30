@@ -5,13 +5,13 @@ mod profile;
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use plist::{Dictionary, Value};
 
 use crate::graph::{Parents, natural_key, needed_drives, related};
 use crate::model::{DiskInfo, Drive, Filesystem, Layer, LayerKind, Medium, Mount, Partition};
 use crate::read::{ReadError, read_space};
+use crate::tool::run_tool;
 
 // The slot of a Mac, not a card reader on USB: docs/specs/SPEC-0008-disks.md
 const SD_BUS: &str = "Secure Digital";
@@ -30,9 +30,7 @@ pub fn disk_id(path: &Path) -> Option<String> {
 }
 
 pub fn run(program: &str, args: &[&str]) -> io::Result<Vec<u8>> {
-    let output = Command::new(Path::new("/usr/sbin").join(program))
-        .args(args)
-        .output()?;
+    let output = run_tool(&Path::new("/usr/sbin").join(program), args)?;
     if output.status.success() {
         Ok(output.stdout)
     } else {

@@ -208,6 +208,7 @@ fn results_are_shown_with_a_chart_of_the_device() {
                 bad_blocks: vec![4096, 8192],
                 stopped: false,
             })),
+            stuck_at: None,
         }),
         ..Inspection::default()
     };
@@ -350,6 +351,7 @@ fn a_usb_stick_that_was_read_is_not_told_to_be_read() {
                 bad_blocks,
                 stopped: false,
             })),
+            stuck_at: None,
         });
         let inspection = Inspection {
             tests,

@@ -3,6 +3,7 @@ use crate::inspect::TestResults;
 use crate::model::{Drive, Filesystem, Medium, Mount, Space};
 use crate::smart::{Attribute, AttributeFailure, SelfTestEntry, Smart};
 use crate::testing::TestLevel;
+use crate::testing::surface::Surface;
 
 fn info(smart: Smart) -> DiskInfo {
     DiskInfo {
@@ -238,6 +239,7 @@ fn a_failed_self_test_is_named_once() {
             speed: Err("x".into()),
             self_tests: vec![("sda".into(), Outcome::Failed("read failure".into()))],
             surface: None,
+            stuck_at: None,
         }),
         ..Inspection::default()
     };
@@ -246,6 +248,30 @@ fn a_failed_self_test_is_named_once() {
         smart.self_tests = vec![entry(false, Some(false))];
     }
     assert_eq!(assess(&info, &inspection).len(), 1);
+}
+
+#[test]
+fn a_device_that_stopped_answering_is_failing() {
+    let info = info(sound());
+    let inspection = Inspection {
+        tests: Some(TestResults {
+            level: TestLevel::Full,
+            speed: Err("x".into()),
+            self_tests: vec![],
+            surface: Some(Ok(Surface {
+                places: vec![],
+                checked: 4096,
+                bad_blocks: vec![],
+                stopped: true,
+            })),
+            stuck_at: Some(4096),
+        }),
+        ..Inspection::default()
+    };
+    let findings = assess(&info, &inspection);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].verdict, Verdict::Failing);
+    assert!(findings[0].text.contains("for 3 minutes at byte 4096"));
 }
 
 #[test]

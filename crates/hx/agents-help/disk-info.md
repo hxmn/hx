@@ -35,7 +35,8 @@ Do not run hx itself with `sudo`.
 Tests only read and are safe on a mounted disk, but slow it down. Start one
 only if the user asks for it. The full test usually outlives the time limit
 of a tool call. When hx is stopped, a self-test goes on inside the drive;
-`sudo smartctl -X <DEVICE>` stops it. Read speeds of parts of an SSD that were
+`sudo smartctl -X <DEVICE>` stops it. A read without an answer for 3 minutes ends
+the tests, and so do 10 minutes of failing reads. Read speeds of parts of an SSD that were
 never written are higher than what the flash memory can do.
 
 ### Output
@@ -46,7 +47,7 @@ Notes about what is missing go to stderr. Programs should use `--json`.
 
 | Verdict | Meaning |
 |---------|---------|
-| `FAILING` | Data is in danger: the drive expects to fail, a self-test failed, an attribute reached its limit, or something could not be read during a test. Advise a backup before anything else. |
+| `FAILING` | Data is in danger: the drive expects to fail, a self-test failed, an attribute reached its limit, or something could not be read during a test, or the device stopped answering. Advise a backup before anything else. |
 | `NEEDS ATTENTION` | Bad sectors, data errors, 90% of the endurance used, a temperature within 5 °C of the limit, a degraded array, errors on record in the file system, a file system that is 95% full, or a volume without a copy on several drives of which one has a finding. |
 | `HEALTHY` | Every drive calls itself healthy and nothing else is wrong. |
 | `HEALTH UNKNOWN` | A drive says nothing: it is virtual, an SD card, most USB sticks or an array of a RAID controller, `smartctl` is missing, or hx was not root. This is not a good sign or a bad one. |
@@ -126,7 +127,7 @@ behind other controllers; the verdict is then `HEALTH UNKNOWN`.
       "latency_median_micros": 80, "latency_p99_micros": 210, "random_reads_per_second": 12300
     },
     "self_tests": [{ "drive": "nvme0n1", "result": "passed", "reason": null }],
-    "surface": null
+    "surface": null, "stuck_at": null
   },
   "notes": []
 }
@@ -164,7 +165,8 @@ behind other controllers; the verdict is then `HEALTH UNKNOWN`.
   are speeds spread evenly from the start of the device to its end, `null`
   where a read failed. `surface` is `null` when it was not needed, else it has
   `result`, `reason`, `bytes_checked`, `places`, `bad_blocks` (byte offsets of
-  4 KiB blocks) and `stopped_early`.
+  4 KiB blocks) and `stopped_early`. `stuck_at` is the byte at which the device
+  stopped answering, which ends the tests.
 - `notes` has what the text output prints as notes; stderr stays empty.
 
 ### Exit codes

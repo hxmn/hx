@@ -127,6 +127,7 @@ fn tests_say_how_they_ended_and_why() {
             }),
             self_tests: vec![("sda".into(), Outcome::NotRun("no log".into()))],
             surface: Some(Err("cannot open the device".into())),
+            stuck_at: Some(4096),
         }),
         ..Inspection::default()
     });
@@ -142,4 +143,5 @@ fn tests_say_how_they_ended_and_why() {
     );
     assert_eq!(tests["surface"]["result"], "not_run");
     assert_eq!(tests["surface"]["reason"], "cannot open the device");
+    assert_eq!(tests["stuck_at"], 4096);
 }

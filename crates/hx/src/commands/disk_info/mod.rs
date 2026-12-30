@@ -10,9 +10,10 @@ use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use hx_core::human::format_size;
 use hx_disk_info::inspect;
 use hx_disk_info::smart;
-use hx_disk_info::testing::Step;
+use hx_disk_info::testing::{Reading, Step};
 use hx_disk_info::{
     DiskInfo, Drive, Inspection, Progress, Request, TestLevel, assess, list_drives, read_disk,
 };
@@ -139,11 +140,79 @@ fn notes(info: &DiskInfo, inspection: &Inspection, no_sudo: bool) -> Vec<String>
 }
 
 fn progress_message(progress: &Progress) -> String {
+    if let Some(reading) = &progress.reading {
+        return reading_message(progress, reading);
+    }
     let what = match &progress.step {
         Step::Speed => "Measuring the read speed".to_string(),
         Step::Latency => "Measuring small reads".to_string(),
         Step::Surface => "Reading every byte".to_string(),
         Step::SelfTest(id) => format!("{id} is testing itself"),
     };
-    format!("{what}, {}% done…", progress.percent)
+    let silence_text = |seconds| format!(", no answer for {seconds} s");
+    let silence = progress.silence.map_or_default(silence_text);
+    format!("{what}, {}% done{silence}…", progress.percent)
+}
+
+fn reading_message(progress: &Progress, reading: &Reading) -> String {
+    let mut parts = vec![format!(
+        "Reading every byte, {}%: {} of {}",
+        progress.percent,
+        format_size(reading.done),
+        format_size(reading.total)
+    )];
+    if reading.bad_blocks > 0 {
+        parts.push(format!("unreadable blocks: {}", reading.bad_blocks));
+    }
+    if let Some(seconds) = progress.silence {
+        parts.push(format!("no answer for {seconds} s"));
+    } else if let Some(rate) = reading.rate.filter(|rate| *rate > 0) {
+        let left = reading.total.saturating_sub(reading.done) / rate;
+        parts.push(format!("{}/s", format_size(rate)));
+        parts.push(format!("{} left", format_wait(left)));
+    }
+    parts.join(", ")
+}
+
+fn format_wait(seconds: u64) -> String {
+    match seconds.div_ceil(60) {
+        minutes @ 0..120 => format!("{minutes} min"),
+        minutes => format!("{} h", (minutes + 30) / 60),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_read_of_every_byte_shows_that_it_moves_or_that_it_waits() {
+        let mut progress = Progress {
+            step: Step::Surface,
+            percent: 0,
+            reading: Some(Reading {
+                done: 400 << 20,
+                total: 117 << 30,
+                rate: Some(20 << 20),
+                bad_blocks: 0,
+            }),
+            silence: None,
+        };
+        let expected = "Reading every byte, 0%: 400.0 MiB of 117.0 GiB, 20.0 MiB/s, 100 min left";
+        assert_eq!(progress_message(&progress), expected);
+        progress.silence = Some(12);
+        let expected = "Reading every byte, 0%: 400.0 MiB of 117.0 GiB, no answer for 12 s";
+        assert_eq!(progress_message(&progress), expected);
+        progress.step = Step::Speed;
+        progress.reading = None;
+        let expected = "Measuring the read speed, 0% done, no answer for 12 s…";
+        assert_eq!(progress_message(&progress), expected);
+    }
+
+    #[test]
+    fn a_long_wait_is_told_in_hours() {
+        assert_eq!(format_wait(10), "1 min");
+        assert_eq!(format_wait(7140), "119 min");
+        assert_eq!(format_wait(3 * 3600), "3 h");
+    }
 }

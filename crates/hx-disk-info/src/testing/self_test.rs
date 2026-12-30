@@ -2,12 +2,16 @@
 
 use std::error::Error;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use super::{Progress, Step, TestLevel};
 use crate::smart::{Address, Smart, SmartError, read_self_tests, start_self_test};
+
+// Why these limits: docs/adrs/ADR-0016-disk-info-sources-root-and-tests.md
+const SHORTEST_LIMIT: Duration = Duration::from_mins(15);
+const LONGEST_LIMIT: Duration = Duration::from_hours(72);
 
 /// How a self-test ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +50,7 @@ pub fn run_self_tests(
             Err(reason) => results.push((drive.id.clone(), Outcome::NotRun(reason))),
         }
     }
+    let begin = Instant::now();
     while !running.is_empty() {
         thread::sleep(pause);
         running.retain(|drive| match read_self_tests(&drive.address) {
@@ -53,10 +58,15 @@ pub fn run_self_tests(
                 test_remaining: Some(left),
                 ..
             }) => {
-                report(Progress {
-                    step: Step::SelfTest(drive.id.clone()),
-                    percent: 100_u64.saturating_sub(left),
-                });
+                let limit = time_limit(drive.smart.ok(), is_extended);
+                if begin.elapsed() >= limit {
+                    let minutes = limit.as_secs() / 60;
+                    let reason = format!("it did not end in {minutes} minutes");
+                    results.push((drive.id.clone(), Outcome::NotRun(reason)));
+                    return false;
+                }
+                let step = Step::SelfTest(drive.id.clone());
+                report(Progress::new(step, 100_u64.saturating_sub(left)));
                 true
             }
             Ok(smart) => {
@@ -70,6 +80,17 @@ pub fn run_self_tests(
         });
     }
     results
+}
+
+fn time_limit(smart: Option<&Smart>, is_extended: bool) -> Duration {
+    let minutes = smart.and_then(|smart| smart.test_minutes);
+    match minutes {
+        Some((_, extended)) if is_extended => {
+            Duration::from_mins(extended.saturating_mul(3)).clamp(SHORTEST_LIMIT, LONGEST_LIMIT)
+        }
+        None if is_extended => LONGEST_LIMIT,
+        _ => SHORTEST_LIMIT,
+    }
 }
 
 fn start(drive: &Candidate, is_extended: bool) -> Result<(), String> {
@@ -127,6 +148,19 @@ mod tests {
         assert_eq!(outcome(&with(Some(false), Some(7))), failed);
         assert_eq!(outcome(&with(None, None)), Outcome::NotRun("words".into()));
         assert!(matches!(outcome(&Smart::default()), Outcome::NotRun(_)));
+    }
+
+    #[test]
+    fn a_self_test_may_take_three_times_what_the_drive_says() {
+        let smart = |minutes| Smart {
+            test_minutes: Some(minutes),
+            ..Smart::default()
+        };
+        let limit = |minutes, is_extended| time_limit(Some(&smart(minutes)), is_extended);
+        assert_eq!(limit((2, 600), true), Duration::from_hours(30));
+        assert_eq!(limit((2, 3), true), SHORTEST_LIMIT);
+        assert_eq!(limit((2, 600), false), SHORTEST_LIMIT);
+        assert_eq!(time_limit(None, true), LONGEST_LIMIT);
     }
 
     #[test]

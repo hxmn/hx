@@ -11,11 +11,13 @@ use crate::smart::{self, Address, Smart, read_smart};
 use crate::testing::self_test::{Candidate, Outcome, run_self_tests};
 use crate::testing::speed::{Speed, measure_speed};
 use crate::testing::surface::{Surface, read_surface};
-use crate::testing::{Progress, TestLevel};
+use crate::testing::{Progress, RawDevice, TestError, TestLevel};
 use crate::volume::{Encryption, LogicalVolume, read_encryption, read_volume};
 
 /// The subcommand of hx that answers a [`Request`] as root.
 pub const SUBCOMMAND: &str = "__disk-info-root";
+
+const STUCK: &str = "the device had stopped answering";
 
 /// What to find out.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +73,8 @@ pub struct TestResults {
     pub self_tests: Vec<(String, Outcome)>,
     /// The read of every byte, where it was needed.
     pub surface: Option<Result<Surface, String>>,
+    /// The byte at which the device stopped answering, which ended the tests.
+    pub stuck_at: Option<u64>,
 }
 
 impl Request {
@@ -135,10 +139,10 @@ impl TestResults {
     #[must_use]
     pub fn has_failed(&self) -> bool {
         let is_failed = |(_, outcome): &(_, Outcome)| matches!(outcome, Outcome::Failed(_));
-        let has_bad_blocks = |surface: &Surface| !surface.bad_blocks.is_empty();
-        self.self_tests.iter().any(is_failed)
+        self.stuck_at.is_some()
+            || self.self_tests.iter().any(is_failed)
             || matches!(&self.speed, Ok(speed) if speed.failed_reads > 0)
-            || matches!(&self.surface, Some(Ok(surface)) if has_bad_blocks(surface))
+            || matches!(&self.surface, Some(Ok(surface)) if surface.has_failed())
     }
 
     /// Not one test has a result.
@@ -180,8 +184,11 @@ pub fn inspect(request: &Request, report: &mut dyn FnMut(Progress)) -> Inspectio
         tests: None,
     };
     if let Some(test) = &request.test {
-        inspection.tests = Some(run_tests(test, &addresses, &inspection, report));
-        inspection.smart = read_health(&addresses);
+        let tests = run_tests(test, &addresses, &inspection, report);
+        if tests.stuck_at.is_none() {
+            inspection.smart = read_health(&addresses);
+        }
+        inspection.tests = Some(tests);
     }
     inspection
 }
@@ -211,7 +218,8 @@ fn run_tests(
     inspection: &Inspection,
     report: &mut dyn FnMut(Progress),
 ) -> TestResults {
-    let speed = measure_speed(&test.path, test.size, report);
+    let mut device = RawDevice::open(&test.path, test.size).map_err(|err| chain(&err));
+    let speed = with_device(&mut device, |device| measure_speed(device, report));
     let drives = addresses.iter().zip(&inspection.smart);
     let drives: Vec<Candidate> = drives
         .map(|((id, address), (_, smart))| Candidate {
@@ -220,16 +228,34 @@ fn run_tests(
             smart: smart.as_ref().map_err(String::as_str),
         })
         .collect();
-    let self_tests = run_self_tests(&drives, test.level, report);
+    let is_stuck = matches!(&device, Ok(device) if device.stuck_at().is_some());
+    let self_tests = if is_stuck {
+        let skip = |drive: &Candidate| (drive.id.clone(), Outcome::NotRun(STUCK.to_string()));
+        drives.iter().map(skip).collect()
+    } else {
+        run_self_tests(&drives, test.level, report)
+    };
     let has_result = |(_, outcome): &(_, Outcome)| !matches!(outcome, Outcome::NotRun(_));
     let is_covered = !self_tests.is_empty() && self_tests.iter().all(has_result);
     let surface = (test.level == TestLevel::Full && !is_covered)
-        .then(|| read_surface(&test.path, test.size, report).map_err(|err| chain(&err)));
+        .then(|| with_device(&mut device, |device| read_surface(device, report)));
     TestResults {
         level: test.level,
-        speed: speed.map_err(|err| chain(&err)),
+        speed,
         self_tests,
         surface,
+        stuck_at: device.ok().and_then(|device| device.stuck_at()),
+    }
+}
+
+fn with_device<T>(
+    device: &mut Result<RawDevice, String>,
+    test: impl FnOnce(&mut RawDevice) -> Result<T, TestError>,
+) -> Result<T, String> {
+    match device {
+        Ok(device) if device.stuck_at().is_some() => Err(STUCK.to_string()),
+        Ok(device) => test(device).map_err(|err| chain(&err)),
+        Err(reason) => Err(reason.clone()),
     }
 }
 
@@ -342,14 +368,34 @@ mod tests {
     }
 
     #[test]
+    fn a_device_that_stopped_answering_is_not_tested_again() {
+        let open = || {
+            Ok(|_: &mut [u8], _| {
+                std::thread::sleep(std::time::Duration::from_mins(1));
+                Ok(())
+            })
+        };
+        let limit = std::time::Duration::from_millis(50);
+        let mut device = Ok(RawDevice::start(1 << 20, limit, open).unwrap());
+        let test = |device: &mut RawDevice| measure_speed(device, &mut |_| {});
+        let error = with_device(&mut device, test).unwrap_err();
+        assert!(error.starts_with("cannot read the device: it did not answer"));
+        assert_eq!(with_device(&mut device, test).unwrap_err(), STUCK);
+    }
+
+    #[test]
     fn results_say_whether_a_test_failed_or_none_ran() {
         let mut results = TestResults {
             level: TestLevel::Lite,
             speed: Err("no".into()),
             self_tests: vec![("sda".into(), Outcome::NotRun("no".into()))],
             surface: None,
+            stuck_at: None,
         };
         assert!(results.is_empty() && !results.has_failed());
+        results.stuck_at = Some(4096);
+        assert!(results.has_failed());
+        results.stuck_at = None;
         results.self_tests = vec![("sda".into(), Outcome::Failed("bad".into()))];
         assert!(!results.is_empty() && results.has_failed());
     }

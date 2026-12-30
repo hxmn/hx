@@ -35,6 +35,10 @@ documentation and has not been checked on a Mac yet (BACKLOG-0005).
   `EINVAL`; block devices do not.
 - `device/type` of an `mmcblk<n>` is `SD` or `SDcombo` for an SD card and `MMC`
   for soldered eMMC.
+- `device/timeout` is how long a SCSI command may take, by default 30 seconds. The
+  driver `sd` tries five more times.
+- A process does not end while one of its threads waits for a disk, not even
+  after `SIGKILL`.
 - `lvs` and `cryptsetup status` need root.
 - A SCSI device lies in a directory `<host>:<channel>:<target>:<lun>`.
   `class/scsi_host/host<n>/proc_name` names the driver. `megaraid_sas` shows its

@@ -1,13 +1,13 @@
 //! Tests of a device. They only read (ADR-0016).
 
-mod device;
+pub(crate) mod device;
 pub mod self_test;
 pub mod speed;
 pub mod surface;
 
 use serde::{Deserialize, Serialize};
 
-use device::RawDevice;
+pub(crate) use device::RawDevice;
 
 /// The width of the picture of a device: how many places are measured.
 pub const PLACES: usize = 60;
@@ -28,6 +28,34 @@ pub struct Progress {
     pub step: Step,
     /// How much of it is done, in percent.
     pub percent: u64,
+    /// More about reading every byte.
+    pub reading: Option<Reading>,
+    /// For how many seconds the device has not answered, once that is unusual.
+    pub silence: Option<u64>,
+}
+
+impl Progress {
+    fn new(step: Step, percent: u64) -> Self {
+        Self {
+            step,
+            percent,
+            reading: None,
+            silence: None,
+        }
+    }
+}
+
+/// How far the read of every byte is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reading {
+    /// Bytes read.
+    pub done: u64,
+    /// Bytes to read.
+    pub total: u64,
+    /// Bytes per second so far, once that means something.
+    pub rate: Option<u64>,
+    /// Blocks that could not be read.
+    pub bad_blocks: usize,
 }
 
 /// What a test is doing.

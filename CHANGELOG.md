@@ -23,7 +23,7 @@ All notable changes to hx are documented in this file. The format follows
   without a device it lists the drives and asks for one.
 - `hx disk-info --allow-lite-test` measures the read speed and runs the short
   self-test of the drive, `--allow-full-test` the extended one. Tests only
-  read. `--no-color` prints without colors, `--json` prints a report.
+  read, and give up on a drive that stops answering. `--no-color` prints without colors, `--json` prints a report.
 - `hx shuttle [USER@]HOST` sends all TCP and DNS of the computer through an
   SSH server and blocks every other way out while it runs. If the connection
   dies, the computer stays offline and hx reconnects.

@@ -13,6 +13,7 @@ pub struct TestsEntry {
     pub speed: SpeedEntry,
     pub self_tests: Vec<OutcomeEntry>,
     pub surface: Option<SurfaceEntry>,
+    pub stuck_at: Option<u64>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -54,6 +55,7 @@ impl TestsEntry {
             speed: speed_entry(&tests.speed),
             self_tests: tests.self_tests.iter().map(outcome_entry).collect(),
             surface: tests.surface.as_ref().map(surface_entry),
+            stuck_at: tests.stuck_at,
         }
     }
 }
@@ -107,7 +109,7 @@ fn outcome_entry((drive, outcome): &(String, Outcome)) -> OutcomeEntry {
 fn surface_entry(surface: &Result<Surface, String>) -> SurfaceEntry {
     match surface {
         Ok(surface) => SurfaceEntry {
-            result: result_name(Some(surface.bad_blocks.is_empty())),
+            result: result_name(Some(!surface.has_failed())),
             reason: None,
             bytes_checked: Some(surface.checked),
             places: surface.places.clone(),

@@ -1,6 +1,5 @@
 //! How fast a device can be read.
 
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -13,6 +12,8 @@ const READS_PER_PLACE: u64 = 16;
 const TIME_PER_PLACE: Duration = Duration::from_millis(400);
 const RANDOM_TIME: Duration = Duration::from_secs(3);
 const RANDOM_READS: usize = 5000;
+// Why this limit: docs/adrs/ADR-0016-disk-info-sources-root-and-tests.md
+const FAILING_LIMIT: Duration = Duration::from_mins(2);
 
 /// The result of a speed test.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,18 +40,10 @@ pub struct Latency {
     pub rate: u64,
 }
 
-/// Measures the device at `path`, which has `size` bytes.
-///
-/// # Errors
-///
-/// Fails when the device cannot be opened, is smaller than 1 MiB, or no read
-/// works.
-pub fn measure_speed(
-    path: &Path,
-    size: u64,
+pub(crate) fn measure_speed(
+    device: &mut RawDevice,
     report: &mut dyn FnMut(Progress),
 ) -> Result<Speed, TestError> {
-    let mut device = RawDevice::open(path, size)?;
     if device.size() < MIB as u64 {
         return Err(TestError::TooSmall);
     }
@@ -59,15 +52,21 @@ pub fn measure_speed(
     let mut last_error = None;
     let mut total = (0, Duration::ZERO);
     for place in 0..PLACES {
-        report(progress(Step::Speed, place, PLACES));
-        match read_place(&mut device, place) {
+        if device.stuck_at().is_some() || device.failing() >= FAILING_LIMIT {
+            places.push(None);
+            continue;
+        }
+        let progress = Progress::new(Step::Speed, (place * 100 / PLACES) as u64);
+        report(progress.clone());
+        let mut on_silence = silence_report(report, progress);
+        match read_place(device, place, &mut on_silence) {
             Ok((bytes, time)) => {
                 places.push(Some(bytes_per_second(bytes, time.as_secs_f64())));
                 total = (total.0 + bytes, total.1 + time);
             }
             Err(err) => {
                 places.push(None);
-                failed_reads += 1;
+                failed_reads += u64::from(device.stuck_at().is_none());
                 last_error = Some(err);
             }
         }
@@ -75,7 +74,7 @@ pub fn measure_speed(
     if let Some(err) = last_error.filter(|_| total.0 == 0) {
         return Err(TestError::Read(err));
     }
-    let (times, failed) = read_randomly(&mut device, report);
+    let (times, failed) = read_randomly(device, report);
     Ok(Speed {
         places,
         average: bytes_per_second(total.0, total.1.as_secs_f64()),
@@ -84,21 +83,30 @@ pub fn measure_speed(
     })
 }
 
-fn progress(step: Step, done: usize, total: usize) -> Progress {
-    Progress {
-        step,
-        percent: (done * 100 / total.max(1)) as u64,
+fn silence_report(
+    report: &mut dyn FnMut(Progress),
+    progress: Progress,
+) -> impl FnMut(u64) + use<'_> {
+    move |seconds| {
+        report(Progress {
+            silence: Some(seconds),
+            ..progress.clone()
+        });
     }
 }
 
-fn read_place(device: &mut RawDevice, place: usize) -> std::io::Result<(u64, Duration)> {
+fn read_place(
+    device: &mut RawDevice,
+    place: usize,
+    on_silence: &mut dyn FnMut(u64),
+) -> std::io::Result<(u64, Duration)> {
     let mib = MIB as u64;
     let last = (device.size() / mib).saturating_sub(READS_PER_PLACE);
     let first = last * place as u64 / (PLACES as u64 - 1);
     let start = Instant::now();
     let mut bytes = 0;
     for index in first..(first + READS_PER_PLACE).min(device.size() / mib) {
-        device.read(index * mib, MIB)?;
+        device.read(index * mib, MIB, on_silence)?;
         bytes += mib;
         if start.elapsed() > TIME_PER_PLACE {
             break;
@@ -116,23 +124,20 @@ fn read_randomly(device: &mut RawDevice, report: &mut dyn FnMut(Progress)) -> (V
     let mut reported = 0;
     for _ in 0..RANDOM_READS {
         let elapsed = start.elapsed();
-        if elapsed > RANDOM_TIME {
+        if elapsed > RANDOM_TIME || device.stuck_at().is_some() {
             break;
         }
         let percent = elapsed.as_millis() * 100 / RANDOM_TIME.as_millis();
         if percent >= reported {
             let percent = u64::try_from(percent).unwrap_or(100);
-            report(Progress {
-                step: Step::Latency,
-                percent,
-            });
+            report(Progress::new(Step::Latency, percent));
             reported = u128::from(percent) + 5;
         }
         state = next_random(state);
-        let read = Instant::now();
-        match device.read(state % blocks * BLOCK as u64, BLOCK) {
-            Ok(()) => times.push(read.elapsed()),
-            Err(_) => failed += 1,
+        let mut on_silence = silence_report(report, Progress::new(Step::Latency, 100));
+        match device.read(state % blocks * BLOCK as u64, BLOCK, &mut on_silence) {
+            Ok(time) => times.push(time),
+            Err(_) => failed += u64::from(device.stuck_at().is_none()),
         }
     }
     (times, failed)
@@ -156,6 +161,8 @@ fn summarize(mut times: Vec<Duration>) -> Option<Latency> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     #[test]
@@ -175,10 +182,11 @@ mod tests {
         file.as_file().set_len(8 * MIB as u64 + 100).unwrap();
         let mut steps = Vec::new();
         let mut report = |progress: Progress| steps.push(progress.step);
-        let speed = match measure_speed(file.path(), 8 * MIB as u64 + 100, &mut report) {
+        let mut device = match RawDevice::open(file.path(), 8 * MIB as u64 + 100) {
             Err(TestError::Open(err)) if err.kind() == std::io::ErrorKind::InvalidInput => return,
             result => result.unwrap(),
         };
+        let speed = measure_speed(&mut device, &mut report).unwrap();
         assert_eq!(speed.places.len(), PLACES);
         assert!(speed.places.iter().all(Option::is_some));
         assert_eq!(speed.failed_reads, 0);
@@ -189,7 +197,28 @@ mod tests {
 
     #[test]
     fn a_missing_device_is_an_error() {
-        let result = measure_speed(Path::new("/nonexistent"), 1 << 30, &mut |_| {});
+        let result = RawDevice::open(Path::new("/nonexistent"), 1 << 30);
         assert!(matches!(result, Err(TestError::Open(_))));
+    }
+
+    #[test]
+    fn a_device_that_stops_answering_keeps_the_places_before() {
+        let half = 64 * MIB as u64;
+        let open = move || {
+            Ok(move |_: &mut [u8], offset| {
+                if offset >= half {
+                    std::thread::sleep(Duration::from_mins(1));
+                }
+                Ok(())
+            })
+        };
+        let limit = Duration::from_secs(1);
+        let mut device = RawDevice::start(2 * half, limit, open).unwrap();
+        let speed = measure_speed(&mut device, &mut |_| {}).unwrap();
+        assert_eq!(speed.places.len(), PLACES);
+        assert!(speed.places[0].is_some() && speed.places[PLACES - 1].is_none());
+        assert_eq!(speed.failed_reads, 0);
+        assert_eq!(speed.latency, None);
+        assert_eq!(device.stuck_at(), Some(half));
     }
 }

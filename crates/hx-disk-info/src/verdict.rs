@@ -4,6 +4,7 @@ mod drive;
 
 use crate::inspect::Inspection;
 use crate::model::{DiskInfo, Drive, Layer, RaidRole};
+use crate::testing::device::READ_LIMIT;
 use crate::testing::self_test::Outcome;
 use drive::assess_drive;
 pub use drive::{attribute_verdict, temperature_verdict};
@@ -146,6 +147,14 @@ fn assess_tests(info: &DiskInfo, inspection: &Inspection, findings: &mut Vec<Fin
             text,
         });
     };
+    if let Some(offset) = tests.stuck_at {
+        let minutes = READ_LIMIT.as_secs() / 60;
+        let text = format!(
+            "it did not answer for {minutes} minutes at byte {offset}: \
+             the drive, its reader or its cable may be broken"
+        );
+        add(&selected, text);
+    }
     if let Ok(speed) = &tests.speed
         && speed.failed_reads > 0
     {
@@ -155,7 +164,10 @@ fn assess_tests(info: &DiskInfo, inspection: &Inspection, findings: &mut Vec<Fin
         );
     }
     if let Some(Ok(surface)) = &tests.surface
-        && !surface.bad_blocks.is_empty()
+        && surface.has_failed()
+        && tests
+            .stuck_at
+            .is_none_or(|_| !surface.bad_blocks.is_empty())
     {
         let count = surface.bad_blocks.len();
         add(&selected, format!("blocks that cannot be read: {count}"));

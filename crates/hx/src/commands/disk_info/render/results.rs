@@ -46,13 +46,16 @@ fn add_missing(sheet: &mut Sheet, name: &str, reason: &str) {
 
 fn add_surface(sheet: &mut Sheet, surface: &Surface) {
     let checked = format_size(surface.checked);
-    if surface.bad_blocks.is_empty() {
+    if surface.bad_blocks.is_empty() && surface.stopped {
+        let text = format!("only {checked} could be read, then the test ended early");
+        add_result(sheet, "Surface", Mark::Bad, &text);
+    } else if surface.bad_blocks.is_empty() {
         let text = format!("all {checked} can be read");
         add_result(sheet, "Surface", Mark::Good, &text);
     } else {
         let count = surface.bad_blocks.len();
         let end = if surface.stopped {
-            "; too many, so the test ended early"
+            "; the test ended early"
         } else {
             ""
         };

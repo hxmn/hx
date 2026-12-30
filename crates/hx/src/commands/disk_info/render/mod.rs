@@ -103,7 +103,7 @@ fn hint(drive: &Drive, inspection: &Inspection) -> Option<&'static str> {
     let tests = inspection.tests.as_ref();
     match tests.and_then(|tests| tests.surface.as_ref()) {
         None => Some(advice),
-        Some(Ok(surface)) if surface.bad_blocks.is_empty() => {
+        Some(Ok(surface)) if !surface.has_failed() => {
             Some("All of it can be read, but without health data its wear stays unknown.")
         }
         Some(_) => None,

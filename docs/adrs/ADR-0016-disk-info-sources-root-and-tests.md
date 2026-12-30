@@ -5,7 +5,8 @@
 - Choices: [CHOICE-0003](../choices/CHOICE-0003-disk-info-tests.md),
   [CHOICE-0004](../choices/CHOICE-0004-disk-info-without-a-password.md),
   [CHOICE-0005](../choices/CHOICE-0005-disk-info-volumes-without-a-copy.md),
-  [CHOICE-0006](../choices/CHOICE-0006-disk-info-raid-controllers.md)
+  [CHOICE-0006](../choices/CHOICE-0006-disk-info-raid-controllers.md),
+  [CHOICE-0007](../choices/CHOICE-0007-disk-info-time-limits.md)
 
 ## Context
 
@@ -64,6 +65,28 @@ others. Outside a terminal hx exits with 2 and names the drives.
   macOS.
 - `--allow-full-test` lets the drive read its own surface. hx reads all of it
   only when a drive cannot, because doing both takes twice as long.
+
+### Time limits
+
+A broken device may answer late or never, so nothing waits for it forever
+(CHOICE-0007).
+
+- One read: 3 minutes. Linux itself gives up on a SCSI command after 30 seconds
+  and tries five more times, so a drive that reports a bad sector is still heard.
+  Then the tests end, the drive is failing, and what was read is kept.
+- Reads that fail: 10 minutes in all while every byte is read, 2 minutes in the
+  speed test. Otherwise a region of bad sectors could take days.
+- A program such as `smartctl` or `diskutil`: 2 minutes.
+- A self-test: three times what the drive says, at least 15 minutes and at most
+  72 hours. It goes on in the drive.
+- The whole read has no limit, because a large HDD takes a day. hx shows the bytes,
+  the speed and the time left twice a second, and after 5 seconds without an
+  answer how long it has been waiting.
+
+Nobody can interrupt a read that hangs in the system. So a thread of its own
+reads, and hx leaves it behind. The root helper cannot end before that read
+does; hx waits 5 seconds for it. With `--no-sudo`, or as root, hx shows its report
+but may itself end only when the device is unplugged.
 
 ### Verdict
 
