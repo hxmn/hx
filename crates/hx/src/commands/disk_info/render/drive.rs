@@ -9,6 +9,7 @@ use crate::ui::paint::Tone;
 
 const LISTED_TESTS: usize = 5;
 const HOURS_PER_DAY: u64 = 24;
+const HOURS_PER_YEAR: u64 = 8766;
 const DECIMAL_UNITS: [(&str, u64); 3] = [
     ("TB", 1_000_000_000_000),
     ("GB", 1_000_000_000),
@@ -105,6 +106,15 @@ pub fn format_capacity(bytes: u64) -> String {
     }
 }
 
+/// `200 days`, or `9.6 years` from the first year on.
+pub fn format_age(hours: u64) -> String {
+    if hours < HOURS_PER_YEAR {
+        return format!("{} days", hours / HOURS_PER_DAY);
+    }
+    let tenths = (hours * 10 + HOURS_PER_YEAR / 2) / HOURS_PER_YEAR;
+    format!("{}.{} years", tenths / 10, tenths % 10)
+}
+
 /// How the drive is doing.
 pub fn add_health(sheet: &mut Sheet, drive: &Drive) {
     let smart = drive.smart.as_ref();
@@ -126,7 +136,7 @@ pub fn add_health(sheet: &mut Sheet, drive: &Drive) {
         add_wear(sheet, smart);
         add_counts(sheet, smart);
         add_attributes(sheet, &smart.attributes);
-        add_self_tests(sheet, &smart.self_tests);
+        add_self_tests(sheet, smart);
     }
 }
 
@@ -176,10 +186,10 @@ fn add_wear(sheet: &mut Sheet, smart: &Smart) {
 
 fn add_counts(sheet: &mut Sheet, smart: &Smart) {
     if let Some(hours) = smart.power_on_hours {
-        let days = hours / HOURS_PER_DAY;
+        let age = format_age(hours);
         let cycles = smart.power_cycles;
         let cycles = cycles.map(|count| format!(", power cycles: {count}"));
-        let text = format!("{days} days ({hours} hours){}", cycles.unwrap_or_default());
+        let text = format!("{age} ({hours} hours){}", cycles.unwrap_or_default());
         sheet.field("Has run for", &text);
     }
     sheet.known_field("Written", smart.bytes_written.map(format_size));
@@ -198,11 +208,7 @@ fn add_attributes(sheet: &mut Sheet, attributes: &[Attribute]) {
     let header = format!("   ID  {:<26}  VALUE  WORST  LIMIT  RAW", "ATTRIBUTE");
     sheet.line(&sheet.paint(Tone::Dim, &header));
     for attribute in attributes {
-        let mark = match attribute_verdict(attribute) {
-            Verdict::Failing => Mark::Bad,
-            Verdict::Attention => Mark::Attention,
-            Verdict::Good | Verdict::Unknown => Mark::Good,
-        };
+        let mark = Mark::of(attribute_verdict(attribute));
         let Attribute {
             id,
             value,
@@ -219,23 +225,36 @@ fn add_attributes(sheet: &mut Sheet, attributes: &[Attribute]) {
     }
 }
 
-fn add_self_tests(sheet: &mut Sheet, tests: &[SelfTestEntry]) {
-    if tests.is_empty() {
+fn add_self_tests(sheet: &mut Sheet, smart: &Smart) {
+    if smart.self_tests.is_empty() {
         return;
     }
+    let tests = smart.self_tests.iter().take(LISTED_TESTS);
+    let times: Vec<String> = tests.clone().map(|test| time_text(test, smart)).collect();
+    let width = times.iter().map(|time| time.chars().count()).max();
+    let width = width.unwrap_or(0);
     sheet.blank();
     sheet.line(&sheet.paint(Tone::Dim, "LATEST SELF-TESTS"));
-    for test in tests.iter().take(LISTED_TESTS) {
+    for (test, time) in tests.zip(&times) {
         let mark = sheet.mark(match test.passed {
             Some(true) => Mark::Good,
             Some(false) => Mark::Bad,
             None => Mark::Unknown,
         });
-        let hours = test.hours.map(|hours| format!("at {hours} h"));
-        let hours = hours.unwrap_or_default();
         sheet.line(&format!(
-            "{mark} {:<18}  {hours:<11}  {}",
+            "{mark} {:<18}  {time:<width$}  {}",
             test.kind, test.status
         ));
+    }
+}
+
+fn time_text(test: &SelfTestEntry, smart: &Smart) -> String {
+    let Some(hours) = test.hours else {
+        return String::new();
+    };
+    let since = smart.power_on_hours.and_then(|now| now.checked_sub(hours));
+    match since {
+        Some(since) => format!("at {hours} h, {} of use ago", format_age(since)),
+        None => format!("at {hours} h"),
     }
 }

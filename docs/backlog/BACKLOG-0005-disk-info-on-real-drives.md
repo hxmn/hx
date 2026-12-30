@@ -2,7 +2,8 @@
 
 Found in PLAN-0007, section 7. It was developed in a Linux VM, whose drives are
 virtual. SMART is covered by reports of real drives, macOS only by made-up
-output of `diskutil`.
+output of `diskutil`. Four SATA HDDs joined by LVM were read correctly on Linux,
+without a test.
 
 - An HDD, a SATA SSD, an NVMe SSD and a USB drive, with
   `--allow-lite-test`: does the self-test start, show progress and end?

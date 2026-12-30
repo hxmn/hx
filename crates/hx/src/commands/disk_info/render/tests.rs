@@ -153,6 +153,7 @@ fn a_failing_hdd_names_every_reason_first() {
     info.drives[0].set_smart(Smart {
         passed: Some(false),
         rotation_rpm: Some(7200),
+        power_on_hours: Some(79_028),
         attributes: vec![
             attribute(5, "Reallocated_Sector_Ct", 1975, AttributeFailure::Now),
             attribute(12, "Power_Cycle_Count", 86, AttributeFailure::Never),
@@ -181,7 +182,7 @@ fn a_failing_hdd_names_every_reason_first() {
     assert_eq!(marks, ["✘", "✔", "▲"]);
     assert_eq!(
         health.iter().rfind(|line| !line.is_empty()),
-        Some(&"  ✘ Extended offline    at 65540 h   Completed: read failure")
+        Some(&"  ✘ Extended offline    at 65540 h, 1.5 years of use ago  Completed: read failure")
     );
 }
 
@@ -249,6 +250,48 @@ fn an_array_is_drawn_on_each_of_its_drives() {
     assert_eq!(tree[1], tree[3]);
     assert!(tree[1].starts_with("  └─ md0 ◀"));
     assert!(tree[1].ends_with("degraded"));
+}
+
+#[test]
+fn several_drives_are_compared() {
+    let mut info = ssd();
+    let drive = |id: &str, serial: &str, smart: Option<Smart>| Drive {
+        id: id.into(),
+        serial: Some(serial.into()),
+        smart,
+        ..Drive::default()
+    };
+    let smart = Smart {
+        passed: Some(true),
+        temperature: Some(55),
+        temperature_limit: Some(60),
+        power_on_hours: Some(84_026),
+        bytes_written: Some(60 << 40),
+        ..Smart::default()
+    };
+    info.drives = vec![
+        drive("sda", "ABC123", Some(smart)),
+        drive("sdb", "ABC124", None),
+    ];
+    let lines = plain(&info, &Inspection::default());
+    assert_eq!(
+        section(&lines, "Drives"),
+        [
+            "    DRIVE  SERIAL NUMBER  HAS RUN FOR  TEMPERATURE  WRITTEN",
+            "  ▲ sda    ABC123         9.6 years    55 °C        60.0 TiB",
+            "  ? sdb    ABC124         ?            ?            ?",
+            "",
+        ]
+    );
+    let lines = plain(&ssd(), &Inspection::default());
+    assert_eq!(section(&lines, "Drives"), Vec::<&str>::new());
+}
+
+#[test]
+fn an_age_is_told_in_years_from_the_first_one_on() {
+    assert_eq!(drive::format_age(8765), "365 days");
+    assert_eq!(drive::format_age(8766), "1.0 years");
+    assert_eq!(drive::format_age(13_488), "1.5 years");
 }
 
 #[test]

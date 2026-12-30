@@ -1,5 +1,6 @@
 //! What `hx disk-info` prints: a headline, then one section after another.
 
+mod compare;
 mod drive;
 mod layers;
 mod results;
@@ -40,6 +41,7 @@ pub fn page(
     add_headline(&mut sheet, info, findings);
     sheet.heading("Layers");
     layers::add_tree(&mut sheet, info);
+    compare::add_drives(&mut sheet, info, findings);
     add_space(&mut sheet, info, inspection);
     if let Some(layer) = info.selected_layer() {
         layers::add_details(&mut sheet, layer, inspection);
@@ -75,9 +77,8 @@ fn add_headline(sheet: &mut Sheet, info: &DiskInfo, findings: &[Finding]) {
     }
     for finding in findings {
         let mark = match finding.verdict {
-            Verdict::Failing => Mark::Bad,
-            Verdict::Attention => Mark::Attention,
-            Verdict::Good | Verdict::Unknown => Mark::Hint,
+            Verdict::Good => Mark::Hint,
+            verdict => Mark::of(verdict),
         };
         let subject = sheet.paint(Tone::Strong, &finding.subject);
         sheet.line(&format!("{} {subject}: {}", sheet.mark(mark), finding.text));

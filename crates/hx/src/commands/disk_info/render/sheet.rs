@@ -1,3 +1,5 @@
+use hx_disk_info::Verdict;
+
 use crate::ui::paint::{Paint, Tone};
 
 const NAME_WIDTH: usize = 17;
@@ -17,6 +19,15 @@ pub enum Mark {
 }
 
 impl Mark {
+    pub fn of(verdict: Verdict) -> Self {
+        match verdict {
+            Verdict::Failing => Self::Bad,
+            Verdict::Attention => Self::Attention,
+            Verdict::Good => Self::Good,
+            Verdict::Unknown => Self::Unknown,
+        }
+    }
+
     fn parts(self) -> (Tone, &'static str) {
         match self {
             Self::Good => (Tone::Good, "✔"),

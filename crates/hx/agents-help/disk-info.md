@@ -41,7 +41,7 @@ never written are higher than what the flash memory can do.
 ### Output
 
 Text for people, in sections: the verdict with its reasons, `Layers`,
-`Space`, `Device`, and for each drive `Drive` and `Health of`, then `Tests`.
+`Drives` when there are several, `Space`, `Device`, and for each drive `Drive` and `Health of`, then `Tests`.
 Notes about what is missing go to stderr. Programs should use `--json`.
 
 | Verdict | Meaning |
