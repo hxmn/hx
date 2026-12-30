@@ -4,7 +4,7 @@
 - Date: 2026-12-30
 - Choices: [CHOICE-0003](../choices/CHOICE-0003-disk-info-tests.md),
   [CHOICE-0004](../choices/CHOICE-0004-disk-info-without-a-password.md),
-  [CHOICE-0005](../choices/CHOICE-0005-disk-info-volumes-without-a-copy.md),
+  [CHOICE-0005](../choices/done/CHOICE-0005-disk-info-volumes-without-a-copy.md),
   [CHOICE-0006](../choices/CHOICE-0006-disk-info-raid-controllers.md),
   [CHOICE-0007](../choices/CHOICE-0007-disk-info-time-limits.md)
 
@@ -97,9 +97,9 @@ word.
 
 - A volume that needs several drives is lost with the first of them. hx works
   that out from `/sys`, so it says so without root, and also when one of its
-  drives is selected. This alone is a finding that is good to know: people
-  join drives on purpose. It needs attention once one of these drives has a
-  finding (CHOICE-0005).
+  drives is selected. It always needs attention, also while all of these drives
+  are sound: people who joined drives on purpose should still know what they
+  risk (CHOICE-0005).
 - Where hx cannot tell whether there is a copy, it says nothing.
 - A drive needs attention from 5 °C below its limit.
 - An array of a RAID controller is judged by all drives behind the controller. A

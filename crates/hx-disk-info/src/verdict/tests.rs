@@ -195,7 +195,7 @@ fn a_full_or_damaged_file_system_needs_attention() {
 }
 
 #[test]
-fn a_volume_on_several_drives_is_as_safe_as_the_worst_of_them() {
+fn a_volume_on_several_drives_always_needs_attention() {
     let mut info = info(sound());
     let volume = |id: &str, parent: &str| Layer {
         id: id.into(),
@@ -212,10 +212,10 @@ fn a_volume_on_several_drives_is_as_safe_as_the_worst_of_them() {
     };
     assert_eq!(
         (finding.verdict, finding.subject.as_str()),
-        (Verdict::Good, "root")
+        (Verdict::Attention, "root")
     );
     assert!(finding.text.starts_with("on 2 drives without a copy"));
-    assert_eq!(verdict(&info, &findings), Verdict::Good);
+    assert_eq!(verdict(&info, &findings), Verdict::Attention);
 
     info.selected = "top".into();
     if let Some(smart) = &mut info.drives[0].smart {
@@ -224,10 +224,9 @@ fn a_volume_on_several_drives_is_as_safe_as_the_worst_of_them() {
     let findings = assess(&info, &Inspection::default());
     let subjects = findings.iter().map(|finding| finding.subject.as_str());
     assert_eq!(subjects.collect::<Vec<_>>(), ["sda", "top"]);
-    assert_eq!(findings[1].verdict, Verdict::Attention);
     info.drives[0].smart = None;
     let findings = assess(&info, &Inspection::default());
-    assert_eq!(verdict(&info, &findings), Verdict::Unknown);
+    assert_eq!(verdict(&info, &findings), Verdict::Attention);
 }
 
 #[test]

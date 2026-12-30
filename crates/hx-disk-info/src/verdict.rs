@@ -117,17 +117,9 @@ fn assess_spread(info: &DiskInfo, findings: &mut Vec<Finding>) {
         None => spread.iter().filter(is_first).copied().collect(),
     };
     for layer in layers {
-        let is_bad = |finding: &Finding| {
-            finding.verdict > Verdict::Good && layer.needed_drives.contains(&finding.subject)
-        };
-        let verdict = if findings.iter().any(is_bad) {
-            Verdict::Attention
-        } else {
-            Verdict::Good
-        };
         let count = layer.needed_drives.len();
         findings.push(Finding {
-            verdict,
+            verdict: Verdict::Attention,
             subject: layer.name.clone(),
             text: format!("on {count} drives without a copy: it is lost if one of them fails"),
         });

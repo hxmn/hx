@@ -48,7 +48,7 @@ Notes about what is missing go to stderr. Programs should use `--json`.
 | Verdict | Meaning |
 |---------|---------|
 | `FAILING` | Data is in danger: the drive expects to fail, a self-test failed, an attribute reached its limit, or something could not be read during a test, or the device stopped answering. Advise a backup before anything else. |
-| `NEEDS ATTENTION` | Bad sectors, data errors, 90% of the endurance used, a temperature within 5 °C of the limit, a degraded array, errors on record in the file system, a file system that is 95% full, or a volume without a copy on several drives of which one has a finding. |
+| `NEEDS ATTENTION` | Bad sectors, data errors, 90% of the endurance used, a temperature within 5 °C of the limit, a degraded array, errors on record in the file system, a file system that is 95% full, or a volume on several drives without a copy, also while all of them are sound. |
 | `HEALTHY` | Every drive calls itself healthy and nothing else is wrong. |
 | `HEALTH UNKNOWN` | A drive says nothing: it is virtual, an SD card, most USB sticks or an array of a RAID controller, `smartctl` is missing, or hx was not root. This is not a good sign or a bad one. |
 
@@ -137,8 +137,8 @@ behind other controllers; the verdict is then `HEALTH UNKNOWN`.
   `null` means not known or not there.
 - `verdict` is `failing`, `attention`, `good` or `unknown`, as in the table
   above. `findings` has the reasons, the worst first. A finding
-  that is `good` itself, such as a volume without a copy on several sound
-  drives, is only good to know.
+  that is `good` itself, such as what a RAID controller hides about an array,
+  is only good to know.
 - `selected` is the `id` of the layer that `DEVICE` names. `layers` has each
   layer after those in its `parents`.
 - `needed_drives` has the drives whose failure alone loses the data of the

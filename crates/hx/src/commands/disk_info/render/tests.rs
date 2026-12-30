@@ -130,10 +130,25 @@ fn a_healthy_ssd_below_a_volume() {
 #[test]
 fn what_is_good_to_know_leaves_a_disk_healthy() {
     let mut info = ssd();
-    info.layers[2].needed_drives = vec!["nvme0n1".into(), "nvme1n1".into()];
+    let physical = Drive {
+        raid: Some(RaidRole::Physical(0)),
+        ..info.drives[0].clone()
+    };
+    info.drives[0].raid = Some(RaidRole::Array(0));
+    info.drives[0].smart = None;
+    info.drives.push(physical);
     let lines = plain(&info, &Inspection::default());
     assert!(lines[1].ends_with("✔ HEALTHY"));
-    let expected = "  • my--vg-root: on 2 drives without a copy: it is lost if one of them fails";
+    assert!(lines[4].starts_with("  • nvme0n1: the RAID controller hides"));
+}
+
+#[test]
+fn a_volume_without_a_copy_needs_attention_on_sound_drives() {
+    let mut info = ssd();
+    info.layers[2].needed_drives = vec!["nvme0n1".into(), "nvme1n1".into()];
+    let lines = plain(&info, &Inspection::default());
+    assert!(lines[1].ends_with("▲ NEEDS ATTENTION"));
+    let expected = "  ▲ my--vg-root: on 2 drives without a copy: it is lost if one of them fails";
     assert_eq!(lines[4], expected);
 }
 
