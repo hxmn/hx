@@ -9,7 +9,7 @@ use std::process::Command;
 
 use plist::{Dictionary, Value};
 
-use crate::graph::{Parents, natural_key, related};
+use crate::graph::{Parents, natural_key, needed_drives, related};
 use crate::model::{DiskInfo, Drive, Filesystem, Layer, LayerKind, Medium, Mount, Partition};
 use crate::read::{ReadError, read_space};
 
@@ -64,7 +64,10 @@ pub fn read_disk(selected: &str, run: &Run) -> Result<DiskInfo, ReadError> {
             info.drives.push(read_drive(id, &details));
         }
         let listed: Vec<String> = below.into_iter().filter(|id| ids.contains(id)).collect();
-        info.layers.push(read_layer(id, listed, &details, &list));
+        let mut layer = read_layer(id, listed, &details, &list);
+        // Fusion drives and joined disks keep one copy: docs/specs/SPEC-0008-disks.md
+        layer.needed_drives = needed_drives(&parents, id, &|_| Some(0));
+        info.layers.push(layer);
     }
     profile::complete_drives(&mut info.drives, run);
     Ok(info)
@@ -152,6 +155,7 @@ fn read_layer(id: &str, parents: Vec<String>, info: &Dictionary, list: &Dictiona
         kind,
         size: unsigned(info, "Size").or_else(|| unsigned(info, "TotalSize")),
         parents,
+        needed_drives: Vec::new(),
         read_only: is_read_only,
         filesystem,
         mounts: mount.into_iter().collect(),

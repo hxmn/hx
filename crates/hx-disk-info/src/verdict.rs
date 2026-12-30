@@ -27,7 +27,7 @@ pub enum Verdict {
 /// One reason for a verdict.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
-    /// What it means for the disk.
+    /// What it means for the disk. A good one is only good to know.
     pub verdict: Verdict,
     /// The name of the layer or the id of the drive it is about.
     pub subject: String,
@@ -35,7 +35,7 @@ pub struct Finding {
     pub text: String,
 }
 
-/// The worst of the `findings`; good or unknown when there are none.
+/// The worst of the `findings`; good or unknown when nothing is wrong.
 #[must_use]
 pub fn verdict(info: &DiskInfo, findings: &[Finding]) -> Verdict {
     let says_something =
@@ -47,11 +47,12 @@ pub fn verdict(info: &DiskInfo, findings: &[Finding]) -> Verdict {
     } else {
         Verdict::Unknown
     };
-    let worst = findings.iter().map(|finding| finding.verdict).max();
+    let wrong = findings.iter().map(|finding| finding.verdict);
+    let worst = wrong.filter(|verdict| *verdict > Verdict::Good).max();
     worst.unwrap_or(without)
 }
 
-/// Everything that is wrong, the worst first.
+/// Everything that is wrong, the worst first, then what is good to know.
 #[must_use]
 pub fn assess(info: &DiskInfo, inspection: &Inspection) -> Vec<Finding> {
     let mut findings = Vec::new();
@@ -62,6 +63,7 @@ pub fn assess(info: &DiskInfo, inspection: &Inspection) -> Vec<Finding> {
         assess_drive(drive, &mut findings);
     }
     assess_tests(info, inspection, &mut findings);
+    assess_spread(info, &mut findings);
     findings.sort_by_key(|finding| std::cmp::Reverse(finding.verdict));
     findings
 }
@@ -97,6 +99,33 @@ fn assess_layer(layer: &Layer, findings: &mut Vec<Finding>) {
                 format!("the file system is {used}% full"),
             );
         }
+    }
+}
+
+fn assess_spread(info: &DiskInfo, findings: &mut Vec<Finding>) {
+    let is_spread = |layer: &&Layer| layer.needed_drives.len() > 1;
+    let spread: Vec<&Layer> = info.layers.iter().filter(is_spread).collect();
+    let selected = spread.iter().find(|layer| layer.id == info.selected);
+    let is_first = |layer: &&&Layer| !spread.iter().any(|below| layer.parents.contains(&below.id));
+    let layers = match selected {
+        Some(layer) => vec![*layer],
+        None => spread.iter().filter(is_first).copied().collect(),
+    };
+    for layer in layers {
+        let is_bad = |finding: &Finding| {
+            finding.verdict > Verdict::Good && layer.needed_drives.contains(&finding.subject)
+        };
+        let verdict = if findings.iter().any(is_bad) {
+            Verdict::Attention
+        } else {
+            Verdict::Good
+        };
+        let count = layer.needed_drives.len();
+        findings.push(Finding {
+            verdict,
+            subject: layer.name.clone(),
+            text: format!("on {count} drives without a copy: it is lost if one of them fails"),
+        });
     }
 }
 

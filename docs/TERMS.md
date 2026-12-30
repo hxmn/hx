@@ -88,10 +88,11 @@ as `dhcp`, `dns`, `icmp`, `ip`, `lan`, `mtu`, `nft`, `pf`, `quic`,
 | attribute | A numbered value that an ATA drive reports about itself. |
 | container | The part of a drive that APFS volumes share. |
 | drive | A layer with nothing below it: usually the hardware, or a virtual one. |
-| finding | One reason for a verdict. |
+| finding | One reason for a verdict, or something that is only good to know. |
 | inspection | What the part that may need root has found out. |
 | layer | A block device, seen as part of a stack: a drive, a partition, a volume. |
 | medium | What a drive stores data on: `hdd`, `ssd` or, in a virtual machine, unknown. |
+| needed drive | A drive whose failure alone loses the data of a layer. |
 | selected layer | The device the user named. |
 | self-test | A test that runs inside a drive: short or extended. |
 | SMART | What a drive reports about its health. |

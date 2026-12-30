@@ -47,7 +47,7 @@ Notes about what is missing go to stderr. Programs should use `--json`.
 | Verdict | Meaning |
 |---------|---------|
 | `FAILING` | Data is in danger: the drive expects to fail, a self-test failed, an attribute reached its limit, or something could not be read during a test. Advise a backup before anything else. |
-| `NEEDS ATTENTION` | Bad sectors, data errors, 90% of the endurance used, a temperature within 5 °C of the limit, a degraded array, errors on record in the file system, or a file system that is 95% full. |
+| `NEEDS ATTENTION` | Bad sectors, data errors, 90% of the endurance used, a temperature within 5 °C of the limit, a degraded array, errors on record in the file system, a file system that is 95% full, or a volume without a copy on several drives of which one has a finding. |
 | `HEALTHY` | Every drive calls itself healthy and nothing else is wrong. |
 | `HEALTH UNKNOWN` | A drive says nothing: it is virtual, `smartctl` is missing, or hx was not root. This is not a good sign or a bad one. |
 
@@ -68,7 +68,7 @@ looked into.
   "layers": [
     {
       "id": "dm-1", "name": "my--vg-root", "path": "/dev/mapper/my--vg-root",
-      "kind": "lvm", "size": 1999844147200, "parents": ["nvme0n1p3"],
+      "kind": "lvm", "size": 1999844147200, "parents": ["nvme0n1p3"], "needed_drives": ["nvme0n1"],
       "read_only": false, "degraded": false, "detail": null, "partition": null,
       "filesystem": { "type": "ext4", "label": null, "uuid": "2dd1…", "errors": 0, "bytes_written": 11654908928 },
       "mounts": [
@@ -121,9 +121,15 @@ looked into.
 - Sizes are bytes, speeds bytes per second, temperatures degrees Celsius.
   `null` means not known or not there.
 - `verdict` is `failing`, `attention`, `good` or `unknown`, as in the table
-  above. `findings` has the reasons, the worst first.
+  above. `findings` has the reasons, the worst first. A finding
+  that is `good` itself, such as a volume without a copy on several sound
+  drives, is only good to know.
 - `selected` is the `id` of the layer that `DEVICE` names. `layers` has each
   layer after those in its `parents`.
+- `needed_drives` has the drives whose failure alone loses the data of the
+  layer, also when they are not in `drives`. More than one means that nothing
+  is stored twice and any of them takes all of it. It is empty for a mirror,
+  and when hx does not know.
 - `kind` is `drive`, `partition`, `crypt`, `lvm`, `raid`, `mapped`, `loop`,
   `apfs_container` or `apfs_volume`.
 - `partition` has `number`, `purpose`, `label` and `uuid`.

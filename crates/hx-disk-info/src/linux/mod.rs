@@ -2,12 +2,13 @@
 
 mod drive;
 mod mounts;
+mod spare;
 mod udev;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::graph::{Parents, natural_key, related};
+use crate::graph::{Parents, natural_key, needed_drives, related};
 use crate::model::{DiskInfo, Drive, Filesystem, Layer, LayerKind, Partition};
 use crate::read::ReadError;
 use mounts::MountTable;
@@ -47,6 +48,7 @@ impl Linux {
             selected,
             ..DiskInfo::default()
         };
+        let spare = |id: &str| spare::read_spare(id, &self.device_dir(id));
         for id in &ids {
             let dir = self.device_dir(id);
             let properties = Properties::read(&self.udev, &text(&dir, "dev").unwrap_or_default());
@@ -55,8 +57,9 @@ impl Linux {
                 info.drives.push(self.read_drive(id, &dir, &properties));
             }
             let listed = below.into_iter().filter(|id| ids.contains(id)).collect();
-            info.layers
-                .push(self.read_layer(id, listed, &dir, &properties, &mounts));
+            let mut layer = self.read_layer(id, listed, &dir, &properties, &mounts);
+            layer.needed_drives = needed_drives(&parents, id, &spare);
+            info.layers.push(layer);
         }
         Ok(info)
     }
@@ -118,6 +121,7 @@ impl Linux {
             kind,
             size: number(dir, "size").map(|sectors| sectors * SECTOR),
             parents,
+            needed_drives: Vec::new(),
             read_only: number(dir, "ro") == Some(1),
             filesystem: self.read_filesystem(id, properties),
             mounts: mounts.of_device(&text(dir, "dev").unwrap_or_default(), id, &path),

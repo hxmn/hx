@@ -184,6 +184,86 @@ fn an_hdd_is_recognised_and_shows_what_is_on_it() {
 }
 
 #[test]
+fn a_volume_names_the_drives_it_cannot_do_without() {
+    let system = FakeSystem::new().unwrap();
+    let bus = "pci0000:00/0000:00:17.0";
+    for (drive, number) in [("sda", 0), ("sdb", 1)] {
+        let dir = format!("{bus}/{drive}");
+        system.add(&dir, &format!("8:{number}"), &[]).unwrap();
+    }
+    let volume = |name, below: [&'static str; 2]| {
+        [
+            ("dm/name", name),
+            ("dm/uuid", "LVM-abc"),
+            (below[0], ""),
+            (below[1], ""),
+        ]
+    };
+    let drives = ["slaves/sda/x", "slaves/sdb/x"];
+    let needed = |minor: u32, files: &[(&str, &str)]| {
+        let dir = format!("virtual/block/dm-{minor}");
+        system.add(&dir, &format!("252:{minor}"), files).unwrap();
+        let info = system.read(252, minor).unwrap();
+        info.selected_layer().unwrap().needed_drives.clone()
+    };
+    assert_eq!(needed(0, &volume("vg-root", drives)), ["sda", "sdb"]);
+    assert_eq!(
+        needed(1, &volume("vg-pvmove0", drives)),
+        Vec::<String>::new()
+    );
+    let half = |name, drive| [("dm/name", name), ("dm/uuid", "LVM-abc"), (drive, "")];
+    assert_eq!(needed(2, &half("vg-safe_rimage_0", drives[0])), ["sda"]);
+    assert_eq!(needed(3, &half("vg-safe_rimage_1", drives[1])), ["sdb"]);
+    let halves = [
+        ("slaves/dm-2/dm/name", "vg-safe_rimage_0"),
+        ("slaves/dm-3/dm/name", "vg-safe_rimage_1"),
+        ("dm/name", "vg-safe"),
+        ("dm/uuid", "LVM-abc"),
+    ];
+    assert_eq!(needed(4, &halves), Vec::<String>::new());
+
+    let info = system.read(8, 0).unwrap();
+    let mut on_top = info.layers.iter().filter(|layer| layer.name == "vg-root");
+    let root = on_top.next().unwrap();
+    assert_eq!(root.parents, ["sda"]);
+    assert_eq!(root.needed_drives, ["sda", "sdb"]);
+}
+
+#[test]
+fn an_array_survives_what_its_level_allows() {
+    let system = FakeSystem::new().unwrap();
+    for (drive, number) in [("sda", 0), ("sdb", 1), ("sdc", 2)] {
+        system.add(drive, &format!("8:{number}"), &[]).unwrap();
+    }
+    for (minor, (level, count)) in [
+        ("raid0", 3),
+        ("linear", 3),
+        ("raid1", 0),
+        ("raid5", 0),
+        ("raid6", 0),
+        ("raid10", 0),
+        ("container", 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let files = [
+            ("md/level", level),
+            ("md/raid_disks", "3"),
+            ("slaves/sda/x", ""),
+            ("slaves/sdb/x", ""),
+            ("slaves/sdc/x", ""),
+        ];
+        let minor = u32::try_from(minor).unwrap();
+        let dir = format!("virtual/block/md{minor}");
+        system.add(&dir, &format!("9:{minor}"), &files).unwrap();
+        let info = system.read(9, minor).unwrap();
+        let needed = &info.selected_layer().unwrap().needed_drives;
+        assert_eq!(needed.len(), count, "{level}");
+    }
+}
+
+#[test]
 fn only_real_drives_are_listed() {
     let system = FakeSystem::new().unwrap();
     let size = [("size", "100")];

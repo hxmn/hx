@@ -12,6 +12,7 @@ pub enum Mark {
     Good,
     Attention,
     Bad,
+    Hint,
     Unknown,
 }
 
@@ -21,6 +22,7 @@ impl Mark {
             Self::Good => (Tone::Good, "✔"),
             Self::Attention => (Tone::Attention, "▲"),
             Self::Bad => (Tone::Bad, "✘"),
+            Self::Hint => (Tone::Accent, "•"),
             Self::Unknown => (Tone::Dim, "?"),
         }
     }

@@ -13,6 +13,13 @@ documentation and has not been checked on a Mac yet (BACKLOG-0005).
 - `hidden` is 1 for the paths of an NVMe drive with several of them; they have
   no entry in `/dev`. A card reader without a card has the size 0.
 - `size` and the sectors in `stat` count 512 bytes, whatever the drive uses.
+- `slaves` of a linear or striped logical volume are its physical volumes. A
+  mirrored, RAID or cached one lies on hidden volumes with names that end with
+  `_rimage_<n>`, `_rmeta_<n>`, `_mimage_<n>`, `_cdata`, `_cmeta` or `_cvol`, and
+  `pvmove<n>` copies from one physical volume to another. A volume of the LVM
+  type `raid0` has `_rimage_<n>` too, so without root it looks like a RAID.
+- `md/level` is `linear`, `raid0`, `raid1`, `raid4`, `raid5`, `raid6` or
+  `raid10`.
 - `dm/uuid` starts with `LVM-`, `CRYPT-<type>-` or `part<number>-`.
 - `queue/rotational` is 1 for many virtual drives and USB adapters.
 - `device/vendor` is `ATA` for every SATA drive and a number for virtio.
@@ -53,6 +60,8 @@ documentation and has not been checked on a Mac yet (BACKLOG-0005).
 
 ## macOS
 
+- An APFS container with several `APFSPhysicalStores` is a Fusion drive, which
+  keeps each block once.
 - `/dev/rdisk<n>` is `/dev/disk<n>` without a cache.
 - `diskutil list -plist`: an APFS container is a disk of its own, with its
   partitions in `APFSPhysicalStores`. The running system is a snapshot in

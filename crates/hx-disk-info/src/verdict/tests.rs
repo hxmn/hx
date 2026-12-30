@@ -167,6 +167,42 @@ fn a_full_or_damaged_file_system_needs_attention() {
 }
 
 #[test]
+fn a_volume_on_several_drives_is_as_safe_as_the_worst_of_them() {
+    let mut info = info(sound());
+    let volume = |id: &str, parent: &str| Layer {
+        id: id.into(),
+        name: id.into(),
+        parents: vec![parent.into()],
+        needed_drives: vec!["sda".into(), "sdb".into()],
+        ..Layer::default()
+    };
+    info.layers.push(volume("root", "sda"));
+    info.layers.push(volume("top", "root"));
+    let findings = assess(&info, &Inspection::default());
+    let [finding] = &findings[..] else {
+        panic!("one finding expected");
+    };
+    assert_eq!(
+        (finding.verdict, finding.subject.as_str()),
+        (Verdict::Good, "root")
+    );
+    assert!(finding.text.starts_with("on 2 drives without a copy"));
+    assert_eq!(verdict(&info, &findings), Verdict::Good);
+
+    info.selected = "top".into();
+    if let Some(smart) = &mut info.drives[0].smart {
+        smart.temperature = Some(70);
+    }
+    let findings = assess(&info, &Inspection::default());
+    let subjects = findings.iter().map(|finding| finding.subject.as_str());
+    assert_eq!(subjects.collect::<Vec<_>>(), ["sda", "top"]);
+    assert_eq!(findings[1].verdict, Verdict::Attention);
+    info.drives[0].smart = None;
+    let findings = assess(&info, &Inspection::default());
+    assert_eq!(verdict(&info, &findings), Verdict::Unknown);
+}
+
+#[test]
 fn a_failed_self_test_is_named_once() {
     let mut info = info(sound());
     let inspection = Inspection {

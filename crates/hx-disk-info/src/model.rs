@@ -39,6 +39,9 @@ pub struct Layer {
     pub size: Option<u64>,
     /// The ids of the layers directly below it, as far as they are listed.
     pub parents: Vec<String>,
+    /// The ids of the drives whose failure alone loses its data, also of those
+    /// that are not listed. Empty for a mirror, and when that is not known.
+    pub needed_drives: Vec<String>,
     /// It cannot be written to.
     pub read_only: bool,
     /// What it is formatted with.

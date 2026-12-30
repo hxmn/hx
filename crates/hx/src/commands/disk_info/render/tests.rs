@@ -128,6 +128,16 @@ fn a_healthy_ssd_below_a_volume() {
 }
 
 #[test]
+fn what_is_good_to_know_leaves_a_disk_healthy() {
+    let mut info = ssd();
+    info.layers[2].needed_drives = vec!["nvme0n1".into(), "nvme1n1".into()];
+    let lines = plain(&info, &Inspection::default());
+    assert!(lines[1].ends_with("✔ HEALTHY"));
+    let expected = "  • my--vg-root: on 2 drives without a copy: it is lost if one of them fails";
+    assert_eq!(lines[4], expected);
+}
+
+#[test]
 fn a_failing_hdd_names_every_reason_first() {
     let mut info = ssd();
     let attribute = |id, name: &str, raw: u64, failed| Attribute {

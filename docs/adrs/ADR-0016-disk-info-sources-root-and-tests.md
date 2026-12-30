@@ -3,7 +3,8 @@
 - Status: provisional
 - Date: 2026-12-30
 - Choices: [CHOICE-0003](../choices/CHOICE-0003-disk-info-tests.md),
-  [CHOICE-0004](../choices/CHOICE-0004-disk-info-without-a-password.md)
+  [CHOICE-0004](../choices/CHOICE-0004-disk-info-without-a-password.md),
+  [CHOICE-0005](../choices/CHOICE-0005-disk-info-volumes-without-a-copy.md)
 
 ## Context
 
@@ -60,6 +61,18 @@ Failing, attention, good or unknown, from fixed rules in `verdict.rs`. The
 drive's own verdict is not enough: many drives with unreadable sectors still
 call themselves healthy. Each finding is shown, so nobody has to trust one
 word.
+
+- A volume that needs several drives is lost with the first of them. hx works
+  that out from `/sys`, so it says so without root, and also when one of its
+  drives is selected. This alone is a finding that is good to know: people
+  join drives on purpose. It needs attention once one of these drives has a
+  finding (CHOICE-0005).
+- Where hx cannot tell whether there is a copy, it says nothing.
+- A drive needs attention from 5 °C below its limit.
+- The age of a drive is shown and not judged. At Backblaze, failures of HDDs
+  rise only after about [ten years][backblaze], so a limit would be a guess.
+
+[backblaze]: https://www.backblaze.com/blog/are-hard-drives-getting-better-lets-revisit-the-bathtub-curve/
 
 ### JSON report
 

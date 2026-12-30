@@ -74,10 +74,10 @@ fn add_headline(sheet: &mut Sheet, info: &DiskInfo, findings: &[Finding]) {
         sheet.blank();
     }
     for finding in findings {
-        let mark = if finding.verdict == Verdict::Failing {
-            Mark::Bad
-        } else {
-            Mark::Attention
+        let mark = match finding.verdict {
+            Verdict::Failing => Mark::Bad,
+            Verdict::Attention => Mark::Attention,
+            Verdict::Good | Verdict::Unknown => Mark::Hint,
         };
         let subject = sheet.paint(Tone::Strong, &finding.subject);
         sheet.line(&format!("{} {subject}: {}", sheet.mark(mark), finding.text));
