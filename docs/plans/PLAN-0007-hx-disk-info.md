@@ -5,7 +5,7 @@
 | Status | Implemented in the commits that follow this plan |
 | Date | 2026-12-30 |
 | Delivers | `hx disk-info`, in the next release |
-| Decisions | [ADR-0016](../adrs/ADR-0016-disk-info-sources-root-and-tests.md); [CHOICE-0003](../choices/CHOICE-0003-disk-info-tests.md), [CHOICE-0004](../choices/done/CHOICE-0004-disk-info-without-a-password.md) |
+| Decisions | [ADR-0016](../adrs/ADR-0016-disk-info-sources-root-and-tests.md); [CHOICE-0003](../choices/done/CHOICE-0003-disk-info-tests.md), [CHOICE-0004](../choices/done/CHOICE-0004-disk-info-without-a-password.md) |
 
 ## 1. Goal
 

@@ -1,8 +1,8 @@
 # ADR-0016: Where `hx disk-info` gets its facts, what runs as root, what it tests
 
-- Status: provisional
+- Status: Accepted
 - Date: 2026-12-30
-- Choices: [CHOICE-0003](../choices/CHOICE-0003-disk-info-tests.md),
+- Choices: [CHOICE-0003](../choices/done/CHOICE-0003-disk-info-tests.md),
   [CHOICE-0004](../choices/done/CHOICE-0004-disk-info-without-a-password.md),
   [CHOICE-0005](../choices/done/CHOICE-0005-disk-info-volumes-without-a-copy.md),
   [CHOICE-0006](../choices/done/CHOICE-0006-disk-info-raid-controllers.md),
