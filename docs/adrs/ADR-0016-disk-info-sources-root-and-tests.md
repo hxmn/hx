@@ -5,8 +5,8 @@
 - Choices: [CHOICE-0003](../choices/CHOICE-0003-disk-info-tests.md),
   [CHOICE-0004](../choices/done/CHOICE-0004-disk-info-without-a-password.md),
   [CHOICE-0005](../choices/done/CHOICE-0005-disk-info-volumes-without-a-copy.md),
-  [CHOICE-0006](../choices/CHOICE-0006-disk-info-raid-controllers.md),
-  [CHOICE-0007](../choices/CHOICE-0007-disk-info-time-limits.md)
+  [CHOICE-0006](../choices/done/CHOICE-0006-disk-info-raid-controllers.md),
+  [CHOICE-0007](../choices/done/CHOICE-0007-disk-info-time-limits.md)
 
 ## Context
 

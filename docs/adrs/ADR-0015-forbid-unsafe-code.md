@@ -1,8 +1,8 @@
 # ADR-0015: Unsafe code is forbidden
 
-- Status: provisional
+- Status: Accepted
 - Date: 2026-12-29
-- Choice: [CHOICE-0002](../choices/CHOICE-0002-unsafe-code-level.md)
+- Choice: [CHOICE-0002](../choices/done/CHOICE-0002-unsafe-code-level.md)
 
 ## Context
 
