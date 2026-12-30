@@ -35,9 +35,8 @@ make                                # list every target
 ```
 
 `make check` must pass with no warnings at all, including Cargo's
-unused-dependency warnings, before every commit. GitHub Actions runs the same
-checks for every pull request, the tests on Linux and macOS, and `make audit`
-once a day (ADR-0014).
+unused-dependency warnings, before every commit. The checks run locally only:
+GitHub Actions just builds releases (ADR-0012).
 
 ## Layout
 
@@ -81,8 +80,7 @@ CHANGELOG.md        Keep a Changelog; embedded in the binary
 clippy.toml         where clippy allows unwrap and panic: in tests
 deny.toml           what make lint allows as a dependency (ADR-0013)
 LICENSE-MIT, LICENSE-APACHE   dual license (MIT OR Apache-2.0)
-.github/workflows/  check.yml: the checks; audit.yml: vulnerabilities, daily;
-                    release.yml: builds and publishes a release for a pushed tag
+.github/workflows/  release.yml: builds and publishes a release for a pushed tag
 ```
 
 ## Conventions

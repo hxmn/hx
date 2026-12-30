@@ -7,7 +7,7 @@
 # <archive>.sha256. The Homebrew formula in hxmn/homebrew-tap reads exactly
 # these names; keep them.
 #
-# Formatting, lints and tests run in check.yml; they are not repeated here.
+# Formatting, lints and tests run locally with `make check`, not here.
 #
 # Actions are pinned to commit SHAs because this job can write releases.
 

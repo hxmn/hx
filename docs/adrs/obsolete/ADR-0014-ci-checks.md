@@ -1,8 +1,8 @@
 # ADR-0014: GitHub Actions runs the checks
 
-- Status: provisional
+- Status: obsolete since 2026-12-30: the checks run locally only
 - Date: 2026-12-29
-- Choice: [CHOICE-0001](../choices/CHOICE-0001-ci-checks.md)
+- Choice: [CHOICE-0001](../../choices/done/CHOICE-0001-ci-checks.md)
 
 ## Context
 

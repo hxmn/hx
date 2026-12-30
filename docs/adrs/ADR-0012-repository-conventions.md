@@ -22,3 +22,6 @@ Small decisions about the conventions, a line or two each.
    scenarios are one document for each command.
 6. User stories were numbered `US-01` to `US-06`. The plans took over the
    numbers: US-01 is PLAN-0001. Old commit messages keep the old form.
+7. Rules 58 and 61 name CI, but hx has none: GitHub Actions only builds
+   releases. `make check` runs before every commit, and `make audit` before a
+   release ([CHOICE-0001](../choices/done/CHOICE-0001-ci-checks.md)).
