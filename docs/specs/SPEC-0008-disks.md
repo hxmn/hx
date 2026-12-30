@@ -22,7 +22,9 @@ documentation and has not been checked on a Mac yet (BACKLOG-0005).
 - `md/level` is `linear`, `raid0`, `raid1`, `raid4`, `raid5`, `raid6` or
   `raid10`.
 - `dm/uuid` starts with `LVM-`, `CRYPT-<type>-` or `part<number>-`.
-- `queue/rotational` is 1 for many virtual drives and USB adapters.
+- `queue/rotational` is 1 for many virtual drives, USB adapters and USB sticks.
+- `removable` is 1 for a USB stick and for a card reader, and 0 for a USB
+  adapter with a drive. Some large sticks say 0 too.
 - `device/vendor` is `ATA` for every SATA drive and a number for virtio.
 - udev keeps what it knows in `/run/udev/data/b<major>:<minor>`, in lines
   `E:<key>=<value>`. Everybody may read it.

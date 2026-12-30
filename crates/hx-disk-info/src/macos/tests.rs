@@ -128,17 +128,20 @@ fn a_container_is_not_listed_as_a_drive() {
 
 #[test]
 fn a_card_in_the_slot_of_a_mac_is_an_sd_card() {
-    let run = |program: &str, args: &[&str]| match args {
-        ["info", "-plist", "disk0"] => Ok(plist(&format!(
-            "<key>WholeDisk</key><true/><key>RemovableMedia</key><true/>{}{}{}",
-            field("BusProtocol", "Secure Digital"),
-            field("MediaName", "Built In SDXC Reader"),
-            field("SMARTStatus", "Not Supported"),
-        ))),
-        _ => fake_run(program, args),
+    let read = |bus: &str| {
+        let run = |program: &str, args: &[&str]| match args {
+            ["info", "-plist", "disk0"] => Ok(plist(&format!(
+                "<key>WholeDisk</key><true/><key>RemovableMedia</key><true/>{}{}{}",
+                field("BusProtocol", bus),
+                field("MediaName", "Built In SDXC Reader"),
+                field("SMARTStatus", "Not Supported"),
+            ))),
+            _ => fake_run(program, args),
+        };
+        read_disk("disk0", &run).unwrap().drives.remove(0)
     };
-    let info = read_disk("disk0", &run).unwrap();
-    let drive = &info.drives[0];
+    assert_eq!(read("USB").medium, Some(Medium::Flash));
+    let drive = read("Secure Digital");
     assert_eq!(drive.medium, Some(Medium::SdCard));
     assert!(drive.removable && !drive.supports_smart());
     assert_eq!(drive.smart, None);

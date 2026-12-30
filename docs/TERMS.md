@@ -94,7 +94,7 @@ as `dhcp`, `dns`, `icmp`, `ip`, `lan`, `mtu`, `nft`, `pf`, `quic`,
 | finding | One reason for a verdict, or something that is only good to know. |
 | inspection | What the part that may need root has found out. |
 | layer | A block device, seen as part of a stack: a drive, a partition, a volume. |
-| medium | What a drive stores data on: `hdd`, `ssd`, `sd_card` or, in a virtual machine, unknown. |
+| medium | What a drive stores data on: `hdd`, `ssd`, `sd_card` or `flash`, which is removable memory on USB. It can be unknown. |
 | needed drive | A drive whose failure alone loses the data of a layer. |
 | physical drive | A drive behind a RAID controller. The system does not see it, so it is no layer. |
 | selected layer | The device the user named. |

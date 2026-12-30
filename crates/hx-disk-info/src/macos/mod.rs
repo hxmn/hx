@@ -188,8 +188,10 @@ fn read_drive(id: &str, info: &Dictionary) -> Drive {
     let bus = string(info, "BusProtocol");
     let is_virtual = string(info, "VirtualOrPhysical").as_deref() == Some("Virtual")
         || bus.as_deref() == Some("Disk Image");
+    let is_removable = boolean(info, "RemovableMedia") == Some(true);
     let medium = match boolean(info, "SolidState") {
         _ if bus.as_deref() == Some(SD_BUS) => Some(Medium::SdCard),
+        _ if bus.as_deref() == Some("USB") && is_removable => Some(Medium::Flash),
         Some(true) => Some(Medium::Ssd),
         Some(false) => Some(Medium::Hdd),
         None => None,
@@ -209,7 +211,7 @@ fn read_drive(id: &str, info: &Dictionary) -> Drive {
         bus,
         logical_sector: unsigned(info, "DeviceBlockSize"),
         partition_table: table,
-        removable: boolean(info, "RemovableMedia") == Some(true),
+        removable: is_removable,
         smart: health::from_info(info),
         ..Drive::default()
     }

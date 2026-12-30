@@ -31,6 +31,7 @@ pub const DOCUMENTED_NAMES: &[&str] = &[
     "apfs_volume",
     "hdd",
     "ssd",
+    "flash",
     "sd_card",
     "array",
     "physical",

@@ -224,8 +224,11 @@ pub enum RaidRole {
 pub enum Medium {
     /// Rotating disks.
     Hdd,
-    /// Flash memory.
+    /// The flash memory of an SSD, or soldered.
     Ssd,
+    /// Flash memory on USB that can be taken out: a stick, or a card in a
+    /// reader.
+    Flash,
     /// An SD card.
     SdCard,
 }

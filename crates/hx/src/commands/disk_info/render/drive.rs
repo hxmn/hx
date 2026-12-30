@@ -82,6 +82,7 @@ pub fn medium_name(drive: &Drive) -> &'static str {
         _ if drive.array_controller().is_some() => "RAID array",
         Some(Medium::Hdd) => "HDD",
         Some(Medium::Ssd) => "SSD",
+        Some(Medium::Flash) => "flash memory",
         Some(Medium::SdCard) => "SD card",
         None => "unknown",
     }

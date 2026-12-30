@@ -39,7 +39,7 @@ pub fn page(
     width: usize,
 ) -> Vec<String> {
     let mut sheet = Sheet::new(paint, width);
-    add_headline(&mut sheet, info, findings);
+    add_headline(&mut sheet, info, inspection, findings);
     sheet.heading("Layers");
     layers::add_tree(&mut sheet, info);
     compare::add_drives(&mut sheet, info, findings);
@@ -57,7 +57,7 @@ pub fn page(
     sheet.into_lines()
 }
 
-fn add_headline(sheet: &mut Sheet, info: &DiskInfo, findings: &[Finding]) {
+fn add_headline(sheet: &mut Sheet, info: &DiskInfo, inspection: &Inspection, findings: &[Finding]) {
     let (mark, words) = match verdict(info, findings) {
         Verdict::Failing => (Mark::Bad, "FAILING"),
         Verdict::Attention => (Mark::Attention, "NEEDS ATTENTION"),
@@ -73,9 +73,7 @@ fn add_headline(sheet: &mut Sheet, info: &DiskInfo, findings: &[Finding]) {
         let text = "A virtual drive has no health of its own: look at the host.";
         sheet.line(&sheet.paint(Tone::Dim, text));
     }
-    let is_card = |drive: &Drive| drive.medium == Some(Medium::SdCard);
-    if info.drives.iter().any(is_card) {
-        let text = "An SD card has no health data: --allow-full-test reads all of it instead.";
+    if let Some(text) = info.drives.iter().find_map(|it| hint(it, inspection)) {
         sheet.line(&sheet.paint(Tone::Dim, text));
     }
     if !findings.is_empty() {
@@ -88,6 +86,27 @@ fn add_headline(sheet: &mut Sheet, info: &DiskInfo, findings: &[Finding]) {
         };
         let subject = sheet.paint(Tone::Strong, &finding.subject);
         sheet.line(&format!("{} {subject}: {}", sheet.mark(mark), finding.text));
+    }
+}
+
+fn hint(drive: &Drive, inspection: &Inspection) -> Option<&'static str> {
+    if drive.smart.is_some() {
+        return None;
+    }
+    let advice = match drive.medium? {
+        Medium::SdCard => {
+            "An SD card has no health data: --allow-full-test reads all of it instead."
+        }
+        Medium::Flash => "A USB stick rarely has health data: --allow-full-test reads all of it.",
+        Medium::Hdd | Medium::Ssd => return None,
+    };
+    let tests = inspection.tests.as_ref();
+    match tests.and_then(|tests| tests.surface.as_ref()) {
+        None => Some(advice),
+        Some(Ok(surface)) if surface.bad_blocks.is_empty() => {
+            Some("All of it can be read, but without health data its wear stays unknown.")
+        }
+        Some(_) => None,
     }
 }
 

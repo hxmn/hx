@@ -34,10 +34,17 @@ impl Linux {
             }
         };
         let controller = self.read_array_controller(dir);
+        let is_removable = number(dir, "removable") == Some(1);
+        let rotation_rpm = properties
+            .number("ID_ATA_ROTATION_RATE_RPM")
+            .filter(|rpm| *rpm > 0);
         let medium = match number(dir, "queue/rotational") {
             _ if is_virtual || controller.is_some() => None,
             _ if is_sd_card(bus, &device) => Some(Medium::SdCard),
+            _ if bus == Some("USB") && is_removable => Some(Medium::Flash),
             Some(0) => Some(Medium::Ssd),
+            // The system says so of any USB drive: docs/specs/SPEC-0008-disks.md
+            Some(_) if bus == Some("USB") && rotation_rpm.is_none() => None,
             Some(_) => Some(Medium::Hdd),
             None => None,
         };
@@ -63,13 +70,11 @@ impl Linux {
                 .or_else(|| properties.text("ID_WWN")),
             connection: self.read_connection(bus, dir),
             bus: bus.map(String::from),
-            rotation_rpm: properties
-                .number("ID_ATA_ROTATION_RATE_RPM")
-                .filter(|rpm| *rpm > 0),
+            rotation_rpm,
             logical_sector: number(dir, "queue/logical_block_size"),
             physical_sector: number(dir, "queue/physical_block_size"),
             partition_table: properties.text("ID_PART_TABLE_TYPE"),
-            removable: number(dir, "removable") == Some(1),
+            removable: is_removable,
             trim: number(dir, "queue/discard_max_bytes").map(|bytes| bytes > 0),
             write_cache: text(dir, "queue/write_cache"),
             scheduler: text(dir, "queue/scheduler").and_then(|line| chosen(&line)),

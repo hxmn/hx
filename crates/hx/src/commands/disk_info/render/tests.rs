@@ -329,9 +329,37 @@ fn an_sd_card_says_how_to_check_it() {
     };
     let lines = plain(&info, &Inspection::default());
     assert!(lines[1].ends_with("? HEALTH UNKNOWN"));
-    assert!(lines[3].contains("--allow-full-test"));
+    assert!(lines[3].starts_with("  An SD card"));
     assert!(lines[3].chars().count() <= 80);
     assert!(lines.contains(&"  Kind             SD card, removable".to_string()));
+}
+
+#[test]
+fn a_usb_stick_that_was_read_is_not_told_to_be_read() {
+    let mut info = ssd();
+    info.drives[0].medium = Some(Medium::Flash);
+    info.drives[0].smart = None;
+    let line = |bad_blocks: Option<Vec<u64>>| {
+        let tests = bad_blocks.map(|bad_blocks| TestResults {
+            level: TestLevel::Full,
+            speed: Err("no".into()),
+            self_tests: vec![],
+            surface: Some(Ok(Surface {
+                places: vec![],
+                checked: 100 * GIB,
+                bad_blocks,
+                stopped: false,
+            })),
+        });
+        let inspection = Inspection {
+            tests,
+            ..Inspection::default()
+        };
+        plain(&info, &inspection)[3].clone()
+    };
+    assert!(line(None).contains("--allow-full-test"));
+    assert!(line(Some(vec![])).starts_with("  All of it can be read"));
+    assert_eq!(line(Some(vec![4096])), "");
 }
 
 #[test]

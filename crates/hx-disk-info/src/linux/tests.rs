@@ -354,6 +354,25 @@ fn an_sd_card_is_told_from_soldered_flash_memory() {
 }
 
 #[test]
+fn a_usb_drive_is_an_hdd_only_when_its_rotation_is_known() {
+    let system = FakeSystem::new().unwrap();
+    let medium = |minor: u32, removable, rotational| {
+        let port = format!("pci0000:00/0000:00:14.0/usb1/1-{minor}/host{minor}");
+        let dir = format!("{port}/target{minor}:0:0/{minor}:0:0:0/block/sd{minor}");
+        let files = [("removable", removable), ("queue/rotational", rotational)];
+        system.add(&dir, &format!("8:{minor}"), &files).unwrap();
+        system.read(8, minor).unwrap().drives[0].medium
+    };
+    assert_eq!(medium(1, "1", "1"), Some(Medium::Flash));
+    assert_eq!(medium(2, "0", "1"), None);
+    assert_eq!(medium(3, "0", "0"), Some(Medium::Ssd));
+    system
+        .write("udev/b8:4", "E:ID_ATA_ROTATION_RATE_RPM=5400")
+        .unwrap();
+    assert_eq!(medium(4, "0", "1"), Some(Medium::Hdd));
+}
+
+#[test]
 fn a_device_the_system_does_not_know_is_an_error() {
     let system = FakeSystem::new().unwrap();
     let error = system.read(8, 0).unwrap_err();

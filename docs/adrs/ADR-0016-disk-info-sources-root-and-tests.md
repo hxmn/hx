@@ -28,6 +28,9 @@ running system.
 - A virtual drive has no health of its own, so `smartctl` is not run on it.
 - Nor is it run on an SD card, which has no SMART. hx points to
   `--allow-full-test` instead, and asks for no password without a test.
+- A USB stick rarely has it, but `smartctl` is asked, because an SSD in an
+  adapter can look the same. When all of a stick could be read, the verdict
+  stays unknown: that says nothing about its wear.
 - Neither has an array of a RAID controller. For the driver `megaraid_sas`, hx
   asks each drive that `smartctl --scan` finds behind the controller. These
   physical drives are drives of the report, but not layers: which array they
