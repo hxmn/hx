@@ -36,6 +36,9 @@ documentation and has not been checked on a Mac yet (BACKLOG-0005).
 - ATA attributes 5, 187, 197 and 198 count bad sectors and lost data in `raw`.
   They are 0 on a sound drive. Only attributes 241 and 242 named `Total_LBAs_*`
   count sectors; other names mean other units.
+- `temperature.op_limit_max` is the highest temperature the maker recommends,
+  `temperature.lifetime_max` the highest the drive has had. A WD Gold of 4 TB
+  has the limit 60 °C.
 - `lifetime_hours` in the ATA self-test log has 16 bits and starts again at 0
   after 65,535 hours.
 - `passed` is missing for a self-test that was stopped. An entry with the

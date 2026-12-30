@@ -63,6 +63,9 @@ pub fn parse_smart(report: &Value) -> Smart {
         .iter()
         .find_map(|path| report.pointer(path)?.as_i64())
         .filter(|limit| *limit > 0),
+        temperature_highest: report
+            .pointer("/temperature/lifetime_max")
+            .and_then(Value::as_i64),
         power_on_hours: number(report, "/power_on_time/hours"),
         power_cycles: number(report, "/power_cycle_count"),
         unsafe_shutdowns: health("unsafe_shutdowns"),

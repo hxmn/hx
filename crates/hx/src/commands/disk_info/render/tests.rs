@@ -56,6 +56,7 @@ fn ssd() -> DiskInfo {
                 passed: Some(true),
                 temperature: Some(41),
                 temperature_limit: Some(82),
+                temperature_highest: Some(63),
                 wear_percent: Some(4),
                 ..Smart::default()
             }),
@@ -122,6 +123,7 @@ fn a_healthy_ssd_below_a_volume() {
         health[1],
         "  Temperature      ████████████░░░░░░░░░░░░  41 °C, the limit is 82 °C"
     );
+    assert_eq!(health[2], "  Hottest so far   63 °C");
     assert!(lines.contains(&"  Capacity         1.0 TB (931.5 GiB)".to_string()));
 }
 

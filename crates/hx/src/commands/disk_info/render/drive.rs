@@ -1,6 +1,6 @@
 use hx_core::human::format_size;
 use hx_disk_info::smart::{Attribute, SelfTestEntry, Smart};
-use hx_disk_info::verdict::{attribute_verdict, percent};
+use hx_disk_info::verdict::{attribute_verdict, percent, temperature_verdict};
 use hx_disk_info::{Drive, Medium, Verdict};
 
 use super::fill_tone;
@@ -121,8 +121,7 @@ pub fn add_health(sheet: &mut Sheet, drive: &Drive) {
     };
     let mark = sheet.mark(mark);
     sheet.field("Self-assessment", &format!("{mark} {words}"));
-    let limit = smart.and_then(|smart| smart.temperature_limit);
-    add_temperature(sheet, temperature, limit);
+    add_temperature(sheet, drive, temperature);
     if let Some(smart) = smart {
         add_wear(sheet, smart);
         add_counts(sheet, smart);
@@ -131,27 +130,29 @@ pub fn add_health(sheet: &mut Sheet, drive: &Drive) {
     }
 }
 
-fn add_temperature(sheet: &mut Sheet, temperature: Option<i64>, limit: Option<i64>) {
+fn add_temperature(sheet: &mut Sheet, drive: &Drive, temperature: Option<i64>) {
     let Some(temperature) = temperature else {
         return;
     };
-    let share = |limit: i64| {
-        let part = u64::try_from(temperature).unwrap_or(0);
-        percent(part, u64::try_from(limit).unwrap_or(1))
+    let smart = drive.smart.as_ref();
+    let Some(limit) = smart.and_then(|smart| smart.temperature_limit) else {
+        sheet.field("Temperature", &format!("{temperature} °C"));
+        return;
     };
-    match limit {
-        Some(limit) => {
-            let share = share(limit);
-            let tone = match share {
-                100.. => Tone::Bad,
-                90..100 => Tone::Attention,
-                _ => Tone::Good,
-            };
-            let text = format!("{temperature} °C, the limit is {limit} °C");
-            sheet.meter("Temperature", share, tone, &text);
-        }
-        None => sheet.field("Temperature", &format!("{temperature} °C")),
-    }
+    let tone = match temperature_verdict(temperature, Some(limit), drive.medium) {
+        _ if temperature >= limit => Tone::Bad,
+        Verdict::Good => Tone::Good,
+        _ => Tone::Attention,
+    };
+    let part = u64::try_from(temperature).unwrap_or(0);
+    let share = percent(part, u64::try_from(limit).unwrap_or(1));
+    let text = format!("{temperature} °C, the limit is {limit} °C");
+    sheet.meter("Temperature", share, tone, &text);
+    let highest = smart.and_then(|smart| smart.temperature_highest);
+    sheet.known_field(
+        "Hottest so far",
+        highest.map(|highest| format!("{highest} °C")),
+    );
 }
 
 fn add_wear(sheet: &mut Sheet, smart: &Smart) {

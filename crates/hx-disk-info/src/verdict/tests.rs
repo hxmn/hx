@@ -124,7 +124,12 @@ fn a_temperature_is_compared_with_the_limit_of_the_drive() {
     };
     assert_eq!(judge(&with(59, None)).0, Verdict::Good);
     assert_eq!(judge(&with(60, None)).0, Verdict::Attention);
-    assert_eq!(judge(&with(65, Some(70))).0, Verdict::Good);
+    assert_eq!(judge(&with(64, Some(70))).0, Verdict::Good);
+    let near = "it is almost too hot: 65 °C, the limit is 70 °C".to_string();
+    let expected = (Verdict::Attention, vec![near]);
+    assert_eq!(judge(&with(65, Some(70))), expected);
+    let (_, over) = judge(&with(70, Some(70)));
+    assert_eq!(over, ["it is too hot: 70 °C, the limit is 70 °C"]);
 }
 
 #[test]

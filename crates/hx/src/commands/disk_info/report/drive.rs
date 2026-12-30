@@ -48,6 +48,7 @@ pub struct ActivityEntry {
 pub struct HealthEntry {
     pub passed: Option<bool>,
     pub temperature_limit: Option<i64>,
+    pub temperature_highest: Option<i64>,
     pub power_on_hours: Option<u64>,
     pub power_cycles: Option<u64>,
     pub unsafe_shutdowns: Option<u64>,
@@ -135,6 +136,7 @@ fn health_entry(smart: &Smart) -> HealthEntry {
     HealthEntry {
         passed: smart.passed,
         temperature_limit: smart.temperature_limit,
+        temperature_highest: smart.temperature_highest,
         power_on_hours: smart.power_on_hours,
         power_cycles: smart.power_cycles,
         unsafe_shutdowns: smart.unsafe_shutdowns,

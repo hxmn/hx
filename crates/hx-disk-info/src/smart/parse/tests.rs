@@ -61,6 +61,7 @@ fn a_sata_hdd_is_read() {
     let smart = parse_smart(&json!({
         "logical_block_size": 512,
         "rotation_rate": 5400,
+        "temperature": {"current": 55, "lifetime_max": 60, "op_limit_max": 60},
         "interface_speed": {"max": {"string": "6.0 Gb/s"}, "current": {"string": "3.0 Gb/s"}},
         "smart_status": {"passed": false},
         "ata_smart_data": {
@@ -87,6 +88,8 @@ fn a_sata_hdd_is_read() {
         smart.connection.as_deref(),
         Some("3.0 Gb/s, the drive can do 6.0 Gb/s")
     );
+    assert_eq!(smart.temperature_limit, Some(60));
+    assert_eq!(smart.temperature_highest, Some(60));
     assert_eq!(smart.test_minutes, Some((2, 1479)));
     assert_eq!(smart.test_remaining, Some(10));
     assert_eq!(smart.attributes[0].failed, AttributeFailure::Now);

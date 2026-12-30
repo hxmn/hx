@@ -7,7 +7,7 @@ use crate::model::{DiskInfo, Layer};
 use crate::smart::Smart;
 use crate::testing::self_test::Outcome;
 use drive::assess_drive;
-pub use drive::attribute_verdict;
+pub use drive::{attribute_verdict, temperature_verdict};
 
 const FULL_PERCENT: u64 = 95;
 

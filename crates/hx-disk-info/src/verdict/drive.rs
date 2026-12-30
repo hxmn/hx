@@ -5,6 +5,7 @@ use crate::smart::{Attribute, AttributeFailure, SelfTestEntry, Smart};
 const WORN_PERCENT: u64 = 90;
 const HOT_HDD: i64 = 60;
 const HOT_SSD: i64 = 75;
+const NEAR_LIMIT: i64 = 5;
 
 // Raw counts that are 0 on a sound drive: docs/specs/SPEC-0008-disks.md
 const BAD_COUNTS: &[(u64, &str)] = &[
@@ -34,12 +35,7 @@ pub fn assess_drive(drive: &Drive, findings: &mut Vec<Finding>) {
     if let Some(smart) = &drive.smart {
         assess_smart(smart, &mut add);
     }
-    assess_temperature(
-        drive.temperature,
-        drive.medium,
-        drive.smart.as_ref(),
-        &mut add,
-    );
+    assess_temperature(drive, &mut add);
 }
 
 fn assess_smart(smart: &Smart, add: &mut impl FnMut(Verdict, String)) {
@@ -137,21 +133,45 @@ fn describe_failure(test: &SelfTestEntry) -> String {
     format!("the self-test{when} failed: {}", test.status)
 }
 
-fn assess_temperature(
-    sensor: Option<i64>,
+/// What a temperature means for a drive with this limit. Without one, the
+/// usual limit of its medium counts.
+#[must_use]
+pub fn temperature_verdict(
+    temperature: i64,
+    limit: Option<i64>,
     medium: Option<Medium>,
-    smart: Option<&Smart>,
-    add: &mut impl FnMut(Verdict, String),
-) {
-    let Some(temperature) = smart.and_then(|smart| smart.temperature).or(sensor) else {
-        return;
-    };
+) -> Verdict {
     let usual = match medium {
         Some(Medium::Hdd) => HOT_HDD,
         _ => HOT_SSD,
     };
-    let limit = smart.and_then(|smart| smart.temperature_limit);
-    if temperature >= limit.unwrap_or(usual) {
-        add(Verdict::Attention, format!("it is hot: {temperature} °C"));
+    let is_near = limit.is_some_and(|limit| temperature >= limit - NEAR_LIMIT);
+    if is_near || temperature >= limit.unwrap_or(usual) {
+        Verdict::Attention
+    } else {
+        Verdict::Good
     }
+}
+
+fn assess_temperature(drive: &Drive, add: &mut impl FnMut(Verdict, String)) {
+    let smart = drive.smart.as_ref();
+    let Some(temperature) = smart
+        .and_then(|smart| smart.temperature)
+        .or(drive.temperature)
+    else {
+        return;
+    };
+    let limit = smart.and_then(|smart| smart.temperature_limit);
+    let verdict = temperature_verdict(temperature, limit, drive.medium);
+    if verdict == Verdict::Good {
+        return;
+    }
+    let text = match limit {
+        Some(limit) if temperature < limit => {
+            format!("it is almost too hot: {temperature} °C, the limit is {limit} °C")
+        }
+        Some(limit) => format!("it is too hot: {temperature} °C, the limit is {limit} °C"),
+        None => format!("it is hot: {temperature} °C"),
+    };
+    add(verdict, text);
 }

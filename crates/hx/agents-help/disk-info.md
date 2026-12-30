@@ -47,7 +47,7 @@ Notes about what is missing go to stderr. Programs should use `--json`.
 | Verdict | Meaning |
 |---------|---------|
 | `FAILING` | Data is in danger: the drive expects to fail, a self-test failed, an attribute reached its limit, or something could not be read during a test. Advise a backup before anything else. |
-| `NEEDS ATTENTION` | Bad sectors, data errors, 90% of the endurance used, too hot, a degraded array, errors on record in the file system, or a file system that is 95% full. |
+| `NEEDS ATTENTION` | Bad sectors, data errors, 90% of the endurance used, a temperature within 5 °C of the limit, a degraded array, errors on record in the file system, or a file system that is 95% full. |
 | `HEALTHY` | Every drive calls itself healthy and nothing else is wrong. |
 | `HEALTH UNKNOWN` | A drive says nothing: it is virtual, `smartctl` is missing, or hx was not root. This is not a good sign or a bad one. |
 
@@ -88,7 +88,7 @@ looked into.
       "since_boot": { "bytes_read": 3650722201, "bytes_written": 1610612736, "busy_millis": 10250 },
       "temperature": 41,
       "health": {
-        "passed": true, "temperature_limit": 82, "power_on_hours": 12798,
+        "passed": true, "temperature_limit": 82, "temperature_highest": 63, "power_on_hours": 12798,
         "power_cycles": 25, "unsafe_shutdowns": 10, "wear_percent": 91,
         "spare_percent": 100, "spare_threshold": 10, "bytes_read": 8794518528000,
         "bytes_written": 33588269056000, "media_errors": 0, "grown_defects": null,

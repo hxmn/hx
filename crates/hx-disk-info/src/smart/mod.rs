@@ -39,6 +39,8 @@ pub struct Smart {
     pub temperature: Option<i64>,
     /// The temperature at which the drive warns.
     pub temperature_limit: Option<i64>,
+    /// The highest temperature it has ever had.
+    pub temperature_highest: Option<i64>,
     /// Hours it has run.
     pub power_on_hours: Option<u64>,
     /// How often it was switched on.
