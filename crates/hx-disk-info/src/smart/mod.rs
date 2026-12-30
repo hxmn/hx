@@ -156,6 +156,9 @@ pub enum SmartError {
     /// It printed something else than a report.
     #[error("cannot understand smartctl")]
     Parse(#[from] serde_json::Error),
+    /// The drive has no SMART, or its USB adapter does not pass it on.
+    #[error("the drive, or its USB adapter, does not answer SMART commands")]
+    Unanswered,
     /// It said why not.
     #[error("{0}")]
     Refused(String),
@@ -200,6 +203,15 @@ pub(crate) fn start_self_test(address: &Address, is_extended: bool) -> Result<()
     run_smartctl(&["-t", kind], address).map(drop)
 }
 
+fn refusal(message: String) -> SmartError {
+    // It goes on with advice about its own flags: docs/specs/SPEC-0008-disks.md
+    if message.contains("mandatory SMART command failed") {
+        SmartError::Unanswered
+    } else {
+        SmartError::Refused(message)
+    }
+}
+
 fn run_smartctl(args: &[&str], address: &Address) -> Result<Smart, SmartError> {
     let tool = find_tool("smartctl").ok_or(SmartError::Missing)?;
     let path = address.path.to_string_lossy();
@@ -214,7 +226,21 @@ fn run_smartctl(args: &[&str], address: &Address) -> Result<Smart, SmartError> {
     let is_test = args.contains(&"-t");
     let failed = USED_WRONGLY | NOT_OPENED | if is_test { 0b100 } else { 0 };
     if code & failed != 0 {
-        return Err(SmartError::Refused(parse::error_message(&report)));
+        return Err(refusal(parse::error_message(&report)));
     }
     Ok(parse::parse_smart(&report))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_drive_without_smart_is_not_answered_with_flags_of_smartctl() {
+        let advice = "A mandatory SMART command failed: exiting. \
+                      To continue, add one or more '-T permissive' options.";
+        assert!(matches!(refusal(advice.into()), SmartError::Unanswered));
+        let other = "/dev/sda: Unknown USB bridge [0x1234:0x5678]";
+        assert_eq!(refusal(other.into()).to_string(), other);
+    }
 }

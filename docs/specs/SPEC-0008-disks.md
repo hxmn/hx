@@ -77,7 +77,9 @@ documentation and has not been checked on a Mac yet (BACKLOG-0005).
 - It cannot ask SD cards and eMMC. For `/dev/mmcblk<n>` it says "Unable to detect
   device type", on macOS "Operation not supported by device".
 - Unknown USB adapters are refused with "Unknown USB bridge"; most of them work
-  with `-d sat`.
+  with `-d sat`. A USB stick then fails with "A mandatory SMART command failed:
+  exiting. To continue, add one or more '-T permissive' options", which does not
+  help there.
 
 ## macOS
 
