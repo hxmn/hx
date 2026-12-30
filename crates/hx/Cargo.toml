@@ -12,12 +12,14 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+anstyle.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 hx-clean.workspace = true
 hx-core.workspace = true
 hx-dedup.workspace = true
+hx-disk-info.workspace = true
 hx-mac-clean.workspace = true
 hx-pull.workspace = true
 hx-shuttle.workspace = true

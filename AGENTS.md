@@ -11,7 +11,8 @@ and dependency directories. `hx mac-clean` finds and deletes leftovers of
 uninstalled apps and stale files in a macOS home directory. `hx dedup`
 deletes files whose content already exists in another directory, or replaces
 them with links. `hx pull` fetches git repositories and fast-forwards their
-branches. `hx shuttle` sends all TCP and DNS through an SSH server and
+branches. `hx disk-info` shows the layers, the drive and the health of a disk
+and can test it. `hx shuttle` sends all TCP and DNS through an SSH server and
 blocks every other way out.
 More commands will follow, each built the same way.
 
@@ -50,8 +51,9 @@ crates/hx/          binary: clap types, dispatch, rendering, prompts, exit codes
                       mac_clean: mod, dirs, render, report;
                       dedup: mod, ask, dirs, render, report;
                       pull: mod, render, report;
+                      disk_info: mod, choose, root, render;
                       shuttle: mod, live, plain, tui, hidden)
-  src/ui/             shared by commands: mode table, prompts, spinner, text
+  src/ui/             shared by commands: mode table, prompts, spinner, text, paint
   agents-help/        Markdown reference for agents, embedded in the binary
   tests/e2e/          end-to-end tests, one module per file in docs/scenarios/
 crates/hx-core/     shared helpers: human-readable formatting, config loading
@@ -59,6 +61,8 @@ crates/hx-clean/    domain logic of hx clean: rules, scan, filter, git guard, me
 crates/hx-mac-clean/ domain logic of hx mac-clean: locations, installed apps, scan, delete
 crates/hx-dedup/    domain logic of hx dedup: walk, hash, hash cache, find, apply
 crates/hx-pull/     domain logic of hx pull: scan, git, pull
+crates/hx-disk-info/ domain logic of hx disk-info: layers, SMART, tests, verdict;
+                    inspect.rs is what runs as root
 crates/hx-shuttle/  domain logic of hx shuttle: ssh, QUIC, streams, netstack,
                     watchdog
 crates/hx-shuttle-root/ all of hx shuttle that runs as root: policy, packet
@@ -139,7 +143,7 @@ Every command must keep these; `hx --agents-help` promises them to users.
    and the command list, `<command>.md` for the command). Unit tests in
    `src/meta/agents_help.rs` fail when a long flag, command, built-in
    `hx clean` rule, `hx mac-clean` kind, location or protected prefix, or
-   `hx dedup` mode, or `hx pull` status or reason is missing from those files.
+   `hx dedup` mode, `hx pull` status or reason, or `hx disk-info` verdict is missing from those files.
 3. For a new command: a new `crates/hx-<command>` crate, a
    `crates/hx/src/commands/<command>/` module, a `Topic` in
    `meta/agents_help.rs`, and a config section if it is configurable.
@@ -166,6 +170,8 @@ Every command must keep these; `hx --agents-help` promises them to users.
   the real `~/.cache/hx`.
 - Never run `hx pull` on repositories you did not create with `tempfile` or
   `mktemp -d`: it moves the owner's branches.
+- Do not run `hx disk-info --allow-full-test` on a real drive unless the owner
+  asks for it. It only reads, but keeps the drive busy for hours.
 - Never run `hx shuttle` without `--dry-run` on the owner's machine unless
   they ask for it. It cuts the network, including the agent's own. Use the
   VMs of `make test-net`. Run it after any change to the filter, the routes,
@@ -188,7 +194,7 @@ Every command must keep these; `hx --agents-help` promises them to users.
 - Keep history linear. Push after each milestone and when the work is done.
 - Conventional Commits: `feat(clean): …`, `fix(cli): …`, `docs: …`,
   `build: …`, `chore: …`. Scopes in use: `cli`, `core`, `clean`,
-  `mac-clean`, `dedup`, `pull`, `shuttle`.
+  `mac-clean`, `dedup`, `pull`, `disk-info`, `shuttle`.
 - User-visible changes get a line under `## [Unreleased]` in `CHANGELOG.md`.
 - A release is the last commit, `release: hx X.Y.Z`, containing only the
   version in the root `Cargo.toml`, the new `CHANGELOG.md` section and

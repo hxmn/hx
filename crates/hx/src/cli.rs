@@ -52,6 +52,9 @@ pub enum Command {
     Dedup(DedupArgs),
     /// Fetch every git repository below a directory and fast-forward its current branch
     Pull(PullArgs),
+    /// Show everything about a disk: its layers, free space, drive and health
+    #[command(name = "disk-info", visible_alias = "di")]
+    DiskInfo(DiskInfoArgs),
     /// Send all TCP and DNS of this computer through an SSH server and block every other way out
     Shuttle(ShuttleArgs),
     /// Print a shell completion script on stdout
@@ -215,6 +218,41 @@ pub struct PullArgs {
     /// Also search inside hidden directories (names starting with a dot)
     #[arg(long)]
     pub hidden: bool,
+}
+
+#[derive(Debug, Args)]
+#[command(after_help = "\
+Examples:
+  hx di                                    choose one of the drives of this computer
+  hx disk-info /dev/nvme0n1                a whole drive
+  hx disk-info /dev/mapper/my--vg-root     a volume, down to the drive it is on
+  hx disk-info /dev/sda --no-sudo          only what you may see without root
+  hx disk-info /dev/sda --allow-lite-test  also test it, in about 3 minutes
+
+Nothing is ever written to the disk, also not by the tests, so they are safe
+while it is in use. Do not use sudo: hx asks for it when it needs it. The
+health of a drive is read with smartctl, from the package smartmontools.")]
+#[expect(clippy::struct_excessive_bools, reason = "each is a flag of its own")]
+pub struct DiskInfoArgs {
+    /// A drive, partition or volume, such as /dev/sda or /dev/mapper/my--vg-root [asked for when missing]
+    #[arg(value_name = "DEVICE")]
+    pub device: Option<PathBuf>,
+
+    /// Do not become root: show what you may see yourself
+    #[arg(long)]
+    pub no_sudo: bool,
+
+    /// Also measure the read speed and run the short self-test of the drive: about 3 minutes
+    #[arg(long)]
+    pub allow_lite_test: bool,
+
+    /// Also run the extended self-test, or read every byte if the drive has none: up to a day
+    #[arg(long)]
+    pub allow_full_test: bool,
+
+    /// Print without colors
+    #[arg(long)]
+    pub no_color: bool,
 }
 
 #[derive(Debug, Args)]

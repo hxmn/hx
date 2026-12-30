@@ -13,6 +13,14 @@ All notable changes to hx are documented in this file. The format follows
   merges, rebases or stashes: diverged branches are listed and left alone.
   `--fetch-only` only shows what could be pulled, and `--json` prints a
   report.
+- `hx disk-info <DEVICE>` shows everything about a disk on Linux and macOS: the
+  layers from the drive to the file system, free space, the drive, and its
+  health with the reasons for the verdict. It becomes root with sudo by itself;
+  `--no-sudo` shows what you may see without. `hx di` is short for it, and
+  without a device it lists the drives and asks for one.
+- `hx disk-info --allow-lite-test` measures the read speed and runs the short
+  self-test of the drive, `--allow-full-test` the extended one. Tests only
+  read. `--no-color` prints without colors.
 - `hx shuttle [USER@]HOST` sends all TCP and DNS of the computer through an
   SSH server and blocks every other way out while it runs. If the connection
   dies, the computer stays offline and hx reconnects.

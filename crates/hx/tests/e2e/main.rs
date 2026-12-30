@@ -6,3 +6,4 @@ mod scenario_0003_mac_clean;
 mod scenario_0004_dedup;
 mod scenario_0005_pull;
 mod scenario_0006_shuttle;
+mod scenario_0007_disk_info;

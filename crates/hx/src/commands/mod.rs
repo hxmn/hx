@@ -1,5 +1,6 @@
 pub mod clean;
 pub mod dedup;
+pub mod disk_info;
 pub mod mac_clean;
 pub mod pull;
 pub mod shuttle;

@@ -6,8 +6,8 @@
 <strong>Hyper eXperience</strong>: get your disk space back without losing sleep.<br>
 Clear out build artifacts, leftovers of uninstalled macOS apps and duplicate files.<br>
 hx always shows you the list before it touches anything.<br>
-It can also pull all your git repositories at once, and send all your traffic<br>
-through an SSH server, and nothing past it.
+It can also pull all your git repositories at once, tell you how your disk is<br>
+doing, and send all your traffic through an SSH server, and nothing past it.
 </p>
 
 [![Release](https://img.shields.io/github/v/release/hxmn/hx?sort=semver&display_name=tag)](https://github.com/hxmn/hx/releases)
@@ -37,6 +37,7 @@ through an SSH server, and nothing past it.
 | [`hx mac-clean`](#hx-mac-clean) | Leftovers of apps you uninstalled, plus stale caches, logs, Xcode build data and old installers in your macOS home directory | `hx mac-clean --dry-run` |
 | [`hx dedup`](#hx-dedup) | Files whose content already exists in another directory: deleted, or replaced with links to the original | `hx dedup --duplicates ~/import --originals ~/Pictures --dry-run` |
 | [`hx pull`](#hx-pull) | Fetches every git repository below a directory and fast-forwards its current branch | `hx pull ~/sources --fetch-only` |
+| [`hx disk-info`](#hx-disk-info) | Shows everything about a disk, from the file system down to the health of the drive | `hx disk-info /dev/nvme0n1` |
 | [`hx shuttle`](#hx-shuttle) | Sends all TCP and DNS through an SSH server and blocks every other way out | `hx shuttle me@vps.example.com --dry-run` |
 
 ## Why hx
@@ -98,8 +99,8 @@ hx completion fish > ~/.config/fish/completions/hx.fish
 
 ## Safety first
 
-This is about the commands that delete; [`hx pull`](#hx-pull) and
-[`hx shuttle`](#hx-shuttle) have their own sections.
+This is about the commands that delete; [`hx pull`](#hx-pull),
+[`hx disk-info`](#hx-disk-info) and [`hx shuttle`](#hx-shuttle) have their own sections.
 
 hx deletes for good: there is no trash and no undo. It makes up for that by
 being picky about what it offers:
@@ -284,6 +285,70 @@ listed as failed. ssh agents and credential helpers work as usual.
 The exit code is 1 when a repository failed or has diverged; the others are
 pulled anyway. The search does not go on inside a repository, unless it is the
 directory you start from.
+
+## `hx disk-info`
+
+Takes any disk, partition or volume and shows what is below it, what is on
+it, how full it is, and whether the drive at the bottom is healthy. `hx di` is short for it, and
+without a device it lists your drives and asks for one.
+
+```console
+$ hx disk-info /dev/mapper/my--vg-root
+
+  my--vg-root                                                 ▲ NEEDS ATTENTION
+  logical volume · 1.8 TiB · ext4 · mounted at /
+
+  ▲ nvme0n1: data that could not be read or written correctly: 7 times
+
+  Layers ──────────────────────────────────────────────────────────────────────
+  nvme0n1                       drive              1.8 TiB  Samsung SSD 990 PRO 2TB
+  └─ nvme0n1p3                  partition          1.8 TiB  crypto_LUKS
+     └─ nvme0n1p3_crypt         encrypted          1.8 TiB  LUKS2  LVM2_member
+        └─ my--vg-root ◀        logical volume     1.8 TiB  ext4  /
+
+  Space ───────────────────────────────────────────────────────────────────────
+  /                ███████████████░░░░░░░░░   64%  620.4 GiB free of 1.8 TiB
+
+  Health of nvme0n1 ───────────────────────────────────────────────────────────
+  Self-assessment  ✔ the drive calls itself healthy
+  Temperature      ████████████░░░░░░░░░░░░  41 °C, the limit is 82 °C
+  Wear             █░░░░░░░░░░░░░░░░░░░░░░░    4%  of its rated endurance is used
+  Spare blocks     ████████████████████████  100%  are left, the limit is 10%
+  Has run for      533 days (12798 hours), power cycles: 25
+  Written          30.5 TiB
+  Media errors     7
+```
+
+There is more than fits here: ids and mount options, the connection and
+firmware of the drive, all SMART attributes of a SATA drive, and its latest
+self-tests.
+
+```bash
+hx di                                      # choose one of your drives
+hx disk-info /dev/sda                      # a whole drive, HDD or SSD
+hx disk-info /dev/disk3s1                  # a volume on macOS
+hx disk-info /dev/sda --no-sudo            # only what you may see without root
+hx disk-info /dev/sda --allow-lite-test    # about 3 minutes
+hx disk-info /dev/sda --allow-full-test    # hours, up to a day on a large HDD
+hx disk-info /dev/sda --no-color           # monochrome, also with NO_COLOR
+```
+
+**Health** is read with `smartctl`: install the package `smartmontools`.
+Without it hx shows the rest. Do not trust the drive's own word alone: many
+drives with unreadable sectors still call themselves healthy, so hx also
+looks at bad sectors, wear, temperature, failed self-tests, file system
+errors and degraded arrays, and names each reason.
+
+**Root.** Drives tell only root about their health. hx asks for `sudo` when
+something needs it, and runs only that part as root.
+
+**Tests only read**, so they are safe while the disk is in use, though it is
+slower meanwhile. The lite test measures the read speed across the disk and
+runs the drive's short self-test. The full test runs the extended one, or
+reads every byte if the drive has none. After Ctrl-C a self-test goes on
+inside the drive; `sudo smartctl -X <DEVICE>` stops it.
+
+Drives behind a hardware RAID controller are not looked into.
 
 ## `hx shuttle`
 

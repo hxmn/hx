@@ -28,6 +28,7 @@ allow_attributes_without_reason = "warn"
 [workspace.dependencies]
 clap = { version = "4.6", features = ["derive", "env"] }
 clap_complete = "4.6"
+anstyle = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"] }
@@ -55,6 +56,7 @@ hx-core = { path = "crates/hx-core" }
 hx-clean = { path = "crates/hx-clean" }
 hx-mac-clean = { path = "crates/hx-mac-clean" }
 hx-dedup = { path = "crates/hx-dedup" }
+hx-disk-info = { path = "crates/hx-disk-info" }
 hx-pull = { path = "crates/hx-pull" }
 hx-shuttle-root = { path = "crates/hx-shuttle-root" }
 hx-shuttle = { path = "crates/hx-shuttle" }

@@ -15,7 +15,10 @@ use meta::agents_help::Topic;
 
 fn main() -> ExitCode {
     // Hidden subcommands never reach clap: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
-    let result = match commands::shuttle::hidden::dispatch(std::env::args_os().skip(1)) {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let hidden = commands::shuttle::hidden::dispatch(args.iter().cloned())
+        .or_else(|| commands::disk_info::root::dispatch(&args));
+    let result = match hidden {
         Some(result) => result.map(|()| ExitCode::SUCCESS),
         None => run(Cli::parse()),
     };
@@ -35,6 +38,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Some(Command::MacClean(_)) => Topic::MacClean,
             Some(Command::Dedup(_)) => Topic::Dedup,
             Some(Command::Pull(_)) => Topic::Pull,
+            Some(Command::DiskInfo(_)) => Topic::DiskInfo,
             Some(Command::Shuttle(_)) => Topic::Shuttle,
             Some(Command::Completion(_)) | None => Topic::Overview,
         };
@@ -67,6 +71,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Pull(args) => {
             config()?;
             commands::pull::run(&args)
+        }
+        Command::DiskInfo(args) => {
+            config()?;
+            commands::disk_info::run(&args)
         }
         Command::Shuttle(args) => commands::shuttle::run(&args, &config()?),
         // A broken config must not break the start of a shell: docs/adrs/ADR-0003-agent-help.md

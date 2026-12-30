@@ -117,6 +117,25 @@ fn pull_section_documents_every_flag_status_and_reason() {
 }
 
 #[test]
+fn disk_info_section_documents_every_flag_and_verdict() {
+    let cli = Cli::command();
+    let disk_info = cli.find_subcommand("disk-info").unwrap();
+    for flag in long_flags(disk_info) {
+        assert!(
+            DISK_INFO.contains(&flag),
+            "disk-info.md does not mention {flag}"
+        );
+    }
+    for words in crate::commands::disk_info::VERDICT_WORDS {
+        let words = format!("`{words}`");
+        assert!(
+            DISK_INFO.contains(&words),
+            "disk-info.md does not list {words}"
+        );
+    }
+}
+
+#[test]
 fn shuttle_section_documents_every_flag() {
     let cli = Cli::command();
     let shuttle = cli.find_subcommand("shuttle").unwrap();
@@ -140,5 +159,6 @@ fn overview_topic_includes_every_section() {
     assert!(text.contains("\n## hx mac-clean\n"));
     assert!(text.contains("\n## hx dedup\n"));
     assert!(text.contains("\n## hx pull\n"));
+    assert!(text.contains("\n## hx disk-info\n"));
     assert!(text.contains("\n## hx shuttle\n"));
 }
