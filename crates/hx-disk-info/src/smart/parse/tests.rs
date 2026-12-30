@@ -128,6 +128,16 @@ fn a_sas_hdd_is_read() {
 }
 
 #[test]
+fn a_device_without_a_sensor_has_no_temperature() {
+    let smart = parse_smart(&json!({
+        "scsi_version": "SPC-3",
+        "temperature": {"current": 0, "drive_trip": 0}
+    }));
+    assert_eq!(smart.temperature, None);
+    assert_eq!(smart.temperature_limit, None);
+}
+
+#[test]
 fn a_refusal_names_its_reason() {
     let refused = json!({"smartctl": {"messages": [
         {"string": "/dev/vda: Unable to detect device type", "severity": "error"}

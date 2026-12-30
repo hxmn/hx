@@ -5,6 +5,8 @@ use super::{Attribute, AttributeFailure, DATA_UNIT, SelfTestEntry, Smart};
 const NVME_HEALTH: &str = "/nvme_smart_health_information_log";
 const IN_PROGRESS: u64 = 0xf;
 const HOURS_IN_LOG: u64 = 1 << 16;
+// What a SCSI device without a sensor reports: docs/specs/SPEC-0008-disks.md
+const NO_SENSOR: i64 = 0;
 
 pub fn error_message(report: &Value) -> String {
     let messages: Vec<&str> = list(report, "/smartctl/messages")
@@ -54,7 +56,8 @@ pub fn parse_smart(report: &Value) -> Smart {
         temperature: report
             .pointer("/temperature/current")
             .or_else(|| report.pointer("/scsi_environmental_reports/temperature_1/current"))
-            .and_then(Value::as_i64),
+            .and_then(Value::as_i64)
+            .filter(|temperature| *temperature != NO_SENSOR),
         temperature_limit: [
             "/nvme_composite_temperature_threshold/warning",
             "/temperature/op_limit_max",
