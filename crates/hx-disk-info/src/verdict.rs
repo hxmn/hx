@@ -3,8 +3,7 @@
 mod drive;
 
 use crate::inspect::Inspection;
-use crate::model::{DiskInfo, Layer};
-use crate::smart::Smart;
+use crate::model::{DiskInfo, Drive, Layer, RaidRole};
 use crate::testing::self_test::Outcome;
 use drive::assess_drive;
 pub use drive::{attribute_verdict, temperature_verdict};
@@ -38,10 +37,15 @@ pub struct Finding {
 /// The worst of the `findings`; good or unknown when nothing is wrong.
 #[must_use]
 pub fn verdict(info: &DiskInfo, findings: &[Finding]) -> Verdict {
-    let says_something =
-        |smart: &Option<Smart>| smart.as_ref().is_some_and(|smart| smart.passed.is_some());
-    let is_known =
-        !info.drives.is_empty() && info.drives.iter().all(|drive| says_something(&drive.smart));
+    let is_physical = |id: u32| {
+        let mut drives = info.drives.iter();
+        drives.any(|drive| drive.raid == Some(RaidRole::Physical(id)))
+    };
+    let says_something = |drive: &Drive| match drive.array_controller() {
+        Some(controller) => is_physical(controller),
+        None => drive.smart.as_ref().is_some_and(|it| it.passed.is_some()),
+    };
+    let is_known = !info.drives.is_empty() && info.drives.iter().all(says_something);
     let without = if is_known {
         Verdict::Good
     } else {

@@ -1,14 +1,13 @@
 //! The self-tests that run inside a drive.
 
 use std::error::Error;
-use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use super::{Progress, Step, TestLevel};
-use crate::smart::{Smart, SmartError, read_self_tests, start_self_test};
+use crate::smart::{Address, Smart, SmartError, read_self_tests, start_self_test};
 
 /// How a self-test ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,8 +24,8 @@ pub enum Outcome {
 pub struct Candidate<'a> {
     /// Its id.
     pub id: String,
-    /// Where it is in `/dev`.
-    pub path: PathBuf,
+    /// How `smartctl` reaches it.
+    pub address: Address,
     /// What is known about it, or why nothing is.
     pub smart: Result<&'a Smart, &'a str>,
 }
@@ -49,7 +48,7 @@ pub fn run_self_tests(
     }
     while !running.is_empty() {
         thread::sleep(pause);
-        running.retain(|drive| match read_self_tests(&drive.path) {
+        running.retain(|drive| match read_self_tests(&drive.address) {
             Ok(Smart {
                 test_remaining: Some(left),
                 ..
@@ -81,7 +80,7 @@ fn start(drive: &Candidate, is_extended: bool) -> Result<(), String> {
     if smart.test_remaining.is_some() {
         return Err("another self-test is under way".to_string());
     }
-    start_self_test(&drive.path, is_extended).map_err(|err| describe(&err))
+    start_self_test(&drive.address, is_extended).map_err(|err| describe(&err))
 }
 
 fn describe(error: &SmartError) -> String {
@@ -142,7 +141,7 @@ mod tests {
         };
         let candidate = |id: &str, smart| Candidate {
             id: id.to_string(),
-            path: "/nonexistent".into(),
+            address: std::path::PathBuf::from("/nonexistent").into(),
             smart,
         };
         let drives = [

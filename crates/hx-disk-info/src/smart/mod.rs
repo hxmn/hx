@@ -2,7 +2,7 @@
 
 mod parse;
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +13,24 @@ pub const DATA_UNIT: u64 = 512_000;
 
 const USED_WRONGLY: i32 = 0b01;
 const NOT_OPENED: i32 = 0b10;
+
+/// How `smartctl` reaches a drive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Address {
+    /// The device it opens.
+    pub path: PathBuf,
+    /// How it talks to it, such as `megaraid,8`. Without it, it finds out.
+    pub protocol: Option<String>,
+}
+
+impl From<PathBuf> for Address {
+    fn from(path: PathBuf) -> Self {
+        Self {
+            path,
+            protocol: None,
+        }
+    }
+}
 
 /// The health of a drive. `None` means that the drive does not say.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +45,8 @@ pub struct Smart {
     pub serial: Option<String>,
     /// The firmware version.
     pub firmware: Option<String>,
+    /// Its size in bytes.
+    pub capacity: Option<u64>,
     /// The size of its case.
     pub form_factor: Option<String>,
     /// The version of its protocol.
@@ -147,35 +167,48 @@ pub fn is_installed() -> bool {
     find_tool("smartctl").is_some()
 }
 
-/// Everything `smartctl` says about the drive at `path`.
+/// Everything `smartctl` says about the drive at `address`.
 ///
 /// # Errors
 ///
 /// Fails when `smartctl` is missing or cannot talk to the drive.
-pub fn read_smart(path: &Path) -> Result<Smart, SmartError> {
+pub fn read_smart(address: &Address) -> Result<Smart, SmartError> {
     // A USB adapter that smartctl does not know usually speaks SAT: docs/specs/SPEC-0008-disks.md
-    match run_smartctl(&["-x"], path) {
+    match run_smartctl(&["-x"], address) {
         Err(SmartError::Refused(message)) if message.contains("USB bridge") => {
-            run_smartctl(&["-x", "-d", "sat"], path)
+            run_smartctl(&["-x", "-d", "sat"], address)
         }
         result => result,
     }
 }
 
 /// The self-tests of the drive, the one under way included.
-pub(crate) fn read_self_tests(path: &Path) -> Result<Smart, SmartError> {
-    run_smartctl(&["-c", "-l", "selftest"], path)
+pub(crate) fn read_self_tests(address: &Address) -> Result<Smart, SmartError> {
+    run_smartctl(&["-c", "-l", "selftest"], address)
 }
 
-pub(crate) fn start_self_test(path: &Path, is_extended: bool) -> Result<(), SmartError> {
-    let kind = if is_extended { "long" } else { "short" };
-    run_smartctl(&["-t", kind], path).map(drop)
-}
-
-fn run_smartctl(args: &[&str], path: &Path) -> Result<Smart, SmartError> {
+/// Every drive `smartctl` finds, also behind some RAID controllers.
+pub(crate) fn scan_addresses() -> Result<Vec<Address>, SmartError> {
     let tool = find_tool("smartctl").ok_or(SmartError::Missing)?;
-    let path = path.to_string_lossy();
-    let output = run_tool(&tool, &[&["--json=co"], args, &[&*path]].concat())?;
+    let output = run_tool(&tool, &["--json", "--scan"])?;
+    let report = serde_json::from_slice(&output.stdout)?;
+    Ok(parse::parse_addresses(&report))
+}
+
+pub(crate) fn start_self_test(address: &Address, is_extended: bool) -> Result<(), SmartError> {
+    let kind = if is_extended { "long" } else { "short" };
+    run_smartctl(&["-t", kind], address).map(drop)
+}
+
+fn run_smartctl(args: &[&str], address: &Address) -> Result<Smart, SmartError> {
+    let tool = find_tool("smartctl").ok_or(SmartError::Missing)?;
+    let path = address.path.to_string_lossy();
+    let protocol = address.protocol.as_deref();
+    let protocol = protocol.map_or(vec![], |protocol| vec!["-d", protocol]);
+    let output = run_tool(
+        &tool,
+        &[&["--json=co"], args, &protocol, &[&*path]].concat(),
+    )?;
     let report = serde_json::from_slice(&output.stdout)?;
     let code = output.status.code().unwrap_or(USED_WRONGLY);
     let is_test = args.contains(&"-t");

@@ -349,7 +349,11 @@ runs the drive's short self-test. The full test runs the extended one, or
 reads every byte if the drive has none. After Ctrl-C a self-test goes on
 inside the drive; `sudo smartctl -X <DEVICE>` stops it.
 
-Drives behind a hardware RAID controller are not looked into.
+**RAID controllers.** The system sees only the array that the controller makes,
+so on Linux hx asks the drives behind MegaRAID controllers (also sold as Dell
+PERC, Avago and Broadcom) themselves. It cannot tell which of them an array is
+on, or whether one is missing: the software of the controller, such as
+`storcli`, can. hx does not look behind other controllers.
 
 ## `hx shuttle`
 

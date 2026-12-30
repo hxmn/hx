@@ -4,7 +4,7 @@ use hx_disk_info::inspect::TestResults;
 use hx_disk_info::smart::{Attribute, AttributeFailure, SelfTestEntry, Smart};
 use hx_disk_info::testing::self_test::Outcome;
 use hx_disk_info::testing::speed::{Latency, Speed};
-use hx_disk_info::{Drive, Filesystem, Space, TestLevel, assess};
+use hx_disk_info::{Drive, Filesystem, RaidRole, Space, TestLevel, assess};
 use serde_json::{Value, json};
 
 use super::*;
@@ -87,10 +87,26 @@ fn a_disk_is_reported_with_plain_numbers() {
     let drive = &report["drives"][0];
     assert_eq!(drive["medium"], "hdd");
     assert_eq!(drive["virtual"], false);
+    assert_eq!(drive["raid"], Value::Null);
     assert_eq!(drive["model"], "full name");
     assert_eq!(drive["health"]["passed"], true);
     assert_eq!(drive["health"]["attributes"][0]["verdict"], "attention");
     assert_eq!(drive["health"]["self_tests"][0]["result"], "not_run");
+}
+
+#[test]
+fn a_drive_behind_a_controller_says_so() {
+    let mut info = info();
+    info.drives[0].raid = Some(RaidRole::Array(0));
+    info.drives.push(Drive {
+        raid: Some(RaidRole::Physical(0)),
+        ..Drive::default()
+    });
+    let report = Report::new(&info, &Inspection::default(), &[], vec![]);
+    let report = serde_json::to_value(report).unwrap();
+    let raid = |index: usize| &report["drives"][index]["raid"];
+    assert_eq!(raid(0), &json!({"role": "array", "controller": 0}));
+    assert_eq!(raid(1), &json!({"role": "physical", "controller": 0}));
 }
 
 #[test]

@@ -14,7 +14,7 @@ use hx_disk_info::inspect;
 use hx_disk_info::smart;
 use hx_disk_info::testing::Step;
 use hx_disk_info::{
-    DiskInfo, Inspection, Progress, Request, TestLevel, assess, list_drives, read_disk,
+    DiskInfo, Drive, Inspection, Progress, Request, TestLevel, assess, list_drives, read_disk,
 };
 
 use crate::cli::{DiskInfoArgs, usage_error};
@@ -51,7 +51,7 @@ pub fn run(args: &DiskInfoArgs) -> anyhow::Result<ExitCode> {
     } else {
         root::run_inspection(&request, args.no_sudo, output)?
     };
-    take_smart(&mut info, &inspection);
+    inspection.add_health(&mut info);
 
     let findings = assess(&info, &inspection);
     let notes = notes(&info, &inspection, args.no_sudo);
@@ -93,15 +93,6 @@ fn choose_device(paint: Paint, json: bool) -> anyhow::Result<ControlFlow<ExitCod
     })
 }
 
-fn take_smart(info: &mut DiskInfo, inspection: &Inspection) {
-    for (id, smart) in &inspection.smart {
-        let drive = info.drives.iter_mut().find(|drive| drive.id == *id);
-        if let Some((drive, smart)) = drive.zip(smart.as_ref().ok()) {
-            drive.set_smart(smart.clone());
-        }
-    }
-}
-
 fn notes(info: &DiskInfo, inspection: &Inspection, no_sudo: bool) -> Vec<String> {
     let mut notes = Vec::new();
     let is_hardware = info.drives.iter().any(|drive| !drive.is_virtual);
@@ -116,6 +107,7 @@ fn notes(info: &DiskInfo, inspection: &Inspection, no_sudo: bool) -> Vec<String>
         ));
     }
     let is_partial = inspection.smart.iter().any(|(_, smart)| smart.is_err())
+        || inspection.physical.iter().any(|(_, it)| it.is_err())
         || inspection.volumes.iter().any(Result::is_err)
         || inspection.encrypted.iter().any(Result::is_err);
     if is_partial && no_sudo && !inspect::is_root() {
@@ -126,7 +118,17 @@ fn notes(info: &DiskInfo, inspection: &Inspection, no_sudo: bool) -> Vec<String>
         let error = smart.as_ref().err()?;
         Some(format!("no health data from {id}: {error}"))
     });
-    notes.extend(smart.filter(|_| smart::is_installed()));
+    let physical = inspection.physical.iter().filter_map(|(id, drives)| {
+        let error = drives.as_ref().err()?;
+        Some(format!("no health data from RAID controller {id}: {error}"))
+    });
+    notes.extend(smart.chain(physical).filter(|_| smart::is_installed()));
+    let is_silent = |drive: &&Drive| drive.smart.as_ref().is_some_and(|it| it.passed.is_none());
+    let silent = info.drives.iter().filter(is_silent);
+    notes.extend(silent.map(|drive| {
+        let id = &drive.id;
+        format!("{id} does not say whether it is healthy; some RAID controllers hide that")
+    }));
     let volumes = inspection.volumes.iter().filter_map(|it| it.as_ref().err());
     let encrypted = inspection
         .encrypted

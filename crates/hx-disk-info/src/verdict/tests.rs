@@ -1,7 +1,7 @@
 use super::*;
 use crate::inspect::TestResults;
 use crate::model::{Drive, Filesystem, Medium, Mount, Space};
-use crate::smart::{Attribute, AttributeFailure, SelfTestEntry};
+use crate::smart::{Attribute, AttributeFailure, SelfTestEntry, Smart};
 use crate::testing::TestLevel;
 
 fn info(smart: Smart) -> DiskInfo {
@@ -65,6 +65,33 @@ fn a_drive_is_good_only_when_it_says_so() {
     let mut without = info(sound());
     without.drives[0].smart = None;
     assert_eq!(judge(&without).0, Verdict::Unknown);
+}
+
+#[test]
+fn an_array_is_as_good_as_the_drives_behind_its_controller() {
+    let mut info = info(sound());
+    info.drives[0].smart = None;
+    info.drives[0].raid = Some(RaidRole::Array(0));
+    let (verdict, texts) = judge(&info);
+    assert_eq!(verdict, Verdict::Unknown);
+    assert!(texts[0].contains("whether one is missing"));
+
+    let physical = |controller, smart| Drive {
+        id: "megaraid0-8".into(),
+        raid: Some(RaidRole::Physical(controller)),
+        smart: Some(smart),
+        ..Drive::default()
+    };
+    info.drives.push(physical(1, sound()));
+    assert_eq!(judge(&info).0, Verdict::Unknown);
+    info.drives.push(physical(0, sound()));
+    assert_eq!(judge(&info).0, Verdict::Good);
+    info.drives.push(physical(0, Smart::default()));
+    assert_eq!(judge(&info).0, Verdict::Unknown);
+    if let Some(smart) = &mut info.drives[2].smart {
+        smart.passed = Some(false);
+    }
+    assert_eq!(judge(&info).0, Verdict::Failing);
 }
 
 #[test]

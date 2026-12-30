@@ -6,7 +6,7 @@ use hx_disk_info::testing::self_test::Outcome;
 use hx_disk_info::testing::speed::{Latency, Speed};
 use hx_disk_info::testing::surface::Surface;
 use hx_disk_info::volume::LogicalVolume;
-use hx_disk_info::{Drive, Filesystem, Medium, Mount, Space, TestLevel, assess};
+use hx_disk_info::{Drive, Filesystem, Medium, Mount, RaidRole, Space, TestLevel, assess};
 
 use super::*;
 
@@ -285,6 +285,34 @@ fn several_drives_are_compared() {
     );
     let lines = plain(&ssd(), &Inspection::default());
     assert_eq!(section(&lines, "Drives"), Vec::<&str>::new());
+}
+
+#[test]
+fn the_drives_behind_an_array_are_compared_without_it() {
+    let mut info = ssd();
+    let physical = |id: &str| Drive {
+        id: id.into(),
+        raid: Some(RaidRole::Physical(0)),
+        smart: info.drives[0].smart.clone(),
+        ..Drive::default()
+    };
+    let behind = [physical("megaraid0-8"), physical("megaraid0-9")];
+    info.drives[0].raid = Some(RaidRole::Array(0));
+    info.drives[0].smart = None;
+    info.drives.extend(behind);
+    let lines = plain(&info, &Inspection::default());
+    assert!(lines[1].ends_with("✔ HEALTHY"));
+    assert_eq!(
+        section(&lines, "Drives"),
+        [
+            "    DRIVE        SERIAL NUMBER  HAS RUN FOR  TEMPERATURE  WRITTEN",
+            "  ✔ megaraid0-8  ?              ?            41 °C        ?",
+            "  ✔ megaraid0-9  ?              ?            41 °C        ?",
+            "",
+        ]
+    );
+    assert!(lines.contains(&"  Kind             RAID array".to_string()));
+    assert!(lines.contains(&"  Place            behind RAID controller 0".to_string()));
 }
 
 #[test]

@@ -4,7 +4,7 @@ use std::os::unix::fs::symlink;
 use tempfile::TempDir;
 
 use super::*;
-use crate::model::Medium;
+use crate::model::{Medium, RaidRole};
 
 struct FakeSystem(TempDir);
 
@@ -287,6 +287,34 @@ fn only_real_drives_are_listed() {
     let drives = linux.list_drives();
     let ids: Vec<&str> = drives.iter().map(|drive| drive.id.as_str()).collect();
     assert_eq!(ids, ["nvme0n1", "sda"]);
+}
+
+#[test]
+fn an_array_of_a_raid_controller_is_told_from_a_drive_it_passes_through() {
+    let system = FakeSystem::new().unwrap();
+    let bus = "pci0000:00/0000:02:00.0/host0";
+    let files = [
+        ("queue/rotational", "1"),
+        ("device/vendor", "AVAGO"),
+        ("device/model", "AsustekPIKE3108"),
+    ];
+    let array = format!("{bus}/target0:2:0/0:2:0:0/block/sda");
+    system.add(&array, "8:0", &files).unwrap();
+    let passed = format!("{bus}/target0:0:9/0:0:9:0/block/sdb");
+    system.add(&passed, "8:16", &files).unwrap();
+    let driver = "sys/class/scsi_host/host0/proc_name";
+    system.write(driver, "megaraid_sas").unwrap();
+
+    let array = &system.read(8, 0).unwrap().drives[0];
+    assert_eq!(array.raid, Some(RaidRole::Array(0)));
+    assert_eq!(array.medium, None);
+    assert_eq!(array.model.as_deref(), Some("AVAGO AsustekPIKE3108"));
+    let passed = &system.read(8, 16).unwrap().drives[0];
+    assert_eq!(passed.raid, None);
+    assert_eq!(passed.medium, Some(Medium::Hdd));
+
+    system.write(driver, "mpt3sas").unwrap();
+    assert_eq!(system.read(8, 0).unwrap().drives[0].raid, None);
 }
 
 #[test]

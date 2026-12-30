@@ -49,11 +49,24 @@ Notes about what is missing go to stderr. Programs should use `--json`.
 | `FAILING` | Data is in danger: the drive expects to fail, a self-test failed, an attribute reached its limit, or something could not be read during a test. Advise a backup before anything else. |
 | `NEEDS ATTENTION` | Bad sectors, data errors, 90% of the endurance used, a temperature within 5 °C of the limit, a degraded array, errors on record in the file system, a file system that is 95% full, or a volume without a copy on several drives of which one has a finding. |
 | `HEALTHY` | Every drive calls itself healthy and nothing else is wrong. |
-| `HEALTH UNKNOWN` | A drive says nothing: it is virtual, `smartctl` is missing, or hx was not root. This is not a good sign or a bad one. |
+| `HEALTH UNKNOWN` | A drive says nothing: it is virtual or an array of a RAID controller, `smartctl` is missing, or hx was not root. This is not a good sign or a bad one. |
 
 The health comes from `smartctl` (package `smartmontools`). On macOS a part
-of it is known without. Drives behind a hardware RAID controller are not
-looked into.
+of it is known without.
+
+### RAID controllers
+
+On Linux, hx looks behind controllers of the driver `megaraid_sas` (MegaRAID,
+Dell PERC, Avago, Broadcom). The system sees an array there, such as
+`/dev/sda`. It has no health of its own, so hx asks all drives behind its
+controller, as root. They have ids such as `megaraid0-8`, which is
+`smartctl -x -d megaraid,8 /dev/bus/0`.
+
+The controller does not tell hx which drives an array is on. So drives of other
+arrays and spare drives count for the verdict too, and allowed self-tests run on
+all of them. Whether an array has lost a drive is not known either: advise the
+user to ask the software of the controller, such as `storcli`. hx does not look
+behind other controllers; the verdict is then `HEALTH UNKNOWN`.
 
 ### JSON report
 
@@ -79,7 +92,7 @@ looked into.
   "drives": [
     {
       "id": "nvme0n1", "path": "/dev/nvme0n1", "size": 2000398934016,
-      "virtual": false, "medium": "ssd", "model": "Samsung SSD 990 PRO 2TB",
+      "virtual": false, "raid": null, "medium": "ssd", "model": "Samsung SSD 990 PRO 2TB",
       "family": null, "serial": "S7…", "firmware": "4B2QJXD7", "wwn": "eui.0025…",
       "form_factor": null, "bus": "NVMe", "connection": "PCIe 4.0 x4", "standard": "NVMe 2.0",
       "rotation_rpm": null, "logical_sector": 512, "physical_sector": 512,
@@ -133,7 +146,11 @@ looked into.
 - `kind` is `drive`, `partition`, `crypt`, `lvm`, `raid`, `mapped`, `loop`,
   `apfs_container` or `apfs_volume`.
 - `partition` has `number`, `purpose`, `label` and `uuid`.
-- `medium` is `hdd`, `ssd` or `null`, which it always is for a virtual drive.
+- `medium` is `hdd`, `ssd` or `null`, which it always is for a virtual drive
+  and for an array of a RAID controller.
+- `raid` is `null`, or has `role` and `controller`, a number. The `role` is
+  `array` for a drive that a RAID controller made of others, and `physical` for
+  a drive behind a controller. A `physical` one is no layer.
 - `health` is `null` when nothing is known; `health_error` then may say why.
   `attributes` is for ATA drives; each has `id`, `name`, `value`, `worst`,
   `threshold`, `raw`, `raw_text` and `verdict`.

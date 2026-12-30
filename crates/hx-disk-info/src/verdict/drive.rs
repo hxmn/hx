@@ -38,6 +38,11 @@ pub fn assess_drive(drive: &Drive, findings: &mut Vec<Finding>) {
             text,
         });
     };
+    if drive.array_controller().is_some() {
+        let text =
+            "the RAID controller hides which of its drives this is on, and whether one is missing";
+        add(Verdict::Good, text.to_string());
+    }
     if let Some(smart) = &drive.smart {
         assess_smart(smart, &mut add);
     }

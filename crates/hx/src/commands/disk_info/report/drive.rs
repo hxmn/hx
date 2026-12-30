@@ -1,6 +1,6 @@
 use hx_disk_info::smart::{Attribute, SelfTestEntry, Smart};
 use hx_disk_info::verdict::attribute_verdict;
-use hx_disk_info::{Drive, Inspection, Medium};
+use hx_disk_info::{Drive, Inspection, Medium, RaidRole};
 use serde::Serialize;
 
 use super::results::result_name;
@@ -13,6 +13,7 @@ pub struct DriveEntry {
     pub size: Option<u64>,
     #[serde(rename = "virtual")]
     pub is_virtual: bool,
+    pub raid: Option<RaidEntry>,
     pub medium: Option<&'static str>,
     pub model: Option<String>,
     pub family: Option<String>,
@@ -35,6 +36,12 @@ pub struct DriveEntry {
     pub temperature: Option<i64>,
     pub health: Option<HealthEntry>,
     pub health_error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RaidEntry {
+    pub role: &'static str,
+    pub controller: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -99,6 +106,7 @@ impl DriveEntry {
             path: path_text(&drive.path),
             size: drive.size,
             is_virtual: drive.is_virtual,
+            raid: drive.raid.map(raid_entry),
             medium: drive.medium.map(|medium| match medium {
                 Medium::Hdd => "hdd",
                 Medium::Ssd => "ssd",
@@ -130,6 +138,14 @@ impl DriveEntry {
             health_error: answer.and_then(|(_, smart)| smart.as_ref().err().cloned()),
         }
     }
+}
+
+fn raid_entry(role: RaidRole) -> RaidEntry {
+    let (role, controller) = match role {
+        RaidRole::Array(id) => ("array", id),
+        RaidRole::Physical(id) => ("physical", id),
+    };
+    RaidEntry { role, controller }
 }
 
 fn health_entry(smart: &Smart) -> HealthEntry {

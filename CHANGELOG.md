@@ -16,7 +16,8 @@ All notable changes to hx are documented in this file. The format follows
 - `hx disk-info <DEVICE>` shows everything about a disk on Linux and macOS: the
   layers from the drive to the file system, free space, the drive, and its
   health with the reasons for the verdict. It warns about a volume that is lost
-  when one of its drives fails. It becomes root with sudo by itself;
+  when one of its drives fails, and asks the drives behind a MegaRAID controller
+  one by one. It becomes root with sudo by itself;
   `--no-sudo` shows what you may see without. `hx di` is short for it, and
   without a device it lists the drives and asks for one.
 - `hx disk-info --allow-lite-test` measures the read speed and runs the short

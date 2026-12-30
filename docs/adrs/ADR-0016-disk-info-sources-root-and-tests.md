@@ -4,7 +4,8 @@
 - Date: 2026-12-30
 - Choices: [CHOICE-0003](../choices/CHOICE-0003-disk-info-tests.md),
   [CHOICE-0004](../choices/CHOICE-0004-disk-info-without-a-password.md),
-  [CHOICE-0005](../choices/CHOICE-0005-disk-info-volumes-without-a-copy.md)
+  [CHOICE-0005](../choices/CHOICE-0005-disk-info-volumes-without-a-copy.md),
+  [CHOICE-0006](../choices/CHOICE-0006-disk-info-raid-controllers.md)
 
 ## Context
 
@@ -25,6 +26,10 @@ running system.
   drives. Without it hx says how to install it and shows the rest. On macOS
   `diskutil` then gives a part of the values.
 - A virtual drive has no health of its own, so `smartctl` is not run on it.
+- Neither has an array of a RAID controller. For the driver `megaraid_sas`, hx
+  asks each drive that `smartctl --scan` finds behind the controller. These
+  physical drives are drives of the report, but not layers: which array they
+  belong to is not known.
 
 ### Without a device
 
@@ -69,6 +74,8 @@ word.
   finding (CHOICE-0005).
 - Where hx cannot tell whether there is a copy, it says nothing.
 - A drive needs attention from 5 °C below its limit.
+- An array of a RAID controller is judged by all drives behind the controller. A
+  finding that is good to know says what stays hidden (CHOICE-0006).
 - The age of a drive is shown and not judged. At Backblaze, failures of HDDs
   rise only after about [ten years][backblaze], so a limit would be a guess.
 
@@ -104,6 +111,8 @@ disk is a success. 1 when an allowed test failed or none could run.
 - Reading SMART with ioctls: no `smartctl` needed, but it takes `unsafe`
   code, which ADR-0015 forbids, and a database of drives.
 - `udisks2` over D-Bus: SMART without root, but Linux desktops only.
+- `storcli` for RAID controllers: knows the arrays and their drives, but it is
+  not free software and has another name for some makers.
 - `lsblk --json`: simpler, but columns come and go with its version, and
   macOS has none.
 - Running all of hx as root: far more code with rights it does not need.

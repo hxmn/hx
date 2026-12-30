@@ -3,9 +3,12 @@ use std::path::{Path, PathBuf};
 
 use super::udev::Properties;
 use super::{Linux, SECTOR, entries, file_name, number, text};
-use crate::model::{Activity, Drive, Medium};
+use crate::model::{Activity, Drive, Medium, RaidRole};
 
 const VIRTUAL_NAMES: &[&str] = &["QEMU", "VBOX", "VMware", "Virtual", "Msft", "Xen"];
+// How this driver numbers its arrays: docs/specs/SPEC-0008-disks.md
+const MEGARAID_DRIVER: &str = "megaraid_sas";
+const FIRST_ARRAY_CHANNEL: u32 = 2;
 const PCIE_GENERATIONS: &[(&str, &str)] = &[
     ("2.5", "1.0"),
     ("5.0", "2.0"),
@@ -30,8 +33,9 @@ impl Linux {
                 names.any(|name| VIRTUAL_NAMES.iter().any(|word| name.contains(word)))
             }
         };
+        let controller = self.read_array_controller(dir);
         let medium = match number(dir, "queue/rotational") {
-            _ if is_virtual => None,
+            _ if is_virtual || controller.is_some() => None,
             Some(0) => Some(Medium::Ssd),
             Some(_) => Some(Medium::Hdd),
             None => None,
@@ -41,6 +45,7 @@ impl Linux {
             path: Path::new("/dev").join(id.replace('!', "/")),
             size: number(dir, "size").map(|sectors| sectors * SECTOR),
             medium,
+            raid: controller.map(RaidRole::Array),
             is_virtual,
             model: match (vendor, model) {
                 (Some(vendor), Some(model)) => Some(format!("{vendor} {model}")),
@@ -71,6 +76,19 @@ impl Linux {
             activity: read_activity(dir),
             smart: None,
         }
+    }
+
+    fn read_array_controller(&self, dir: &Path) -> Option<u32> {
+        let (host, channel) = dir.ancestors().filter_map(file_name).find_map(|name| {
+            let numbers: Result<Vec<u32>, _> = name.split(':').map(str::parse).collect();
+            match numbers.ok()?[..] {
+                [host, channel, _, _] => Some((host, channel)),
+                _ => None,
+            }
+        })?;
+        let host_dir = self.sys.join(format!("class/scsi_host/host{host}"));
+        let driver = text(&host_dir, "proc_name")?;
+        (driver == MEGARAID_DRIVER && channel >= FIRST_ARRAY_CHANNEL).then_some(host)
     }
 
     fn read_connection(&self, bus: Option<&str>, dir: &Path) -> Option<String> {

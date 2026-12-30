@@ -5,8 +5,9 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{DiskInfo, LayerKind};
-use crate::smart::{self, Smart, read_smart};
+use crate::model::{DiskInfo, Drive, LayerKind};
+use crate::raid::{PhysicalDrive, read_physical};
+use crate::smart::{self, Address, Smart, read_smart};
 use crate::testing::self_test::{Candidate, Outcome, run_self_tests};
 use crate::testing::speed::{Speed, measure_speed};
 use crate::testing::surface::{Surface, read_surface};
@@ -22,6 +23,8 @@ pub const SUBCOMMAND: &str = "__disk-info-root";
 pub struct Request {
     /// The id and the path of each drive to ask for its health.
     pub drives: Vec<(String, PathBuf)>,
+    /// The RAID controllers whose drives are asked for their health.
+    pub controllers: Vec<u32>,
     /// Logical volumes.
     pub volumes: Vec<PathBuf>,
     /// Names of opened encrypted devices.
@@ -45,7 +48,9 @@ pub struct TestRequest {
 /// What was found out. An `Err` says why something was not.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Inspection {
-    /// The health of each drive.
+    /// The drives behind each RAID controller.
+    pub physical: Vec<(u32, Result<Vec<PhysicalDrive>, String>)>,
+    /// The health of each drive, also of those behind a controller.
     pub smart: Vec<(String, Result<Smart, String>)>,
     /// The logical volumes.
     pub volumes: Vec<Result<LogicalVolume, String>>,
@@ -73,13 +78,20 @@ impl Request {
     #[must_use]
     pub fn new(info: &DiskInfo, level: Option<TestLevel>) -> Self {
         let of_kind = |kind| info.layers.iter().filter(move |layer| layer.kind == kind);
-        let drives = info.drives.iter().filter(|drive| !drive.is_virtual);
-        let drives = drives.map(|drive| (drive.id.clone(), drive.path.clone()));
+        let is_asked = smart::is_installed() || level.is_some();
+        let drives = info.drives.iter();
+        let drives = drives.filter(|drive| is_asked && !drive.is_virtual);
+        let mut controllers: Vec<u32> =
+            drives.clone().filter_map(Drive::array_controller).collect();
+        controllers.sort_unstable();
+        controllers.dedup();
+        let drives = drives.filter(|drive| drive.array_controller().is_none());
         let selected = info.selected_layer();
         Self {
             drives: drives
-                .filter(|_| smart::is_installed() || level.is_some())
+                .map(|drive| (drive.id.clone(), drive.path.clone()))
                 .collect(),
+            controllers,
             volumes: of_kind(LayerKind::Lvm)
                 .map(|layer| layer.path.clone())
                 .collect(),
@@ -98,6 +110,23 @@ impl Request {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+}
+
+impl Inspection {
+    /// Adds the health of the drives to `info`, and the drives behind a RAID
+    /// controller.
+    pub fn add_health(&self, info: &mut DiskInfo) {
+        let physical = self.physical.iter();
+        let physical = physical.filter_map(|(_, drives)| drives.as_ref().ok());
+        let physical = physical.flatten().map(PhysicalDrive::to_drive);
+        info.drives.extend(physical);
+        for (id, smart) in &self.smart {
+            let drive = info.drives.iter_mut().find(|drive| drive.id == *id);
+            if let Some((drive, smart)) = drive.zip(smart.as_ref().ok()) {
+                drive.set_smart(smart.clone());
+            }
+        }
     }
 }
 
@@ -130,8 +159,14 @@ pub fn is_root() -> bool {
 
 /// Finds out what `request` asks for. `report` hears how far the tests are.
 pub fn inspect(request: &Request, report: &mut dyn FnMut(Progress)) -> Inspection {
+    let controllers = request.controllers.iter();
+    let physical: Vec<_> = controllers
+        .map(|id| (*id, read_physical(*id).map_err(|err| chain(&err))))
+        .collect();
+    let addresses = addresses(request, &physical);
     let mut inspection = Inspection {
-        smart: read_health(request),
+        physical,
+        smart: read_health(&addresses),
         volumes: request
             .volumes
             .iter()
@@ -145,31 +180,43 @@ pub fn inspect(request: &Request, report: &mut dyn FnMut(Progress)) -> Inspectio
         tests: None,
     };
     if let Some(test) = &request.test {
-        inspection.tests = Some(run_tests(test, request, &inspection, report));
-        inspection.smart = read_health(request);
+        inspection.tests = Some(run_tests(test, &addresses, &inspection, report));
+        inspection.smart = read_health(&addresses);
     }
     inspection
 }
 
-fn read_health(request: &Request) -> Vec<(String, Result<Smart, String>)> {
+fn addresses(
+    request: &Request,
+    physical: &[(u32, Result<Vec<PhysicalDrive>, String>)],
+) -> Vec<(String, Address)> {
     let drives = request.drives.iter();
+    let drives = drives.map(|(id, path)| (id.clone(), path.clone().into()));
+    let physical = physical.iter().filter_map(|(_, it)| it.as_ref().ok());
+    let physical = physical.flatten().map(|it| (it.id(), it.address()));
+    drives.chain(physical).collect()
+}
+
+fn read_health(addresses: &[(String, Address)]) -> Vec<(String, Result<Smart, String>)> {
+    let read = |address| read_smart(address).map_err(|err| chain(&err));
+    let drives = addresses.iter();
     drives
-        .map(|(id, path)| (id.clone(), read_smart(path).map_err(|err| chain(&err))))
+        .map(|(id, address)| (id.clone(), read(address)))
         .collect()
 }
 
 fn run_tests(
     test: &TestRequest,
-    request: &Request,
+    addresses: &[(String, Address)],
     inspection: &Inspection,
     report: &mut dyn FnMut(Progress),
 ) -> TestResults {
     let speed = measure_speed(&test.path, test.size, report);
-    let drives = request.drives.iter().zip(&inspection.smart);
+    let drives = addresses.iter().zip(&inspection.smart);
     let drives: Vec<Candidate> = drives
-        .map(|((id, path), (_, smart))| Candidate {
+        .map(|((id, address), (_, smart))| Candidate {
             id: id.clone(),
-            path: path.clone(),
+            address: address.clone(),
             smart: smart.as_ref().map_err(String::as_str),
         })
         .collect();
@@ -196,7 +243,7 @@ fn chain(error: &dyn Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Drive, Layer};
+    use crate::model::{Layer, RaidRole};
 
     fn layer(name: &str, kind: LayerKind) -> Layer {
         Layer {
@@ -244,6 +291,44 @@ mod tests {
         assert_eq!(request.encrypted, ["luks"]);
         let json = serde_json::to_string(&request).unwrap();
         assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), request);
+    }
+
+    #[test]
+    fn the_drives_behind_an_array_are_asked_instead_of_it() {
+        let mut info = info(false, vec![layer("sda", LayerKind::Drive)]);
+        info.drives[0].raid = Some(RaidRole::Array(0));
+        info.drives.push(Drive {
+            id: "sdb".into(),
+            ..info.drives[0].clone()
+        });
+        let request = Request::new(&info, Some(TestLevel::Lite));
+        assert_eq!(request.drives, []);
+        assert_eq!(request.controllers, [0]);
+
+        let physical = PhysicalDrive {
+            controller: 0,
+            number: 8,
+        };
+        let found = [(0, Ok(vec![physical.clone()])), (1, Err("none".into()))];
+        let addresses = addresses(&request, &found);
+        assert_eq!(addresses, [("megaraid0-8".into(), physical.address())]);
+
+        let smart = Smart {
+            capacity: Some(4000),
+            rotation_rpm: Some(0),
+            ..Smart::default()
+        };
+        let inspection = Inspection {
+            physical: found.to_vec(),
+            smart: vec![("megaraid0-8".into(), Ok(smart))],
+            ..Inspection::default()
+        };
+        inspection.add_health(&mut info);
+        assert_eq!(info.drives.len(), 3);
+        assert_eq!(info.drives[0].smart, None);
+        assert_eq!(info.drives[2].raid, Some(RaidRole::Physical(0)));
+        assert_eq!(info.drives[2].size, Some(4000));
+        assert_eq!(info.drives[2].medium, Some(crate::model::Medium::Ssd));
     }
 
     #[test]

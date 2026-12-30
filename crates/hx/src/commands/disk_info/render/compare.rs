@@ -15,7 +15,8 @@ const HEADER: [&str; 5] = [
 
 /// A row for each drive, to find the bad one and to pull out the right one.
 pub fn add_drives(sheet: &mut Sheet, info: &DiskInfo, findings: &[Finding]) {
-    let drives: Vec<&Drive> = info.drives.iter().filter(|it| !it.is_virtual).collect();
+    let is_hardware = |it: &&Drive| !it.is_virtual && it.array_controller().is_none();
+    let drives: Vec<&Drive> = info.drives.iter().filter(is_hardware).collect();
     if drives.len() < 2 {
         return;
     }

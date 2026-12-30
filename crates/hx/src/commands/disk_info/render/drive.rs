@@ -1,7 +1,7 @@
 use hx_core::human::format_size;
 use hx_disk_info::smart::{Attribute, SelfTestEntry, Smart};
 use hx_disk_info::verdict::{attribute_verdict, percent, temperature_verdict};
-use hx_disk_info::{Drive, Medium, Verdict};
+use hx_disk_info::{Drive, Medium, RaidRole, Verdict};
 
 use super::fill_tone;
 use super::sheet::{Mark, Sheet};
@@ -24,6 +24,11 @@ pub fn add_drive(sheet: &mut Sheet, drive: &Drive) {
     sheet.known_field("Model", smart.model.as_ref().or(drive.model.as_ref()));
     sheet.known_field("Family", smart.family.as_ref());
     sheet.field("Kind", &describe_kind(drive, smart));
+    let place = drive.raid.map(|role| match role {
+        RaidRole::Array(id) => format!("made by RAID controller {id} out of drives behind it"),
+        RaidRole::Physical(id) => format!("behind RAID controller {id}"),
+    });
+    sheet.known_field("Place", place);
     sheet.known_field("Capacity", drive.size.map(format_capacity));
     let standard = smart.standard.as_ref();
     let connection = drive.connection.as_ref().or(smart.connection.as_ref());
@@ -74,6 +79,7 @@ pub fn add_drive(sheet: &mut Sheet, drive: &Drive) {
 pub fn medium_name(drive: &Drive) -> &'static str {
     match drive.medium {
         _ if drive.is_virtual => "virtual drive",
+        _ if drive.array_controller().is_some() => "RAID array",
         Some(Medium::Hdd) => "HDD",
         Some(Medium::Ssd) => "SSD",
         None => "unknown",

@@ -1,7 +1,8 @@
 # Disks
 
 What `hx disk-info` relies on. Checked with Linux 7.0, smartctl 7.5 and
-`cryptsetup`, `lvs` of Ubuntu 26.04. The part about macOS is from
+`cryptsetup`, `lvs` of Ubuntu 26.04, and with the MegaRAID controller that QEMU
+10.2 emulates. The part about macOS is from
 documentation and has not been checked on a Mac yet (BACKLOG-0005).
 
 ## Linux
@@ -31,6 +32,11 @@ documentation and has not been checked on a Mac yet (BACKLOG-0005).
   multiples of the logical sector size. Some file systems refuse the flag with
   `EINVAL`; block devices do not.
 - `lvs` and `cryptsetup status` need root.
+- A SCSI device lies in a directory `<host>:<channel>:<target>:<lun>`.
+  `class/scsi_host/host<n>/proc_name` names the driver. `megaraid_sas` shows its
+  arrays on the channels from 2 on, and drives that it passes through below
+  (`MEGASAS_IS_LOGICAL` in its source). `queue/rotational` of an array says
+  nothing about its drives.
 
 ## smartctl
 
@@ -57,6 +63,15 @@ documentation and has not been checked on a Mac yet (BACKLOG-0005).
 - A running self-test: ATA `ata_smart_data.self_test.status` is `0xf_`, NVMe
   `nvme_self_test_log.current_self_test_operation` is not 0, SCSI the result of
   `scsi_self_test_<n>` is 15.
+- `--scan` lists all drives behind controllers of the driver `megaraid_sas`, as
+  the device `/dev/bus/<host>` with the type `megaraid,<n>`, but not which array
+  they belong to. Without root it leaves them out and does not say so. It
+  creates `/dev/megaraid_sas_ioctl_node`.
+- An array of such a controller is refused with "please try adding
+  '-d megaraid,N'" only if it calls itself `MegaRAID`, `PERC` or `LSI`. Others,
+  such as `AVAGO AsustekPIKE3108`, give a report without any health.
+- For a SATA drive behind such a controller, `passed` comes from the attributes,
+  because the controller does not hand on the answer of the drive.
 - Unknown USB adapters are refused with "Unknown USB bridge"; most of them work
   with `-d sat`.
 

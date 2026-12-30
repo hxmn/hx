@@ -108,6 +108,7 @@ fn a_sas_hdd_is_read() {
     let smart = parse_smart(&json!({
         "scsi_version": "SPC-4",
         "revision": "MS03",
+        "user_capacity": {"blocks": 1_172_123_568, "bytes": 600_127_266_816_u64},
         "scsi_grown_defect_list": 56,
         "temperature": {"current": 34, "drive_trip": 68},
         "scsi_error_counter_log": {
@@ -120,11 +121,25 @@ fn a_sas_hdd_is_read() {
         }
     }));
     assert_eq!(smart.firmware.as_deref(), Some("MS03"));
+    assert_eq!(smart.capacity, Some(600_127_266_816));
     assert_eq!(smart.grown_defects, Some(56));
     assert_eq!(smart.media_errors, Some(3));
     assert_eq!(smart.bytes_written, Some(86_472_000_000_000));
     assert_eq!(smart.test_remaining, None);
     assert!(smart.self_tests[0].is_extended);
+}
+
+#[test]
+fn a_scan_names_drives_behind_a_controller() {
+    let addresses = parse_addresses(&json!({"devices": [
+        {"name": "/dev/sda", "info_name": "/dev/sda", "type": "scsi", "protocol": "SCSI"},
+        {"name": "/dev/bus/0", "info_name": "/dev/bus/0 [megaraid_disk_08]",
+         "type": "megaraid,8", "protocol": "SCSI"}
+    ]}));
+    assert_eq!(addresses.len(), 2);
+    assert_eq!(addresses[1].path, std::path::Path::new("/dev/bus/0"));
+    assert_eq!(addresses[1].protocol.as_deref(), Some("megaraid,8"));
+    assert_eq!(parse_addresses(&json!({})), []);
 }
 
 #[test]

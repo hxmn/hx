@@ -9,6 +9,7 @@ pub mod inspect;
 mod linux;
 mod macos;
 pub mod model;
+pub mod raid;
 pub mod read;
 pub mod smart;
 pub mod testing;
@@ -18,7 +19,8 @@ pub mod volume;
 
 pub use inspect::{Inspection, Request, inspect};
 pub use model::{
-    Activity, DiskInfo, Drive, Filesystem, Layer, LayerKind, Medium, Mount, Partition, Space,
+    Activity, DiskInfo, Drive, Filesystem, Layer, LayerKind, Medium, Mount, Partition, RaidRole,
+    Space,
 };
 pub use read::{ReadError, list_drives, read_disk};
 pub use smart::Smart;

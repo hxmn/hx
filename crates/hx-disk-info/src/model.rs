@@ -141,6 +141,8 @@ pub struct Drive {
     pub size: Option<u64>,
     /// What it stores data on; `None` when that is not known.
     pub medium: Option<Medium>,
+    /// What it is to a RAID controller that hx can look behind.
+    pub raid: Option<RaidRole>,
     /// It belongs to a virtual machine or is not hardware at all.
     pub is_virtual: bool,
     /// The model name.
@@ -188,8 +190,27 @@ impl Drive {
             Some(_) => Some(Medium::Hdd),
             None => self.medium,
         };
+        self.size = self.size.or(smart.capacity);
         self.smart = Some(smart);
     }
+
+    /// The RAID controller that shows it to the system as one drive.
+    #[must_use]
+    pub fn array_controller(&self) -> Option<u32> {
+        match self.raid {
+            Some(RaidRole::Array(controller)) => Some(controller),
+            _ => None,
+        }
+    }
+}
+
+/// What a drive is to a RAID controller with a number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RaidRole {
+    /// Several drives, or a part of them, that look like one to the system.
+    Array(u32),
+    /// A drive behind the controller, which the system does not see.
+    Physical(u32),
 }
 
 /// What a drive stores data on.

@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use super::{Attribute, AttributeFailure, DATA_UNIT, SelfTestEntry, Smart};
+use super::{Address, Attribute, AttributeFailure, DATA_UNIT, SelfTestEntry, Smart};
 
 const NVME_HEALTH: &str = "/nvme_smart_health_information_log";
 const IN_PROGRESS: u64 = 0xf;
@@ -18,6 +18,18 @@ pub fn error_message(report: &Value) -> String {
     let lines = list(report, "/smartctl/output").filter_map(Value::as_str);
     let last = lines.filter(|line| !line.trim().is_empty()).last();
     last.unwrap_or("smartctl gave no reason").trim().to_string()
+}
+
+pub fn parse_addresses(report: &Value) -> Vec<Address> {
+    let devices = list(report, "/devices");
+    devices
+        .filter_map(|device| {
+            Some(Address {
+                path: text(device, "/name")?.into(),
+                protocol: text(device, "/type"),
+            })
+        })
+        .collect()
 }
 
 /// Reads the values that ATA, `NVMe` and SCSI drives have, each where its kind
@@ -45,6 +57,7 @@ pub fn parse_smart(report: &Value) -> Smart {
         family: text(report, "/model_family"),
         serial: text(report, "/serial_number"),
         firmware: text(report, "/firmware_version").or_else(|| text(report, "/revision")),
+        capacity: number(report, "/user_capacity/bytes"),
         form_factor: text(report, "/form_factor/name"),
         standard: text(report, "/sata_version/string")
             .or_else(|| {

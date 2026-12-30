@@ -85,14 +85,18 @@ as `dhcp`, `dns`, `icmp`, `ip`, `lan`, `mtu`, `nft`, `pf`, `quic`,
 | Term | Meaning |
 |------|---------|
 | activity | What a drive has read and written since the system started. |
+| address | How `smartctl` reaches a drive: a device and, where needed, a protocol. |
+| array | What a RAID controller, or the md driver of Linux, makes of several drives. |
 | attribute | A numbered value that an ATA drive reports about itself. |
 | container | The part of a drive that APFS volumes share. |
+| controller | A RAID controller, known by its number in the system. |
 | drive | A layer with nothing below it: usually the hardware, or a virtual one. |
 | finding | One reason for a verdict, or something that is only good to know. |
 | inspection | What the part that may need root has found out. |
 | layer | A block device, seen as part of a stack: a drive, a partition, a volume. |
 | medium | What a drive stores data on: `hdd`, `ssd` or, in a virtual machine, unknown. |
 | needed drive | A drive whose failure alone loses the data of a layer. |
+| physical drive | A drive behind a RAID controller. The system does not see it, so it is no layer. |
 | selected layer | The device the user named. |
 | self-test | A test that runs inside a drive: short or extended. |
 | SMART | What a drive reports about its health. |

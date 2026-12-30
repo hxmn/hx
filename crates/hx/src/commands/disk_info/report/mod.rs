@@ -13,7 +13,7 @@ use serde::Serialize;
 use drive::DriveEntry;
 use results::TestsEntry;
 
-/// Every value of `verdict`, `kind`, `medium`, `level` and `result`.
+/// Every value of `verdict`, `kind`, `medium`, `role`, `level` and `result`.
 #[cfg(test)]
 pub const DOCUMENTED_NAMES: &[&str] = &[
     "failing",
@@ -31,6 +31,8 @@ pub const DOCUMENTED_NAMES: &[&str] = &[
     "apfs_volume",
     "hdd",
     "ssd",
+    "array",
+    "physical",
     "lite",
     "full",
     "passed",
