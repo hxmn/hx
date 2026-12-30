@@ -330,6 +330,7 @@ hx disk-info /dev/disk3s1                  # a volume on macOS
 hx disk-info /dev/sda --no-sudo            # only what you may see without root
 hx disk-info /dev/sda --allow-lite-test    # about 3 minutes
 hx disk-info /dev/sda --allow-full-test    # hours, up to a day on a large HDD
+hx disk-info /dev/sda --json               # one JSON report, for scripts
 hx disk-info /dev/sda --no-color           # monochrome, also with NO_COLOR
 ```
 

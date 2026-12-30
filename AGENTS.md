@@ -51,7 +51,7 @@ crates/hx/          binary: clap types, dispatch, rendering, prompts, exit codes
                       mac_clean: mod, dirs, render, report;
                       dedup: mod, ask, dirs, render, report;
                       pull: mod, render, report;
-                      disk_info: mod, choose, root, render;
+                      disk_info: mod, choose, root, render, report;
                       shuttle: mod, live, plain, tui, hidden)
   src/ui/             shared by commands: mode table, prompts, spinner, text, paint
   agents-help/        Markdown reference for agents, embedded in the binary
@@ -143,7 +143,7 @@ Every command must keep these; `hx --agents-help` promises them to users.
    and the command list, `<command>.md` for the command). Unit tests in
    `src/meta/agents_help.rs` fail when a long flag, command, built-in
    `hx clean` rule, `hx mac-clean` kind, location or protected prefix, or
-   `hx dedup` mode, `hx pull` status or reason, or `hx disk-info` verdict is missing from those files.
+   `hx dedup` mode, `hx pull` status or reason, or `hx disk-info` verdict or report name is missing from those files.
 3. For a new command: a new `crates/hx-<command>` crate, a
    `crates/hx/src/commands/<command>/` module, a `Topic` in
    `meta/agents_help.rs`, and a config section if it is configurable.

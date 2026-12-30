@@ -3,6 +3,7 @@
 
 mod choose;
 mod render;
+mod report;
 pub mod root;
 
 use std::ops::ControlFlow;
@@ -18,18 +19,21 @@ use hx_disk_info::{
 
 use crate::cli::{DiskInfoArgs, usage_error};
 use crate::ui::mode::is_interactive;
-use crate::ui::output::Output;
+use crate::ui::output::{Output, print_json};
 use crate::ui::paint::Paint;
 use choose::Choice;
+use report::Report;
 
 #[cfg(test)]
 pub use render::VERDICT_WORDS;
+#[cfg(test)]
+pub use report::DOCUMENTED_NAMES as REPORT_NAMES;
 
 pub fn run(args: &DiskInfoArgs) -> anyhow::Result<ExitCode> {
     let paint = Paint::for_stdout(args.no_color);
     let device = match &args.device {
         Some(device) => device.clone(),
-        None => match choose_device(paint)? {
+        None => match choose_device(paint, args.json)? {
             ControlFlow::Continue(device) => device,
             ControlFlow::Break(code) => return Ok(code),
         },
@@ -41,7 +45,7 @@ pub fn run(args: &DiskInfoArgs) -> anyhow::Result<ExitCode> {
         args.allow_lite_test.then_some(TestLevel::Lite)
     };
     let request = Request::new(&info, level);
-    let output = Output::new(false);
+    let output = Output::new(args.json);
     let inspection = if request.is_empty() {
         Inspection::default()
     } else {
@@ -50,11 +54,16 @@ pub fn run(args: &DiskInfoArgs) -> anyhow::Result<ExitCode> {
     take_smart(&mut info, &inspection);
 
     let findings = assess(&info, &inspection);
-    for line in render::page(&info, &inspection, &findings, paint, render::page_width()) {
-        println!("{line}");
-    }
-    for note in notes(&info, &inspection, args.no_sudo) {
-        eprintln!("note: {note}");
+    let notes = notes(&info, &inspection, args.no_sudo);
+    if args.json {
+        print_json(&Report::new(&info, &inspection, &findings, notes))?;
+    } else {
+        for line in render::page(&info, &inspection, &findings, paint, render::page_width()) {
+            println!("{line}");
+        }
+        for note in notes {
+            eprintln!("note: {note}");
+        }
     }
     let has_failed = inspection
         .tests
@@ -66,13 +75,13 @@ pub fn run(args: &DiskInfoArgs) -> anyhow::Result<ExitCode> {
     })
 }
 
-fn choose_device(paint: Paint) -> anyhow::Result<ControlFlow<ExitCode, PathBuf>> {
+fn choose_device(paint: Paint, json: bool) -> anyhow::Result<ControlFlow<ExitCode, PathBuf>> {
     let drives = list_drives()?;
     if drives.is_empty() {
         anyhow::bail!("found no drive: name a device, such as hx disk-info /dev/sda");
     }
-    if !is_interactive() {
-        usage_error(&choose::refusal(&drives));
+    if json || !is_interactive() {
+        usage_error(&choose::refusal(&drives, json));
     }
     Ok(match choose::ask_drive(&drives, paint)? {
         Choice::Drive(path) => ControlFlow::Continue(path),

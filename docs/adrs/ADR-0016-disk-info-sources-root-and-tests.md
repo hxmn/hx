@@ -61,6 +61,13 @@ drive's own verdict is not enough: many drives with unreadable sectors still
 call themselves healthy. Each finding is shown, so nobody has to trust one
 word.
 
+### JSON report
+
+`--json` prints the same facts as one object. Its types are separate from the
+messages of the root helper, so those can change without breaking scripts. It
+needs no other flag, because nothing is changed, but it needs a device: a
+question has no place in a report. Notes are part of it.
+
 ### Exit code
 
 0 when the device could be read, whatever its health: a report about a bad

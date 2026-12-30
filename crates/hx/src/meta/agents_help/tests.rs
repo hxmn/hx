@@ -133,6 +133,13 @@ fn disk_info_section_documents_every_flag_and_verdict() {
             "disk-info.md does not list {words}"
         );
     }
+    for name in crate::commands::disk_info::REPORT_NAMES {
+        let name = format!("`{name}`");
+        assert!(
+            DISK_INFO.contains(&name),
+            "disk-info.md does not list {name}"
+        );
+    }
 }
 
 #[test]

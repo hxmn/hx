@@ -36,16 +36,18 @@ pub fn ask_drive(drives: &[Drive], paint: Paint) -> anyhow::Result<Choice> {
     }
 }
 
-/// The error message when there is nobody to ask.
-pub fn refusal(drives: &[Drive]) -> String {
+/// The error message when hx may not ask.
+pub fn refusal(drives: &[Drive], json: bool) -> String {
     let paths: Vec<String> = drives
         .iter()
         .map(|drive| drive.path.display().to_string())
         .collect();
-    format!(
-        "not running in a terminal, so name a device: {}",
-        paths.join(", ")
-    )
+    let reason = if json {
+        "--json does not ask"
+    } else {
+        "not running in a terminal"
+    };
+    format!("{reason}, so name a device: {}", paths.join(", "))
 }
 
 fn rows(drives: &[Drive]) -> Vec<String> {
@@ -111,7 +113,9 @@ mod tests {
 
     #[test]
     fn a_script_learns_the_names() {
-        let message = refusal(&drives());
-        assert!(message.ends_with("name a device: /dev/nvme0n1, /dev/sda"));
+        for json in [true, false] {
+            let message = refusal(&drives(), json);
+            assert!(message.ends_with("name a device: /dev/nvme0n1, /dev/sda"));
+        }
     }
 }

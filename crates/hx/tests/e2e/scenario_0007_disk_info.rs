@@ -44,6 +44,42 @@ fn a_disk_is_described_without_root_and_without_colors() {
 }
 
 #[test]
+fn json_is_one_report_and_nothing_else() {
+    let Some(disk) = any_disk() else {
+        eprintln!("no disk; skipping");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let output = disk_info(&tmp, &[&disk.to_string_lossy(), "--no-sudo", "--json"])
+        .unwrap()
+        .assert()
+        .success()
+        .stderr("")
+        .get_output()
+        .stdout
+        .clone();
+    let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(report["schema_version"], 1);
+    let layers = report["layers"].as_array().unwrap();
+    let selected = layers
+        .iter()
+        .find(|layer| layer["id"] == report["selected"]);
+    assert_eq!(selected.unwrap()["path"], *disk.to_string_lossy());
+    assert!(report["drives"][0]["path"].is_string());
+    assert!(report["tests"].is_null());
+}
+
+#[test]
+fn json_never_asks_for_a_drive() {
+    let tmp = tempfile::tempdir().unwrap();
+    disk_info(&tmp, &["--json"])
+        .unwrap()
+        .assert()
+        .failure()
+        .stdout("");
+}
+
+#[test]
 fn something_that_is_no_disk_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("file");

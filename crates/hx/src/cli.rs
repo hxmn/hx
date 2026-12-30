@@ -228,6 +228,7 @@ Examples:
   hx disk-info /dev/mapper/my--vg-root     a volume, down to the drive it is on
   hx disk-info /dev/sda --no-sudo          only what you may see without root
   hx disk-info /dev/sda --allow-lite-test  also test it, in about 3 minutes
+  hx disk-info /dev/sda --json             the same facts for a program
 
 Nothing is ever written to the disk, also not by the tests, so they are safe
 while it is in use. Do not use sudo: hx asks for it when it needs it. The
@@ -253,6 +254,10 @@ pub struct DiskInfoArgs {
     /// Print without colors
     #[arg(long)]
     pub no_color: bool,
+
+    /// Print one JSON report on stdout (requires DEVICE)
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
