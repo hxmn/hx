@@ -7,9 +7,12 @@
 
 import platform
 import sys
+import tomllib
+from pathlib import Path
 
 from plumbum import FG, local
 
+REPOSITORY = Path(__file__).resolve().parent.parent
 CARGO_DENY = "0.22.3"
 
 # Only make test-net needs these; each is also the name of a Homebrew formula.
@@ -20,9 +23,12 @@ def main():
     if "rustup" not in local:
         sys.exit("setup: install rustup first: https://rustup.rs")
     cpu = "aarch64" if platform.machine() in ("arm64", "aarch64") else "x86_64"
-    rustup = local["rustup"]
-    rustup["toolchain", "install"] & FG
-    rustup["target", "add", f"{cpu}-unknown-linux-musl"] & FG
+    toolchain = tomllib.loads((REPOSITORY / "rust-toolchain.toml").read_text())["toolchain"]
+    # rustup before 1.28 needs the version, and updates itself here; before 1.24 it ignores the file.
+    install = ["toolchain", "install", toolchain["channel"], "--profile", "minimal"]
+    for component in toolchain["components"]:
+        install += ["--component", component]
+    local["rustup"][(*install, "--target", f"{cpu}-unknown-linux-musl")] & FG
     local["cargo"]["fetch", "--locked"] & FG
     local["cargo"]["install", "--locked", f"cargo-deny@{CARGO_DENY}"] & FG
 
