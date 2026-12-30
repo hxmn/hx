@@ -138,9 +138,11 @@ fn read_layer(id: &str, parents: Vec<String>, info: &Dictionary, list: &Dictiona
         uuid: string(info, "VolumeUUID"),
         ..Filesystem::default()
     });
-    let is_read_only =
-        boolean(info, "WritableVolume").or_else(|| boolean(info, "WritableMedia")) == Some(false);
-    let mount = string(info, "MountPoint").map(|path| Mount {
+    let mount_point = string(info, "MountPoint");
+    // Nothing that is not mounted has a writable volume: docs/specs/SPEC-0008-disks.md
+    let is_read_only = boolean(info, "WritableMedia") == Some(false)
+        || mount_point.is_some() && boolean(info, "WritableVolume") == Some(false);
+    let mount = mount_point.map(|path| Mount {
         space: read_space(Path::new(&path)),
         path: path.into(),
         options: if is_read_only { "ro" } else { "rw" }.to_string(),

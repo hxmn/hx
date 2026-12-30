@@ -43,6 +43,7 @@ fn fake_run(program: &str, args: &[&str]) -> io::Result<Vec<u8>> {
         ["list", "-plist"] => list(),
         ["info", "-plist", "disk0"] => plist(&format!(
             "{whole}<key>SolidState</key><true/>{}{}{}{}\
+             <key>WritableMedia</key><true/><key>WritableVolume</key><false/>\
              <key>SMARTDeviceSpecificKeysMayVaryNotGuaranteed</key><dict>\
              <key>TEMPERATURE</key><integer>309</integer>\
              <key>PERCENTAGE_USED</key><integer>3</integer>\
@@ -54,8 +55,10 @@ fn fake_run(program: &str, args: &[&str]) -> io::Result<Vec<u8>> {
         )),
         ["info", "-plist", "disk3"] => plist(whole),
         ["info", "-plist", "disk3s1s1"] => plist(&format!(
-            "{}{}<key>FileVault</key><true/><key>WritableVolume</key><false/>",
+            "{}{}{}<key>FileVault</key><true/>\
+             <key>WritableMedia</key><true/><key>WritableVolume</key><false/>",
             field("FilesystemType", "apfs"),
+            field("MountPoint", "/"),
             field("VolumeName", "Macintosh HD"),
         )),
         _ => plist(""),
@@ -95,6 +98,24 @@ fn a_volume_leads_through_its_container_to_the_drive() {
     assert_eq!(smart.temperature, Some(36));
     assert_eq!(smart.wear_percent, Some(3));
     assert_eq!(smart.bytes_written, Some(512_000_000));
+}
+
+#[test]
+fn only_a_locked_drive_or_a_volume_mounted_so_is_read_only() {
+    let is_read_only = |body: &str| {
+        let info = Value::from_reader(io::Cursor::new(plist(body))).unwrap();
+        let info = info.into_dictionary().unwrap();
+        read_layer("disk4", Vec::new(), &info, &Dictionary::new()).read_only
+    };
+    let unmounted = "<key>WritableVolume</key><false/>";
+    let mounted = field("MountPoint", "/nonexistent") + unmounted;
+    assert!(!is_read_only(&format!(
+        "<key>WritableMedia</key><true/>{unmounted}"
+    )));
+    assert!(is_read_only(&format!(
+        "<key>WritableMedia</key><true/>{mounted}"
+    )));
+    assert!(is_read_only("<key>WritableMedia</key><false/>"));
 }
 
 #[test]

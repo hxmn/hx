@@ -86,4 +86,6 @@ documentation and has not been checked on a Mac yet (BACKLOG-0005).
 - `diskutil info -plist`: `SMARTStatus` is `Verified`, `Failing` or
   `Not Supported`. `SMARTDeviceSpecificKeysMayVaryNotGuaranteed` has the values
   of the `NVMe` health log. `<name>_0` is the lower half of a 128-bit number,
-  `TEMPERATURE` is in Kelvin.
+  `TEMPERATURE` is in Kelvin. `WritableMedia` is false for a locked SD card.
+  `WritableVolume` is false for everything that is not mounted, also for a
+  whole drive.
