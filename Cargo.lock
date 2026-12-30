@@ -937,6 +937,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hx-disk-info"
+version = "0.4.0"
+dependencies = [
+ "plist",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "hx-mac-clean"
 version = "0.4.0"
 dependencies = [
