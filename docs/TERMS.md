@@ -78,6 +78,29 @@ as `dhcp`, `dns`, `icmp`, `ip`, `lan`, `mtu`, `nft`, `pf`, `quic`,
 | repository | A directory with a `.git` entry. |
 | upstream | The remote branch that a branch follows. |
 
+## `hx disk-info`
+
+"Disk info" is the name of the command. In code, the words below are used.
+
+| Term | Meaning |
+|------|---------|
+| activity | What a drive has read and written since the system started. |
+| attribute | A numbered value that an ATA drive reports about itself. |
+| container | The part of a drive that APFS volumes share. |
+| drive | A layer with nothing below it: usually the hardware, or a virtual one. |
+| finding | One reason for a verdict. |
+| inspection | What the part that may need root has found out. |
+| layer | A block device, seen as part of a stack: a drive, a partition, a volume. |
+| medium | What a drive stores data on: `hdd`, `ssd` or, in a virtual machine, unknown. |
+| selected layer | The device the user named. |
+| self-test | A test that runs inside a drive: short or extended. |
+| SMART | What a drive reports about its health. |
+| speed test | Reads at places spread over a device, to measure how fast it is. |
+| surface test | Reading every byte of a device. |
+| test level | `lite` or `full`. |
+| verdict | `good`, `attention`, `failing` or `unknown`. |
+| wear | How much of its rated endurance an SSD has used. |
+
 ## `hx shuttle`
 
 | Term | Meaning |

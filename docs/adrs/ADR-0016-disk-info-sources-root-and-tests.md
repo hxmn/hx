@@ -1,0 +1,89 @@
+# ADR-0016: Where `hx disk-info` gets its facts, what runs as root, what it tests
+
+- Status: provisional
+- Date: 2026-12-30
+- Choices: [CHOICE-0003](../choices/CHOICE-0003-disk-info-tests.md),
+  [CHOICE-0004](../choices/CHOICE-0004-disk-info-without-a-password.md)
+
+## Context
+
+PLAN-0007 asks for all that can be known about a disk, on Linux and macOS,
+with and without root, and for optional tests. The disk usually holds the
+running system.
+
+## Decision
+
+### Sources
+
+- Linux: `/sys`, the database of udev and `/proc/self/mountinfo`. They need
+  no root and no program, and unlike the output of `lsblk` they do not depend
+  on its version.
+- macOS: `diskutil` and `system_profiler`, which print property lists and
+  JSON.
+- Health: `smartctl` with `--json`. It knows the quirks of thousands of
+  drives. Without it hx says how to install it and shows the rest. On macOS
+  `diskutil` then gives a part of the values.
+- A virtual drive has no health of its own, so `smartctl` is not run on it.
+
+### Without a device
+
+hx lists the drives and asks, also when there is only one: a drive is a rare
+thing to look at, and the list is an answer of its own. Devices made of files
+or memory (`loop`, `zram`), arrays and volumes are not listed, nor are empty
+card readers. The virtual drives of a virtual machine are, because it has no
+others. Outside a terminal hx exits with 2 and names the drives.
+
+### Root
+
+- hx does not run as root. What needs root is a separate function,
+  `inspect()`. It runs in one helper, `sudo hx __disk-info-root <request>`,
+  or in hx itself with `--no-sudo` and when hx is root already.
+- One helper rather than `sudo` before each tool: a self-test can take a day,
+  and `sudo` forgets the password after some minutes.
+- The helper looks for tools in a fixed list of directories, not in `PATH`.
+- `sudo` is not used when nothing needs it.
+
+### Tests
+
+- Tests only read, so they are safe on a mounted disk. No flag makes hx
+  write to a device.
+- A self-test runs inside the drive, on every drive below the device. The
+  read tests go through the device as given, with all its layers.
+- The read tests avoid the page cache: `O_DIRECT` on Linux, `/dev/rdisk*` on
+  macOS.
+- `--allow-full-test` lets the drive read its own surface. hx reads all of it
+  only when a drive cannot, because doing both takes twice as long.
+
+### Verdict
+
+Failing, attention, good or unknown, from fixed rules in `verdict.rs`. The
+drive's own verdict is not enough: many drives with unreadable sectors still
+call themselves healthy. Each finding is shown, so nobody has to trust one
+word.
+
+### Exit code
+
+0 when the device could be read, whatever its health: a report about a bad
+disk is a success. 1 when an allowed test failed or none could run.
+
+### Colours
+
+`anstyle`, which clap already uses, writes the colours. They are off with
+`--no-color`, with `NO_COLOR`, on a `dumb` terminal and outside a terminal.
+
+## Consequences
+
+- The best report needs `smartmontools` and root.
+- Ctrl-C ends hx and its read tests. A self-test goes on inside the drive;
+  `smartctl -X` stops it.
+- Whoever can replace the hx binary can wait for the next `sudo`, as in
+  ADR-0009.
+
+## Alternatives considered
+
+- Reading SMART with ioctls: no `smartctl` needed, but it takes `unsafe`
+  code, which ADR-0015 forbids, and a database of drives.
+- `udisks2` over D-Bus: SMART without root, but Linux desktops only.
+- `lsblk --json`: simpler, but columns come and go with its version, and
+  macOS has none.
+- Running all of hx as root: far more code with rights it does not need.
