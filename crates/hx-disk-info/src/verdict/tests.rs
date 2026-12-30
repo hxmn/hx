@@ -82,6 +82,16 @@ fn bad_sectors_outweigh_the_word_of_the_drive() {
 }
 
 #[test]
+fn an_old_read_error_is_not_called_a_present_one() {
+    let smart = Smart {
+        attributes: vec![attribute(198, 425, AttributeFailure::Never)],
+        ..sound()
+    };
+    let expected = "sectors that the drive could not read, now or in the past: 425";
+    assert_eq!(judge(&info(smart)).1, [expected]);
+}
+
+#[test]
 fn a_failing_drive_comes_first() {
     let smart = Smart {
         passed: Some(false),

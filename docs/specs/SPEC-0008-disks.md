@@ -34,7 +34,9 @@ documentation and has not been checked on a Mac yet (BACKLOG-0005).
 - `nvme_smart_health_information_log`: a data unit is 512,000 bytes.
   `critical_warning` is a set of bits.
 - ATA attributes 5, 187, 197 and 198 count bad sectors and lost data in `raw`.
-  They are 0 on a sound drive. Only attributes 241 and 242 named `Total_LBAs_*`
+  They are 0 on a sound drive. 197 and 198 do not go down on every drive when a
+  sector is replaced or can be read again, says `man smartd.conf`: a WD Gold had
+  9769 in 198, 32 in 197 and 0 in 5. Only attributes 241 and 242 named `Total_LBAs_*`
   count sectors; other names mean other units.
 - `temperature.op_limit_max` is the highest temperature the maker recommends,
   `temperature.lifetime_max` the highest the drive has had. A WD Gold of 4 TB

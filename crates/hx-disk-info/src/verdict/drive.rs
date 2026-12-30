@@ -11,8 +11,14 @@ const NEAR_LIMIT: i64 = 5;
 const BAD_COUNTS: &[(u64, &str)] = &[
     (5, "bad sectors that were replaced"),
     (187, "errors that could not be corrected"),
-    (197, "sectors that wait to be replaced"),
-    (198, "sectors that cannot be read"),
+    (
+        197,
+        "sectors that could not be read and wait to be replaced",
+    ),
+    (
+        198,
+        "sectors that the drive could not read, now or in the past",
+    ),
 ];
 
 const NVME_WARNINGS: &[&str] = &[
