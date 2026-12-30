@@ -11,7 +11,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use hx_core::human::format_size;
-use hx_disk_info::inspect;
 use hx_disk_info::smart;
 use hx_disk_info::testing::{Reading, Step};
 use hx_disk_info::{
@@ -24,11 +23,15 @@ use crate::ui::output::{Output, print_json};
 use crate::ui::paint::Paint;
 use choose::Choice;
 use report::Report;
+use root::Access;
 
 #[cfg(test)]
 pub use render::VERDICT_WORDS;
 #[cfg(test)]
 pub use report::DOCUMENTED_NAMES as REPORT_NAMES;
+
+const LOCKED: &str = "this report is not complete, because sudo needs a password and there is no \
+                      terminal to ask for it: run hx disk-info in a terminal to see the rest";
 
 pub fn run(args: &DiskInfoArgs) -> anyhow::Result<ExitCode> {
     let paint = Paint::for_stdout(args.no_color);
@@ -47,15 +50,15 @@ pub fn run(args: &DiskInfoArgs) -> anyhow::Result<ExitCode> {
     };
     let request = Request::new(&info, level);
     let output = Output::new(args.json);
-    let inspection = if request.is_empty() {
-        Inspection::default()
-    } else {
-        root::run_inspection(&request, args.no_sudo, output)?
+    let access = (!request.is_empty()).then(|| root::find_access(args.no_sudo));
+    let inspection = match access {
+        Some(access) => root::run_inspection(&request, access, output)?,
+        None => Inspection::default(),
     };
     inspection.add_health(&mut info);
 
     let findings = assess(&info, &inspection);
-    let notes = notes(&info, &inspection, args.no_sudo);
+    let notes = notes(&info, &inspection, access);
     if args.json {
         print_json(&Report::new(&info, &inspection, &findings, notes))?;
     } else {
@@ -94,7 +97,7 @@ fn choose_device(paint: Paint, json: bool) -> anyhow::Result<ControlFlow<ExitCod
     })
 }
 
-fn notes(info: &DiskInfo, inspection: &Inspection, no_sudo: bool) -> Vec<String> {
+fn notes(info: &DiskInfo, inspection: &Inspection, access: Option<Access>) -> Vec<String> {
     let mut notes = Vec::new();
     let is_missed = info.drives.iter().any(Drive::supports_smart);
     if is_missed && !smart::is_installed() {
@@ -111,7 +114,11 @@ fn notes(info: &DiskInfo, inspection: &Inspection, no_sudo: bool) -> Vec<String>
         || inspection.physical.iter().any(|(_, it)| it.is_err())
         || inspection.volumes.iter().any(Result::is_err)
         || inspection.encrypted.iter().any(Result::is_err);
-    if is_partial && no_sudo && !inspect::is_root() {
+    if access == Some(Access::Locked) {
+        notes.push(LOCKED.to_string());
+        return notes;
+    }
+    if is_partial && access == Some(Access::Declined) {
         notes.push("more is known only to root: leave out --no-sudo to see it".to_string());
         return notes;
     }
@@ -207,6 +214,22 @@ mod tests {
         progress.reading = None;
         let expected = "Measuring the read speed, 0% done, no answer for 12 s…";
         assert_eq!(progress_message(&progress), expected);
+    }
+
+    #[test]
+    fn a_report_without_the_password_says_that_it_is_not_complete() {
+        let of = |access| notes(&DiskInfo::default(), &Inspection::default(), access);
+        assert_eq!(of(Some(Access::Locked)), [LOCKED]);
+        for access in [None, Some(Access::Root), Some(Access::Sudo)] {
+            assert_eq!(of(access), [""; 0]);
+        }
+        assert_eq!(of(Some(Access::Declined)), [""; 0]);
+        let partial = Inspection {
+            smart: vec![("sda".into(), Err("no permission".into()))],
+            ..Inspection::default()
+        };
+        let notes = notes(&DiskInfo::default(), &partial, Some(Access::Declined));
+        assert!(notes[0].contains("leave out --no-sudo"), "{notes:?}");
     }
 
     #[test]

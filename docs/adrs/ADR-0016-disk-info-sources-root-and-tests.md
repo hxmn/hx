@@ -3,7 +3,7 @@
 - Status: provisional
 - Date: 2026-12-30
 - Choices: [CHOICE-0003](../choices/CHOICE-0003-disk-info-tests.md),
-  [CHOICE-0004](../choices/CHOICE-0004-disk-info-without-a-password.md),
+  [CHOICE-0004](../choices/done/CHOICE-0004-disk-info-without-a-password.md),
   [CHOICE-0005](../choices/done/CHOICE-0005-disk-info-volumes-without-a-copy.md),
   [CHOICE-0006](../choices/CHOICE-0006-disk-info-raid-controllers.md),
   [CHOICE-0007](../choices/CHOICE-0007-disk-info-time-limits.md)
@@ -54,6 +54,10 @@ others. Outside a terminal hx exits with 2 and names the drives.
   and `sudo` forgets the password after some minutes.
 - The helper looks for tools in a fixed list of directories, not in `PATH`.
 - `sudo` is not used when nothing needs it.
+- Outside a terminal `sudo` cannot ask for a password. hx then goes on without
+  root and a note says that the report is not complete (CHOICE-0004). Other
+  commands exit with 2 there, but this one changes nothing, and a part of
+  the facts is better than none.
 
 ### Tests
 

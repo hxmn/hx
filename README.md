@@ -343,7 +343,8 @@ sticks have no health data; only `--allow-full-test`, which reads all of them,
 finds their errors.
 
 **Root.** Drives tell only root about their health. hx asks for `sudo` when
-something needs it, and runs only that part as root.
+something needs it, and runs only that part as root. In a script, where nobody
+can type the password, it shows what it can and warns that the rest is missing.
 
 **Tests only read**, so they are safe while the disk is in use, though it is
 slower meanwhile. The lite test measures the read speed across the disk and

@@ -13,7 +13,6 @@ use hx_disk_info::{Inspection, Progress, Request, inspect};
 use serde::{Deserialize, Serialize};
 
 use super::progress_message;
-use crate::cli::usage_error;
 use crate::ui::mode::is_interactive;
 use crate::ui::output::Output;
 
@@ -31,13 +30,39 @@ enum Message {
     Done(Box<Inspection>),
 }
 
+/// How hx gets at what only root may see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// hx is root already.
+    Root,
+    /// A helper that `sudo` starts.
+    Sudo,
+    /// Not at all: the user passed `--no-sudo`.
+    Declined,
+    /// Not at all: `sudo` needs a password, and nobody can be asked for it.
+    Locked,
+}
+
+/// Finds out how to become root, without asking for a password.
+pub fn find_access(no_sudo: bool) -> Access {
+    if is_root() {
+        Access::Root
+    } else if no_sudo {
+        Access::Declined
+    } else if is_interactive() || is_sudo_free() {
+        Access::Sudo
+    } else {
+        Access::Locked
+    }
+}
+
 /// Answers `request` here, or in a helper that runs as root.
 pub fn run_inspection(
     request: &Request,
-    no_sudo: bool,
+    access: Access,
     output: Output,
 ) -> anyhow::Result<Inspection> {
-    if no_sudo || is_root() {
+    if access != Access::Sudo {
         let spinner = output.start_spinner(WORKING.to_string());
         let inspection = inspect(request, &mut |progress| {
             spinner.set_message(progress_message(&progress));
@@ -45,13 +70,7 @@ pub fn run_inspection(
         spinner.finish_and_clear();
         return Ok(inspection);
     }
-    let interactive = is_interactive();
-    if !interactive && !is_sudo_free() {
-        usage_error(
-            "sudo would ask for a password: run hx disk-info in a terminal, or pass --no-sudo",
-        );
-    }
-    run_as_root(request, interactive, output)
+    run_as_root(request, is_interactive(), output)
         .context("cannot examine the disk as root; pass --no-sudo to see what is possible without")
 }
 

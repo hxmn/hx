@@ -9,6 +9,8 @@ the machine-oriented reference; `hx --help` is the version for people.
   Otherwise a command that would ask exits with code 2 and changes nothing.
   Pass the flag that answers the question (`--yes`) or avoids it
   (`--dry-run`).
+  `hx disk-info` alone goes on without the password of `sudo`, and
+  notes that its report is not complete.
 - Results go to stdout. Prompts, progress, notes and warnings go to stderr.
 - With `--json`, a command prints exactly one JSON object on stdout.
 - Destructive commands accept `--dry-run`. Run that first, read the result,

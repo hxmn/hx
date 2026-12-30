@@ -26,8 +26,11 @@ hx disk-info [DEVICE] [--no-sudo] [--allow-lite-test] [--allow-full-test] [--no-
 ### Root
 
 hx asks for `sudo` only when something needs it. Outside a terminal it cannot
-ask for a password: if `sudo` needs one, hx exits with code 2 and shows
-nothing. Then pass `--no-sudo`, and tell the user which facts are missing.
+ask for a password: if `sudo` needs one, hx goes on without root, as with
+`--no-sudo`, and a note says that the report is not complete. The exit code
+does not tell: look for that note, on stderr or in `notes`, and tell the user
+which facts are missing. An allowed test can then usually not run, which is exit
+code 1.
 Do not run hx itself with `sudo`.
 
 ### Tests

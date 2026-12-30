@@ -126,7 +126,8 @@ Every command must keep these; `hx --agents-help` promises them to users.
 
 - Results go to stdout. Prompts, progress, notes and warnings go to stderr.
 - Prompt only when stdin, stdout and stderr are all terminals. Otherwise a
-  command that would ask exits 2 and changes nothing.
+  command that would ask exits 2 and changes nothing. One exception:
+  `hx disk-info` goes on without root when sudo cannot ask (ADR-0016).
 - Destructive commands have `--dry-run` and `--yes`. `--json` prints exactly
   one JSON object on stdout and requires one of them.
 - Exit codes: 0 success, 1 runtime failure, 2 invalid invocation (raise with
