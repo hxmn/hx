@@ -6,8 +6,8 @@
 <strong>Hyper eXperience</strong>: get your disk space back without losing sleep.<br>
 Clear out build artifacts, leftovers of uninstalled macOS apps and duplicate files.<br>
 hx always shows you the list before it touches anything.<br>
-It can also pull all your git repositories at once, tell you how your disk is<br>
-doing, and send all your traffic through an SSH server, and nothing past it.
+It can also clone and pull all your git repositories at once, tell you how your<br>
+disk is doing, and send all your traffic through an SSH server, and nothing past it.
 </p>
 
 [![Release](https://img.shields.io/github/v/release/hxmn/hx?sort=semver&display_name=tag)](https://github.com/hxmn/hx/releases)
@@ -37,6 +37,7 @@ doing, and send all your traffic through an SSH server, and nothing past it.
 | [`hx mac-clean`](#hx-mac-clean) | Leftovers of apps you uninstalled, plus stale caches, logs, Xcode build data and old installers in your macOS home directory | `hx mac-clean --dry-run` |
 | [`hx dedup`](#hx-dedup) | Files whose content already exists in another directory: deleted, or replaced with links to the original | `hx dedup --duplicates ~/import --originals ~/Pictures --dry-run` |
 | [`hx pull`](#hx-pull) | Fetches every git repository below a directory and fast-forwards its current branch | `hx pull ~/sources --fetch-only` |
+| [`hx clone`](#hx-clone) | Clones every repository of a GitHub or GitLab profile, except those you already have | `hx clone https://github.com/octocat` |
 | [`hx disk-info`](#hx-disk-info) | Shows everything about a disk, from the file system down to the health of the drive | `hx disk-info /dev/nvme0n1` |
 | [`hx shuttle`](#hx-shuttle) | Sends all TCP and DNS through an SSH server and blocks every other way out | `hx shuttle me@vps.example.com --dry-run` |
 
@@ -100,7 +101,7 @@ hx completion fish > ~/.config/fish/completions/hx.fish
 ## Safety first
 
 This is about the commands that delete; [`hx pull`](#hx-pull),
-[`hx disk-info`](#hx-disk-info) and [`hx shuttle`](#hx-shuttle) have their own sections.
+[`hx clone`](#hx-clone), [`hx disk-info`](#hx-disk-info) and [`hx shuttle`](#hx-shuttle) have their own sections.
 
 hx deletes for good: there is no trash and no undo. It makes up for that by
 being picky about what it offers:
@@ -285,6 +286,43 @@ listed as failed. ssh agents and credential helpers work as usual.
 The exit code is 1 when a repository failed or has diverged; the others are
 pulled anyway. The search does not go on inside a repository, unless it is the
 directory you start from.
+
+## `hx clone`
+
+Takes the link to a profile on GitHub or GitLab and clones all its
+repositories, eight at a time. What is already there is skipped and not
+changed, so run it again to get what is new.
+
+```console
+$ hx clone https://github.com/octocat
+STATUS  REPOSITORY
+cloned  Hello-World
+cloned  Spoon-Knife
+
+8 repositories: 2 cloned, 6 skipped (already there).
+```
+
+```bash
+hx clone https://gitlab.com/octocat ~/code    # into another directory
+hx clone https://git.example.com/octocat      # from your own GitLab server
+hx clone https://github.com/octocat --ssh     # with your ssh key
+```
+
+**Which repositories.** All that the profile owns, forks and archived ones
+included. GitHub organizations work too, GitLab groups do not.
+
+**Private repositories** are found with a token in `GH_TOKEN` or
+`GITHUB_TOKEN`, or in `GITLAB_TOKEN`, which is sent only to `gitlab.com` or
+the host in `GITLAB_HOST`. The token only lists them: to clone them, git needs
+`--ssh` or a credential helper.
+
+```bash
+GH_TOKEN=$(gh auth token) hx clone https://github.com/me --ssh
+```
+
+As with `hx pull`, git cannot ask for a password here. A repository that fails
+is listed with git's message, the others are cloned anyway, and the exit code
+is 1. hx needs `curl` to ask for the list.
 
 ## `hx disk-info`
 
