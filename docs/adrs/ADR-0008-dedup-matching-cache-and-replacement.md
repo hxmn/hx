@@ -1,6 +1,6 @@
 # ADR-0008: How `hx dedup` matches files, caches hashes and replaces duplicates
 
-- Status: Accepted
+- Status: Accepted, amended by [ADR-0020](ADR-0020-dedup-single-directory.md) for a single directory
 - Date: 2026-12-01
 
 ## Context

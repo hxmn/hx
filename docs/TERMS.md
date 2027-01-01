@@ -63,12 +63,13 @@ as `dhcp`, `dns`, `icmp`, `ip`, `lan`, `mtu`, `nft`, `pf`, `quic`,
 
 | Term | Meaning |
 |------|---------|
-| duplicate | A file whose content exists below an originals directory. |
+| duplicate | A file whose content exists below an originals directory, or in another file of the single directory. |
 | hash cache | The file that remembers hashes between runs. |
 | match | A duplicate and the original it matches. |
 | mode | What happens to a duplicate: `delete`, `symlink` or `hardlink`. |
 | original | The file that is kept. |
 | scanned file | A regular file that a walk found. |
+| single directory | The DIR of `hx dedup <DIR>`, whose files are compared with each other. |
 | walk | Listing the regular files below one directory. |
 
 ## `hx pull`
