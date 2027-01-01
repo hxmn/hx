@@ -20,6 +20,7 @@ allow-wildcard-paths = true
 skip = [
     { crate = "bitflags@1", reason = "smoltcp 0.14 uses it" },
     { crate = "netlink-packet-route@0.33", reason = "netconfig-rs, which tun-rs uses, is behind route_manager" },
+    { crate = "nom@7", reason = "iso6709parse, which nom-exif uses, is behind nom-exif" },
     { crate = "nix@0.30", reason = "netconfig-rs, which tun-rs uses, is behind tun-rs" },
     { crate = "syn@2", reason = "derive_more and strum, which crossterm and ratatui use, are behind syn 3" },
 ]

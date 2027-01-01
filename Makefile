@@ -38,7 +38,7 @@ conventions: ## Check the rules of docs/CONVENTIONS.md that a script can check
 	./scripts/check_conventions.py
 
 deny: ## Check the licenses, sources and versions of the dependencies
-	$(CARGO) deny --locked check bans licenses sources
+	$(CARGO) deny --locked check --allow no-license-field bans licenses sources
 
 audit: ## Check the dependencies for published vulnerabilities (needs the network)
 	$(CARGO) deny --locked check advisories

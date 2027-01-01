@@ -1,0 +1,22 @@
+[package]
+name = "hx-transfer"
+description = "Domain logic of hx copy and hx move: dates, formats, targets, and putting files there"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace = true
+hx-core.workspace = true
+nom-exif.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
