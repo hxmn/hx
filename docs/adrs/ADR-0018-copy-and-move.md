@@ -78,6 +78,9 @@ Both commands differ only in the last step, so they share the crate
   `kamadak-exif` reads no videos. Calling `exiftool` would need an
   installation.
 - `chrono`, which `nom-exif` returns its dates in, knows the time zone.
+  It is no longer maintained (RUSTSEC-2026-0543), but has no known
+  vulnerability. The owner accepted it for 0.5.0 on 2027-01-01, and `deny.toml`
+  ignores this one advisory until BACKLOG-0009 is done.
 - `nom-exif` uses `nom` 8 and, through `iso6709parse`, `nom` 7. `deny.toml`
   allows the older one.
 

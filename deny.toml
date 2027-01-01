@@ -13,6 +13,11 @@ targets = [
 ]
 all-features = true
 
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not vulnerable, and nom-exif needs it: BACKLOG-0009" },
+]
+
 [bans]
 multiple-versions = "deny"
 wildcards = "deny"
