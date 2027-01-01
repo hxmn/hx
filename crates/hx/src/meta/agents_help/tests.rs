@@ -117,6 +117,19 @@ fn pull_section_documents_every_flag_status_and_reason() {
 }
 
 #[test]
+fn clone_section_documents_every_flag_and_status() {
+    let cli = Cli::command();
+    let clone = cli.find_subcommand("clone").unwrap();
+    for flag in long_flags(clone) {
+        assert!(CLONE.contains(&flag), "clone.md does not mention {flag}");
+    }
+    for name in crate::commands::clone::REPORT_NAMES {
+        let name = format!("`{name}`");
+        assert!(CLONE.contains(&name), "clone.md does not list {name}");
+    }
+}
+
+#[test]
 fn disk_info_section_documents_every_flag_and_verdict() {
     let cli = Cli::command();
     let disk_info = cli.find_subcommand("disk-info").unwrap();
@@ -166,6 +179,7 @@ fn overview_topic_includes_every_section() {
     assert!(text.contains("\n## hx mac-clean\n"));
     assert!(text.contains("\n## hx dedup\n"));
     assert!(text.contains("\n## hx pull\n"));
+    assert!(text.contains("\n## hx clone\n"));
     assert!(text.contains("\n## hx disk-info\n"));
     assert!(text.contains("\n## hx shuttle\n"));
 }

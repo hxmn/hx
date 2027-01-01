@@ -1,4 +1,5 @@
 pub mod clean;
+pub mod clone;
 pub mod dedup;
 pub mod disk_info;
 pub mod mac_clean;

@@ -13,6 +13,11 @@ All notable changes to hx are documented in this file. The format follows
   merges, rebases or stashes: diverged branches are listed and left alone.
   `--fetch-only` only shows what could be pulled, and `--json` prints a
   report.
+- `hx clone <LINK>` clones every repository of a GitHub or GitLab profile into
+  the current directory or another one, eight at a time, and skips those that
+  are already there. It works with your own GitLab server, finds private
+  repositories with a token in `GH_TOKEN`, `GITHUB_TOKEN` or `GITLAB_TOKEN`,
+  clones over SSH with `--ssh`, and prints a report with `--json`.
 - `hx disk-info <DEVICE>` shows everything about a disk on Linux and macOS: the
   layers from the drive to the file system, free space, the drive, and its
   health with the reasons for the verdict. It warns about a volume that is lost

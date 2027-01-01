@@ -17,6 +17,7 @@ anyhow.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 hx-clean.workspace = true
+hx-clone.workspace = true
 hx-core.workspace = true
 hx-dedup.workspace = true
 hx-disk-info.workspace = true

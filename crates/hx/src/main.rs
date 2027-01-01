@@ -38,6 +38,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Some(Command::MacClean(_)) => Topic::MacClean,
             Some(Command::Dedup(_)) => Topic::Dedup,
             Some(Command::Pull(_)) => Topic::Pull,
+            Some(Command::Clone(_)) => Topic::Clone,
             Some(Command::DiskInfo(_)) => Topic::DiskInfo,
             Some(Command::Shuttle(_)) => Topic::Shuttle,
             Some(Command::Completion(_)) | None => Topic::Overview,
@@ -71,6 +72,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Pull(args) => {
             config()?;
             commands::pull::run(&args)
+        }
+        Command::Clone(args) => {
+            config()?;
+            commands::clone::run(&args)
         }
         Command::DiskInfo(args) => {
             config()?;

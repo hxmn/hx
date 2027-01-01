@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
+use hx_clone::Profile;
 use hx_core::human::{parse_age, parse_size};
 use hx_dedup::Mode;
 use hx_mac_clean::ItemKind;
@@ -52,6 +53,8 @@ pub enum Command {
     Dedup(DedupArgs),
     /// Fetch every git repository below a directory and fast-forward its current branch
     Pull(PullArgs),
+    /// Clone every repository of a GitHub or GitLab profile, except those that are already there
+    Clone(CloneArgs),
     /// Show everything about a disk: its layers, free space, drive and health
     #[command(name = "disk-info", visible_alias = "di")]
     DiskInfo(DiskInfoArgs),
@@ -218,6 +221,36 @@ pub struct PullArgs {
     /// Also search inside hidden directories (names starting with a dot)
     #[arg(long)]
     pub hidden: bool,
+}
+
+#[derive(Debug, Args)]
+#[command(after_help = "\
+Examples:
+  hx clone https://github.com/octocat           into the current directory
+  hx clone https://gitlab.com/octocat ~/code    into another directory
+  hx clone https://git.example.com/octocat      from your own GitLab server
+  hx clone https://github.com/octocat --ssh     with your ssh key
+
+A repository that is already there is skipped and not changed; `hx pull`
+updates it. Private repositories are found with a token in GH_TOKEN,
+GITHUB_TOKEN or GITLAB_TOKEN. Git cannot ask for passwords here: use an ssh
+agent or a credential helper.")]
+pub struct CloneArgs {
+    /// Link to a profile on GitHub, gitlab.com or your own GitLab server
+    #[arg(value_name = "LINK")]
+    pub profile: Profile,
+
+    /// Directory to clone into, created if it is missing [default: current directory]
+    #[arg(value_name = "DIR")]
+    pub dir: Option<PathBuf>,
+
+    /// Clone over SSH instead of HTTPS
+    #[arg(long)]
+    pub ssh: bool,
+
+    /// Print one JSON report on stdout
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

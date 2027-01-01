@@ -54,6 +54,7 @@ rustix = { version = "1.1", features = ["event", "fs", "net", "process", "stdio"
 smoltcp = { version = "0.14", default-features = false, features = ["medium-ip", "proto-dns", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-tcp-pause-synack", "std"] }
 hx-core = { path = "crates/hx-core" }
 hx-clean = { path = "crates/hx-clean" }
+hx-clone = { path = "crates/hx-clone" }
 hx-mac-clean = { path = "crates/hx-mac-clean" }
 hx-dedup = { path = "crates/hx-dedup" }
 hx-disk-info = { path = "crates/hx-disk-info" }
