@@ -6,8 +6,8 @@
 <strong>Hyper eXperience</strong>: get your disk space back without losing sleep.<br>
 Clear out build artifacts, leftovers of uninstalled macOS apps and duplicate files.<br>
 hx always shows you the list before it touches anything.<br>
-It can also clone and pull all your git repositories at once, tell you how your<br>
-disk is doing, and send all your traffic through an SSH server, and nothing past it.
+It can also sort your photos by date, clone and pull all your git repositories<br>
+at once, tell you how your disk is doing, and send all your traffic through an SSH server, and nothing past it.
 </p>
 
 [![Release](https://img.shields.io/github/v/release/hxmn/hx?sort=semver&display_name=tag)](https://github.com/hxmn/hx/releases)
@@ -36,6 +36,7 @@ disk is doing, and send all your traffic through an SSH server, and nothing past
 | [`hx clean`](#hx-clean) | `target`, `node_modules`, `.venv`, `build` and other directories that tools regenerate: 19 built-in rules across 16 ecosystems | `hx clean ~/sources --dry-run` |
 | [`hx mac-clean`](#hx-mac-clean) | Leftovers of apps you uninstalled, plus stale caches, logs, Xcode build data and old installers in your macOS home directory | `hx mac-clean --dry-run` |
 | [`hx dedup`](#hx-dedup) | Files whose content already exists in another directory: deleted, or replaced with links to the original | `hx dedup --duplicates ~/import --originals ~/Pictures --dry-run` |
+| [`hx copy`, `hx move`](#hx-copy-and-hx-move) | Like `cp` and `mv`, but sorts and renames photos, videos and other files by date, and never overwrites | `hx copy --format-dir "%YYYY/%YYYY-%MM" ~/MyPhotos ~/SortedPhotos --dry-run` |
 | [`hx pull`](#hx-pull) | Fetches every git repository below a directory and fast-forwards its current branch | `hx pull ~/sources --fetch-only` |
 | [`hx clone`](#hx-clone) | Clones every repository of a GitHub or GitLab profile, except those you already have | `hx clone https://github.com/octocat` |
 | [`hx disk-info`](#hx-disk-info) | Shows everything about a disk, from the file system down to the health of the drive | `hx disk-info /dev/nvme0n1` |
@@ -100,7 +101,7 @@ hx completion fish > ~/.config/fish/completions/hx.fish
 
 ## Safety first
 
-This is about the commands that delete; [`hx pull`](#hx-pull),
+This is about the commands that delete; [`hx copy` and `hx move`](#hx-copy-and-hx-move), [`hx pull`](#hx-pull),
 [`hx clone`](#hx-clone), [`hx disk-info`](#hx-disk-info) and [`hx shuttle`](#hx-shuttle) have their own sections.
 
 hx deletes for good: there is no trash and no undo. It makes up for that by
@@ -252,6 +253,45 @@ meantime is left alone. Empty files are skipped; `--min-size` skips more, and
 `$XDG_CACHE_HOME`), so a second run over the same directories, such as
 `--dry-run` followed by `--yes`, reads only what changed. The cache is safe
 to delete.
+
+## `hx copy` and `hx move`
+
+Work like `cp -r` and `mv`, with two differences: they can build new
+directories and names from the date of each file, and they never overwrite
+anything.
+
+```console
+$ hx copy --format-dir "%YYYY/%YYYY-%MM" ~/MyPhotos ~/SortedPhotos
+Copied 1204 files (5.1 GiB); 3 skipped (already there).
+note: 12 files without a date in the metadata or the name; used the modification time
+```
+
+```bash
+hx copy --format-dir "%YYYY/%YYYY-%MM" ~/MyPhotos ~/Sorted --dry-run   # show where everything would go
+hx copy --format-filename "%YYYY-%MM-%DD_%name" ~/MyPhotos ~/Renamed   # new names, same directories
+hx move --format-dir "%YYYY" ~/Photos ~/Photos                         # sort a directory in place
+hx move ~/Downloads/album ~/Music                                      # like mv
+```
+
+| Token | Value |
+|-------|-------|
+| `%YYYY` `%YY` `%MM` `%DD` | Year, year with two digits, month, day |
+| `%HH` `%mm` `%ss` | Hour, minute, second |
+| `%name` `%ext` | The file name without its extension, and the extension |
+| `%%` | A percent sign |
+
+**The date** is when a photo or video was taken, read from JPEG, HEIC, TIFF,
+PNG, WebP, several RAW formats, MP4, MOV and MKV. A file without that uses a
+date in its name (`IMG_20240315_142530.jpg`), else its modification time.
+
+**Nothing is lost.** A taken name gets a counter, `IMG_1-1.jpg`. A file that is
+already there with the same content is skipped, so you can repeat a run;
+`hx move` leaves such a file where it is. Between disks, a file is deleted only
+after its copy is safely written.
+
+Neither command asks before it starts, like `cp` and `mv`. With a format,
+hidden files need `--hidden` and symlinks are left out; without one,
+everything is included.
 
 ## `hx pull`
 

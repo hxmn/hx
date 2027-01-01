@@ -10,7 +10,8 @@ developer-environment tasks. `hx clean` finds and deletes regenerable build
 and dependency directories. `hx mac-clean` finds and deletes leftovers of
 uninstalled apps and stale files in a macOS home directory. `hx dedup`
 deletes files whose content already exists in another directory, or replaces
-them with links. `hx pull` fetches git repositories and fast-forwards their
+them with links. `hx copy` and `hx move` work like `cp` and `mv` and can sort files
+by date. `hx pull` fetches git repositories and fast-forwards their
 branches. `hx clone` clones every repository of a GitHub or GitLab profile.
 `hx disk-info` shows the layers, the drive and the health of a disk
 and can test it. `hx shuttle` sends all TCP and DNS through an SSH server and
@@ -50,6 +51,7 @@ crates/hx/          binary: clap types, dispatch, rendering, prompts, exit codes
   src/commands/<cmd>/ one module per command (clean: mod, render, report;
                       mac_clean: mod, dirs, render, report;
                       dedup: mod, ask, dirs, render, report;
+                      transfer: mod, render, report, for copy and move;
                       pull: mod, render, report;
                       clone: mod, render, report;
                       disk_info: mod, choose, root, render, report;
@@ -57,10 +59,12 @@ crates/hx/          binary: clap types, dispatch, rendering, prompts, exit codes
   src/ui/             shared by commands: mode table, prompts, spinner, text, paint
   agents-help/        Markdown reference for agents, embedded in the binary
   tests/e2e/          end-to-end tests, one module per file in docs/scenarios/
-crates/hx-core/     shared helpers: human-readable formatting, config loading, running git
+crates/hx-core/     shared helpers: human-readable formatting, config loading, comparing files,
+                    running git
 crates/hx-clean/    domain logic of hx clean: rules, scan, filter, git guard, measure, delete
 crates/hx-mac-clean/ domain logic of hx mac-clean: locations, installed apps, scan, delete
 crates/hx-dedup/    domain logic of hx dedup: walk, hash, hash cache, find, apply
+crates/hx-transfer/ domain logic of hx copy and hx move: dates, formats, plan, carry
 crates/hx-pull/     domain logic of hx pull: scan, git, pull
 crates/hx-clone/    domain logic of hx clone: profile, token, api, list, clone
 crates/hx-disk-info/ domain logic of hx disk-info: layers, SMART, tests, verdict;
@@ -131,7 +135,8 @@ Every command must keep these; `hx --agents-help` promises them to users.
 - Prompt only when stdin, stdout and stderr are all terminals. Otherwise a
   command that would ask exits 2 and changes nothing. One exception:
   `hx disk-info` goes on without root when sudo cannot ask (ADR-0016).
-- Destructive commands have `--dry-run` and `--yes`. `--json` prints exactly
+- Destructive commands have `--dry-run` and `--yes`. `hx copy` and `hx move`
+  destroy nothing and do not ask (ADR-0018). `--json` prints exactly
   one JSON object on stdout and requires one of them.
 - Exit codes: 0 success, 1 runtime failure, 2 invalid invocation (raise with
   `cli::usage_error` so it looks like a clap error), 130 interrupted.
@@ -145,7 +150,7 @@ Every command must keep these; `hx --agents-help` promises them to users.
    and the command list, `<command>.md` for the command). Unit tests in
    `src/meta/agents_help.rs` fail when a long flag, command, built-in
    `hx clean` rule, `hx mac-clean` kind, location or protected prefix, or
-   `hx dedup` mode, `hx pull` status or reason, `hx clone` status, or `hx disk-info` verdict or report name is missing from those files.
+   `hx dedup` mode, `hx copy` token or report name, `hx pull` status or reason, `hx clone` status, or `hx disk-info` verdict or report name is missing from those files.
 3. For a new command: a new `crates/hx-<command>` crate, a
    `crates/hx/src/commands/<command>/` module, a `Topic` in
    `meta/agents_help.rs`, and a config section if it is configurable.
@@ -170,6 +175,8 @@ Every command must keep these; `hx --agents-help` promises them to users.
   with `tempfile` or `mktemp -d`, and always set `XDG_CACHE_HOME` to such a
   directory: it deletes permanently, and otherwise writes its hash cache to
   the real `~/.cache/hx`.
+- Run `hx move` only on files in directories you created with `tempfile` or
+  `mktemp -d`, and `hx copy` only into such directories.
 - Never run `hx pull` on repositories you did not create with `tempfile` or
   `mktemp -d`: it moves the owner's branches.
 - Run `hx clone` only into directories you created with `tempfile` or
@@ -198,7 +205,7 @@ Every command must keep these; `hx --agents-help` promises them to users.
 - Keep history linear. Push after each milestone and when the work is done.
 - Conventional Commits: `feat(clean): …`, `fix(cli): …`, `docs: …`,
   `build: …`, `chore: …`. Scopes in use: `cli`, `core`, `clean`,
-  `mac-clean`, `dedup`, `pull`, `clone`, `disk-info`, `shuttle`.
+  `mac-clean`, `dedup`, `transfer`, `pull`, `clone`, `disk-info`, `shuttle`.
 - User-visible changes get a line under `## [Unreleased]` in `CHANGELOG.md`.
 - A release is the last commit, `release: hx X.Y.Z`, containing only the
   version in the root `Cargo.toml`, the new `CHANGELOG.md` section and
