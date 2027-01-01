@@ -129,10 +129,7 @@ impl Walker<'_> {
     }
 
     fn warn(&mut self, path: &Path, error: &std::io::Error) {
-        self.scan.warnings.push(Warning {
-            path: path.to_path_buf(),
-            message: error.to_string(),
-        });
+        self.scan.warnings.push(Warning::new(path, error));
     }
 }
 
