@@ -7,9 +7,14 @@ matches, then deletes them or replaces each with a link to its original.
 Originals are never changed. Deletion is permanent; there is no trash and no
 undo.
 
+With a single directory, `hx dedup <DIR>`, the files below it are compared with
+each other instead, and one file of each content stays. See "One directory".
+
 ### Synopsis
 
 ```
+hx dedup <DIR> [--mode <MODE>]
+         [--min-size <SIZE>] [--hidden] [--dry-run | --yes] [--json]
 hx dedup [--duplicates <DIR>] [--originals <DIR>]... [--mode <MODE>]
          [--min-size <SIZE>] [--hidden] [--dry-run | --yes] [--json]
 ```
@@ -18,6 +23,7 @@ hx dedup [--duplicates <DIR>] [--originals <DIR>]... [--mode <MODE>]
 
 | Flag | Effect |
 |------|--------|
+| `<DIR>` | Remove duplicates inside this one directory. Cannot be combined with `--duplicates` or `--originals`. |
 | `--duplicates <DIR>` | The directory to remove duplicates from. |
 | `--originals <DIR>` | A directory with the files to keep. Repeatable. |
 | `--mode <MODE>` | What happens to each duplicate: `delete` (default), `symlink` or `hardlink`. See "Modes". |
@@ -27,10 +33,10 @@ hx dedup [--duplicates <DIR>] [--originals <DIR>]... [--mode <MODE>]
 | `--yes`, `-y` | Act on every duplicate listed, without asking. Cannot be combined with `--dry-run`. |
 | `--json` | Print one JSON report on stdout instead of the table. Requires `--dry-run` or `--yes`. Never asks for a directory. |
 
-When `--duplicates` or `--originals` is missing and stdin, stdout and stderr
+Without `<DIR>`, when `--duplicates` or `--originals` is missing and stdin, stdout and stderr
 are all terminals and `--json` is not given, hx asks for it. Otherwise a missing directory is an
 invalid invocation: exit code 2, nothing changed. Agents must always pass
-both flags.
+`<DIR>` or both flags.
 
 Outside a terminal, one of `--dry-run` or `--yes` is required. Without it the
 command exits with code 2 and changes nothing.
@@ -41,7 +47,8 @@ itself.
 
 ### Workflow for agents
 
-1. List: `hx dedup --duplicates <DIR> --originals <DIR> --dry-run --json`
+1. List: `hx dedup --duplicates <DIR> --originals <DIR> --dry-run --json`, or
+   `hx dedup <DIR> --dry-run --json`
 2. Read `files` in the report. Narrow it with `--min-size` if needed. There is no flag
    for choosing single files.
 3. Act: run the same command with `--yes` in place of `--dry-run`.
@@ -55,7 +62,7 @@ duplicates. Show them the listing and the mode first.
   regular file anywhere below an `--originals` directory. File names, paths
   and times do not matter.
 - Files below `--duplicates` are not compared with each other: two copies
-  that exist only there both stay.
+  that exist only there both stay. `hx dedup <DIR>` compares them.
 - When several originals have the same content, the first by path is the one
   listed and linked to.
 - Symlinks are never followed and never listed, on either side; nor are
@@ -69,6 +76,25 @@ Content is compared by BLAKE3 hash. Only files whose size occurs on both
 sides are read. Right before a duplicate is deleted or replaced, it and its
 original are compared byte for byte; if they differ, or either is no longer a
 regular file, nothing is done to it and it counts as failed.
+
+### One directory
+
+`hx dedup <DIR>` finds the files below `<DIR>` that have exactly the same
+content. Of each such group one file is the original and stays:
+
+1. the one with the shortest path, counted in characters;
+2. among those, the one with the earliest modification time;
+3. among those, the first by path.
+
+Every other file of the group is a duplicate of it. For example `a.jpg` stays,
+and `a copy.jpg` and `backup/a.jpg` are duplicates. Everything else in this
+reference holds as well, with `<DIR>` as both the duplicates and the originals
+directory: only files whose size occurs more than once are read, a hard link to
+the original is left out, and directories that become empty are removed in
+`delete` mode.
+
+Identical files can be there on purpose, for example in source trees, app
+bundles and backups. hx does not know: check the list before `--yes`.
 
 ### Modes
 
@@ -137,7 +163,8 @@ directories and of failures, if any.
 ```
 
 - `duplicates` and `originals` are the canonical directories; every path is
-  absolute.
+  absolute. With `hx dedup <DIR>`, `duplicates` is that directory and
+  `originals` holds only the same one.
 - `files` is sorted by `path`. `status` is `would_delete`, `would_symlink`
   or `would_hardlink` in a dry run, otherwise `deleted`, `symlinked`,
   `hardlinked` or `failed`; `error` holds the reason for `failed`.
@@ -145,7 +172,8 @@ directories and of failures, if any.
   `HOME` is set.
 - `warnings` lists what could not be read; those files are not compared.
 - `summary.duplicate_files` and `summary.original_files` count the files of
-  at least `--min-size` on each side. `hashed` counts files read to hash
+  at least `--min-size` on each side; with `hx dedup <DIR>` both are the number
+  of files below it. `hashed` counts files read to hash
   them, `cache_hits` hashes taken from the cache, `already_linked` files left
   out because they are hard links of an original, `removed_dirs` the empty
   directories removed after deleting.

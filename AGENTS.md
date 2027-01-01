@@ -9,8 +9,8 @@ hx (Hyper eXperience) is a Rust CLI that automates routine
 developer-environment tasks. `hx clean` finds and deletes regenerable build
 and dependency directories, or files with only zero bytes. `hx mac-clean`
 finds and deletes leftovers of uninstalled apps and stale files in a macOS home directory. `hx dedup`
-deletes files whose content already exists in another directory, or replaces
-them with links. `hx copy` and `hx move` work like `cp` and `mv` and can sort files
+deletes files whose content already exists in another directory, or a second
+time in the same one, or replaces them with links. `hx copy` and `hx move` work like `cp` and `mv` and can sort files
 by date. `hx pull` fetches git repositories and fast-forwards their
 branches. `hx clone` clones every repository of a GitHub or GitLab profile.
 `hx disk-info` shows the layers, the drive and the health of a disk
@@ -64,7 +64,7 @@ crates/hx-core/     shared helpers: human-readable formatting, config loading, c
 crates/hx-clean/    domain logic of hx clean: rules, scan, filter, git guard, measure, delete,
                     zero files
 crates/hx-mac-clean/ domain logic of hx mac-clean: locations, installed apps, scan, delete
-crates/hx-dedup/    domain logic of hx dedup: walk, hash, hash cache, find, apply
+crates/hx-dedup/    domain logic of hx dedup: walk, hash, hash cache, find, single, apply
 crates/hx-transfer/ domain logic of hx copy and hx move: dates, formats, plan, carry
 crates/hx-pull/     domain logic of hx pull: scan, git, pull
 crates/hx-clone/    domain logic of hx clone: profile, token, api, list, clone

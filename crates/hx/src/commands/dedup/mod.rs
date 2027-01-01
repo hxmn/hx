@@ -120,13 +120,17 @@ fn complete_dirs(
     home: Option<PathBuf>,
     can_ask: bool,
 ) -> anyhow::Result<ControlFlow<ExitCode, Dirs>> {
+    if let Some(dir) = &args.dir {
+        return Ok(ControlFlow::Continue(Dirs::Single(dir.clone())));
+    }
     let mut asker = TerminalAsker { home };
     let asker = can_ask.then_some(&mut asker as &mut dyn AskDir);
     Ok(
         match ask::ask_missing_dirs(args.duplicates.clone(), args.originals.clone(), asker)? {
             DedupDirs::Complete(dirs) => ControlFlow::Continue(dirs),
             DedupDirs::Missing => usage_error(
-                "pass --duplicates <DIR> and --originals <DIR>, or run in a terminal to be asked",
+                "pass --duplicates <DIR> and --originals <DIR>, or only <DIR> for duplicates \
+                 inside one directory, or run in a terminal to be asked",
             ),
             DedupDirs::Cancelled => {
                 println!("{NOTHING_CHANGED}");

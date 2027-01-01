@@ -35,7 +35,7 @@ at once, tell you how your disk is doing, and send all your traffic through an S
 |---------|--------------|--------|
 | [`hx clean`](#hx-clean) | `target`, `node_modules`, `.venv`, `build` and other directories that tools regenerate: 19 built-in rules across 16 ecosystems. With `--zero-bytes`, files that a faulty drive left with only zeros | `hx clean ~/sources --dry-run` |
 | [`hx mac-clean`](#hx-mac-clean) | Leftovers of apps you uninstalled, plus stale caches, logs, Xcode build data and old installers in your macOS home directory | `hx mac-clean --dry-run` |
-| [`hx dedup`](#hx-dedup) | Files whose content already exists in another directory: deleted, or replaced with links to the original | `hx dedup --duplicates ~/import --originals ~/Pictures --dry-run` |
+| [`hx dedup`](#hx-dedup) | Files whose content already exists in another directory, or twice in the same one: deleted, or replaced with links to the original | `hx dedup --duplicates ~/import --originals ~/Pictures --dry-run` |
 | [`hx copy`, `hx move`](#hx-copy-and-hx-move) | Like `cp` and `mv`, but sorts and renames photos, videos and other files by date, and never overwrites | `hx copy --format-dir "%YYYY/%YYYY-%MM" ~/MyPhotos ~/SortedPhotos --dry-run` |
 | [`hx pull`](#hx-pull) | Fetches every git repository below a directory and fast-forwards its current branch | `hx pull ~/sources --fetch-only` |
 | [`hx clone`](#hx-clone) | Clones every repository of a GitHub or GitLab profile, except those you already have | `hx clone https://github.com/octocat` |
@@ -228,7 +228,8 @@ Compares two directories by content. Every file in the duplicates directory
 whose exact bytes also exist somewhere in the originals directory, under any
 name, is listed with its original. Then it is deleted, or replaced with a
 link to the original. Run it without arguments and it asks for both
-directories.
+directories. Give it one directory, `hx dedup ~/Photos`, and it finds the
+duplicates inside that one.
 
 ```console
 $ hx dedup
@@ -244,6 +245,7 @@ Delete all 3 files (19.9 MiB)? [y]es / [e]dit selection / [N]o:
 ```
 
 ```bash
+hx dedup ~/Photos                                                 # duplicates inside one directory
 hx dedup --duplicates ~/import --originals ~/Pictures --dry-run   # list only
 hx dedup --duplicates ~/backup --originals ~/work --mode hardlink # link instead of delete
 hx dedup --duplicates ~/dl --originals ~/a --originals ~/b        # several originals
@@ -255,8 +257,13 @@ hx dedup --duplicates ~/dl --originals ~/a --originals ~/b        # several orig
 | `symlink` | It becomes a symbolic link to its original. |
 | `hardlink` | It becomes a hard link to its original (same file system only). |
 
-**How it decides.** Originals are never changed. The two directories may
-not contain each other. Right before a duplicate is deleted or replaced, it
+**One directory.** Of the files with the same content, the one with the
+shortest path stays, then the oldest one: `photo.jpg` wins over
+`photo copy.jpg` and `backup/photo.jpg`. Identical files can be there on
+purpose, for example in source trees and app bundles, so read the list first.
+
+**How it decides.** Originals are never changed. With `--duplicates` and
+`--originals`, the directories may not contain each other. Right before a duplicate is deleted or replaced, it
 is compared with its original byte for byte, so a file that changed in the
 meantime is left alone. Empty files are skipped; `--min-size` skips more, and
 `--hidden` includes dot-files.

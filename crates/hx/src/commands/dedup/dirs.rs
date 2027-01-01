@@ -24,7 +24,8 @@ pub fn check_dirs(dirs: &Dirs, mode: Mode) -> anyhow::Result<Dirs> {
         .collect::<anyhow::Result<Vec<_>>>()?;
     if let Some(original) = overlapping_dir(&duplicates, &originals) {
         usage_error(&format!(
-            "--duplicates {} and --originals {} overlap: neither may be inside the other",
+            "--duplicates {} and --originals {} overlap: neither may be inside the other. \
+             For duplicates inside one directory, run hx dedup <DIR>",
             duplicates.display(),
             original.display()
         ));

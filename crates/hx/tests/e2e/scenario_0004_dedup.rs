@@ -5,6 +5,7 @@
 use anyhow::{Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use predicates::prelude::*;
 use tempfile::TempDir;
@@ -396,6 +397,137 @@ fn json_needs_a_mode_flag_and_both_directories() {
         .assert()
         .code(2)
         .stdout(predicate::str::is_empty());
+}
+
+fn single_tree() -> Result<(TempDir, PathBuf)> {
+    let tmp = tempfile::tempdir()?;
+    let root = fs::canonicalize(tmp.path())?.join("photos");
+    for (name, text, unix_secs) in [
+        ("photo.jpg", "photo bytes", 300),
+        ("photo copy.jpg", "photo bytes", 100),
+        ("backup/photo.jpg", "photo bytes", 200),
+        ("a.txt", "some notes", 200),
+        ("b.txt", "some notes", 100),
+        ("unique.txt", "only here!", 100),
+    ] {
+        let path = root.join(name);
+        write(&path, text)?;
+        fs::File::options()
+            .write(true)
+            .open(&path)?
+            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(unix_secs))?;
+    }
+    Ok((tmp, root))
+}
+
+fn dedup_single(hx: &Hx, root: &Path, args: &[&str]) -> Result<assert_cmd::Command> {
+    let mut command = hx.command()?;
+    command.arg("dedup").arg(root).args(args);
+    Ok(command)
+}
+
+#[test]
+fn single_directory_keeps_the_shortest_path_then_the_oldest() {
+    let hx = Hx::new().unwrap();
+    let (_tmp, root) = single_tree().unwrap();
+    dedup_single(&hx, &root, &["--yes"])
+        .unwrap()
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Deleted 3 files (32 B); removed 1 empty directory.",
+        ));
+    for kept in ["photo.jpg", "b.txt", "unique.txt"] {
+        assert!(root.join(kept).is_file(), "{kept}");
+    }
+    for gone in ["photo copy.jpg", "backup", "a.txt"] {
+        assert!(!root.join(gone).exists(), "{gone}");
+    }
+    dedup_single(&hx, &root, &["--yes"])
+        .unwrap()
+        .assert()
+        .success()
+        .stdout("No duplicates found.\n");
+}
+
+#[test]
+fn single_directory_dry_run_changes_nothing() {
+    let hx = Hx::new().unwrap();
+    let (_tmp, root) = single_tree().unwrap();
+    dedup_single(&hx, &root, &["--dry-run"])
+        .unwrap()
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Found 3 duplicates (32 B)."))
+        .stdout(predicate::str::ends_with("Dry run: nothing changed.\n"));
+    for name in ["photo.jpg", "photo copy.jpg", "backup/photo.jpg", "a.txt"] {
+        assert!(root.join(name).is_file(), "{name}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn single_directory_symlinks_to_the_file_that_stays() {
+    let hx = Hx::new().unwrap();
+    let (_tmp, root) = single_tree().unwrap();
+    dedup_single(&hx, &root, &["--mode", "symlink", "--yes"])
+        .unwrap()
+        .assert()
+        .success();
+    for name in ["photo copy.jpg", "backup/photo.jpg"] {
+        assert_eq!(
+            fs::read_link(root.join(name)).unwrap(),
+            root.join("photo.jpg")
+        );
+    }
+    assert!(
+        fs::symlink_metadata(root.join("photo.jpg"))
+            .unwrap()
+            .is_file()
+    );
+}
+
+#[test]
+fn single_directory_json_names_it_on_both_sides() {
+    let hx = Hx::new().unwrap();
+    let (_tmp, root) = single_tree().unwrap();
+    let output = dedup_single(&hx, &root, &["--dry-run", "--json"])
+        .unwrap()
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let report = json(&output.stdout);
+    assert_eq!(report["duplicates"], root.to_str().unwrap());
+    assert_eq!(
+        report["originals"],
+        serde_json::json!([root.to_str().unwrap()])
+    );
+    assert_eq!(
+        report["files"][0]["path"],
+        root.join("a.txt").to_str().unwrap()
+    );
+    assert_eq!(
+        report["files"][0]["original"],
+        root.join("b.txt").to_str().unwrap()
+    );
+    assert_eq!(report["summary"]["duplicate_files"], 6);
+    assert_eq!(report["summary"]["original_files"], 6);
+    assert_eq!(report["summary"]["found"], 3);
+}
+
+#[test]
+fn single_directory_excludes_the_other_flags() {
+    let hx = Hx::new().unwrap();
+    let (_tmp, root) = single_tree().unwrap();
+    for flag in ["--duplicates", "--originals"] {
+        dedup_single(&hx, &root, &["--yes", flag])
+            .unwrap()
+            .arg(&root)
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains("cannot be used with"));
+    }
+    assert!(root.join("photo copy.jpg").exists());
 }
 
 #[test]

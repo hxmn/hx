@@ -51,7 +51,7 @@ pub enum Command {
     /// Find and delete leftovers of uninstalled apps and stale files in a macOS home directory
     #[command(name = "mac-clean")]
     MacClean(MacCleanArgs),
-    /// Delete files whose content already exists in another directory, or replace them with links
+    /// Delete files whose content already exists in the same or another directory, or replace them with links
     Dedup(DedupArgs),
     /// Copy files, into directories and names built from their date if you like
     #[command(after_help = "\
@@ -191,9 +191,14 @@ pub struct MacCleanArgs {
 #[derive(Debug, Args)]
 #[command(after_help = "\
 Examples:
-  hx dedup                                    ask for both directories, then ask
+  hx dedup ~/Photos                           duplicates inside one directory
+  hx dedup                                    ask for two directories, then ask
   hx dedup --duplicates ~/import --originals ~/Pictures --dry-run
   hx dedup --duplicates ~/import --originals ~/Pictures --mode hardlink
+
+With DIR, files below it that have exactly the same content are duplicates of
+each other. The one with the shortest path stays, then the oldest. Identical
+files can be there on purpose: read the list before you confirm.
 
 A file below --duplicates is a duplicate when a file with exactly the same
 content exists anywhere below --originals; names do not matter. Every file
@@ -201,6 +206,10 @@ is compared byte for byte right before it is changed. Hashes are cached in
 $XDG_CACHE_HOME/hx or ~/.cache/hx. Deletion is permanent.")]
 #[expect(clippy::struct_excessive_bools, reason = "each is a flag of its own")]
 pub struct DedupArgs {
+    /// Remove duplicates inside this one directory; the shortest path stays, then the oldest file
+    #[arg(value_name = "DIR", conflicts_with_all = ["duplicates", "originals"])]
+    pub dir: Option<PathBuf>,
+
     /// Directory to remove duplicates from [asked for when missing]
     #[arg(long, value_name = "DIR")]
     pub duplicates: Option<PathBuf>,
