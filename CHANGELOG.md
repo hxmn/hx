@@ -39,7 +39,8 @@ All notable changes to hx are documented in this file. The format follows
   read, and give up on a drive that stops answering. `--no-color` prints without colors, `--json` prints a report.
 - `hx shuttle [USER@]HOST` sends all TCP and DNS of the computer through an
   SSH server and blocks every other way out while it runs. If the connection
-  dies, the computer stays offline and hx reconnects.
+  dies, the computer stays offline and hx reconnects. Its leak tests have not
+  been run on macOS yet: do not rely on it there.
 - `--lan` and `--exclude <CIDR>` leave connected private networks reachable,
   `--exec <CMD>` runs a command when the connection dies, and `--restore`
   gives the network back instead of staying offline.
