@@ -966,6 +966,7 @@ dependencies = [
 name = "hx-pull"
 version = "0.4.0"
 dependencies = [
+ "hx-core",
  "rayon",
  "tempfile",
  "thiserror",

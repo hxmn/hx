@@ -2,16 +2,12 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
+use hx_core::git::{GitError, PARALLEL, check_git, run_git};
 use rayon::prelude::*;
 
-use crate::git::{self, GitError, run_git};
+use crate::git;
 use crate::model::{Outcome, PullStep, Repository, SkipReason};
-
-/// How many repositories are worked on at once.
-// sshd drops logins beyond ten at a time by default: docs/specs/SPEC-0002-ssh.md
-pub const PARALLEL: usize = 8;
 
 /// How far to go.
 #[derive(Debug, Default, Clone, Copy)]
@@ -44,11 +40,7 @@ pub fn pull_all(
     options: PullOptions,
     on_done: &(dyn Fn() + Sync),
 ) -> Result<Vec<Repository>, PullError> {
-    Command::new("git")
-        .arg("--version")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(PullError::Git)?;
+    check_git().map_err(PullError::Git)?;
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(PARALLEL)
         .build()?;

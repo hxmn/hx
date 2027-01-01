@@ -9,5 +9,5 @@ pub mod pull;
 pub mod scan;
 
 pub use model::{Outcome, PullStep, Repository, SkipReason, Warning};
-pub use pull::{PARALLEL, PullError, PullOptions, pull_all};
+pub use pull::{PullError, PullOptions, pull_all};
 pub use scan::{Scan, ScanError, ScanOptions, scan};

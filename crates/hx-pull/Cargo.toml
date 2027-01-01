@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+hx-core.workspace = true
 rayon.workspace = true
 thiserror.workspace = true
 
