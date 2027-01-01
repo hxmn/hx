@@ -1,5 +1,11 @@
 //! The reference for AI agents, embedded in the binary (ADR-0003).
 
+use std::ffi::OsString;
+
+use clap::CommandFactory;
+
+use crate::cli::Cli;
+
 const OVERVIEW: &str = include_str!("../../agents-help/overview.md");
 const CLEAN: &str = include_str!("../../agents-help/clean.md");
 const MAC_CLEAN: &str = include_str!("../../agents-help/mac-clean.md");
@@ -10,7 +16,7 @@ const DISK_INFO: &str = include_str!("../../agents-help/disk-info.md");
 const SHUTTLE: &str = include_str!("../../agents-help/shuttle.md");
 
 /// Which part of the reference to print.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Topic {
     /// The overview followed by every command section.
     Overview,
@@ -21,6 +27,35 @@ pub enum Topic {
     Clone,
     DiskInfo,
     Shuttle,
+}
+
+/// The topic to print if `args`, without the program name, ask for the
+/// reference. Required arguments of the command may be missing then.
+pub fn requested_topic(args: &[OsString]) -> Option<Topic> {
+    if !args.iter().any(|arg| arg == "--agents-help") {
+        return None;
+    }
+    let matches = Cli::command()
+        .no_binary_name(true)
+        .mut_subcommands(|command| command.mut_args(|arg| arg.required(false)))
+        .try_get_matches_from(args)
+        .ok()?;
+    matches
+        .get_flag("agents_help")
+        .then(|| command_topic(matches.subcommand_name()))
+}
+
+fn command_topic(name: Option<&str>) -> Topic {
+    match name {
+        Some("clean") => Topic::Clean,
+        Some("mac-clean") => Topic::MacClean,
+        Some("dedup") => Topic::Dedup,
+        Some("pull") => Topic::Pull,
+        Some("clone") => Topic::Clone,
+        Some("disk-info") => Topic::DiskInfo,
+        Some("shuttle") => Topic::Shuttle,
+        _ => Topic::Overview,
+    }
 }
 
 pub fn reference_text(topic: Topic) -> String {

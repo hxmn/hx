@@ -90,3 +90,12 @@ fn agents_help_prints_reference() {
         .success()
         .stdout(predicate::str::starts_with("# hx agent reference"));
 }
+
+#[test]
+fn agents_help_needs_no_arguments_of_the_command() {
+    hx().unwrap()
+        .args(["clone", "--agents-help"])
+        .assert()
+        .success()
+        .stdout(predicate::str::starts_with("## hx clone\n"));
+}

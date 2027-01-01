@@ -12,3 +12,4 @@
 | `completion_ignores_a_broken_config` | The script is printed although the config file is invalid |
 | `completion_rejects_an_unknown_shell` | Exit 2 |
 | `agents_help_prints_reference` | `--agents-help` prints the overview and every command |
+| `agents_help_needs_no_arguments_of_the_command` | `hx clone --agents-help` prints its section without a link |

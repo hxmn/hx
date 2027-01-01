@@ -52,6 +52,8 @@ All notable changes to hx are documented in this file. The format follows
 ### Fixed
 
 - An error of the operating system is printed once, not twice.
+- `hx completion --agents-help` prints the reference instead of asking for the
+  shell.
 
 ## [0.4.0] - 2026-12-01
 

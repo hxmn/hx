@@ -1,6 +1,4 @@
 use super::*;
-use crate::cli::Cli;
-use clap::CommandFactory;
 
 // Built commands would repeat every global flag: docs/adrs/ADR-0003-agent-help.md
 
@@ -28,6 +26,20 @@ fn overview_lists_every_command() {
         let name = format!("`hx {}`", command.get_name());
         assert!(OVERVIEW.contains(&name), "overview.md does not list {name}");
     }
+}
+
+#[test]
+fn every_command_prints_its_section_without_its_arguments() {
+    let topic =
+        |args: &[&str]| requested_topic(&args.iter().map(OsString::from).collect::<Vec<_>>());
+    for command in Cli::command().get_subcommands() {
+        let name = command.get_name();
+        let found = topic(&[name, "--agents-help"]).unwrap();
+        assert_eq!(found == Topic::Overview, name == "completion", "{name}");
+    }
+    assert_eq!(topic(&["--agents-help"]), Some(Topic::Overview));
+    assert_eq!(topic(&["clean", "--yes"]), None);
+    assert_eq!(topic(&["clean", "--unknown", "--agents-help"]), None);
 }
 
 #[test]

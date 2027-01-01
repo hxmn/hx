@@ -30,6 +30,7 @@ pub struct Cli {
     pub full_changelog: bool,
 
     /// Print the reference written for AI agents (Markdown) and exit
+    #[expect(dead_code, reason = "main reads it before the rest is complete")]
     #[arg(long, global = true)]
     pub agents_help: bool,
 

@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use clap::{CommandFactory, Parser};
 
 use cli::{Cli, Command};
-use meta::agents_help::Topic;
+use meta::agents_help::{reference_text, requested_topic};
 
 fn main() -> ExitCode {
     // Hidden subcommands never reach clap: docs/adrs/ADR-0009-shuttle-tunnel-and-lock.md
@@ -20,7 +20,13 @@ fn main() -> ExitCode {
         .or_else(|| commands::disk_info::root::dispatch(&args));
     let result = match hidden {
         Some(result) => result.map(|()| ExitCode::SUCCESS),
-        None => run(Cli::parse()),
+        None => match requested_topic(&args) {
+            Some(topic) => {
+                print!("{}", reference_text(topic));
+                Ok(ExitCode::SUCCESS)
+            }
+            None => run(Cli::parse()),
+        },
     };
     match result {
         Ok(code) => code,
@@ -32,20 +38,6 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
-    if cli.agents_help {
-        let topic = match cli.command {
-            Some(Command::Clean(_)) => Topic::Clean,
-            Some(Command::MacClean(_)) => Topic::MacClean,
-            Some(Command::Dedup(_)) => Topic::Dedup,
-            Some(Command::Pull(_)) => Topic::Pull,
-            Some(Command::Clone(_)) => Topic::Clone,
-            Some(Command::DiskInfo(_)) => Topic::DiskInfo,
-            Some(Command::Shuttle(_)) => Topic::Shuttle,
-            Some(Command::Completion(_)) | None => Topic::Overview,
-        };
-        print!("{}", meta::agents_help::reference_text(topic));
-        return Ok(ExitCode::SUCCESS);
-    }
     if cli.changelog {
         let version = env!("CARGO_PKG_VERSION");
         let entry = meta::changelog::current_section(meta::changelog::CHANGELOG, version)
