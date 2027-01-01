@@ -2,7 +2,7 @@
 # The reasons behind it are in docs/adrs/ADR-0013-dependencies.md.
 
 [graph]
-# The targets .github/workflows/release.yml builds.
+# The targets scripts/dist.py builds.
 targets = [
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",

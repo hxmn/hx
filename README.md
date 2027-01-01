@@ -79,6 +79,10 @@ brew install hxmn/tap/hx
 | macOS Apple silicon | `hx-v<version>-aarch64-apple-darwin.tar.gz` |
 | macOS Intel | `hx-v<version>-x86_64-apple-darwin.tar.gz` |
 
+> [!NOTE]
+> 0.5.0 has archives for Linux only. On a Mac, build it from source; Homebrew
+> still installs 0.4.0.
+
 **From source**, with [rustup](https://rustup.rs) and [uv](https://docs.astral.sh/uv/):
 
 ```bash
@@ -616,7 +620,7 @@ make check      # format, lints, docs and tests: the gate for every commit
 make test-net   # leak tests of hx shuttle, in Linux VMs with Lima
 ```
 
-The checks run locally only; GitHub Actions just builds releases. Commits
+The checks run locally only, and so do release builds (`make dist`). Commits
 follow [Conventional Commits](https://www.conventionalcommits.org/), one
 logical change each. [`AGENTS.md`](AGENTS.md) has the conventions for people
 and coding agents alike, design decisions are recorded in

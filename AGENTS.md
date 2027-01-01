@@ -38,7 +38,7 @@ make                                # list every target
 
 `make check` must pass with no warnings at all, including Cargo's
 unused-dependency warnings, before every commit. The checks run locally only:
-GitHub Actions just builds releases (ADR-0012).
+there is no CI (ADR-0012).
 
 ## Layout
 
@@ -87,7 +87,6 @@ CHANGELOG.md        Keep a Changelog; embedded in the binary
 clippy.toml         where clippy allows unwrap and panic: in tests
 deny.toml           what make lint allows as a dependency (ADR-0013)
 LICENSE-MIT, LICENSE-APACHE   dual license (MIT OR Apache-2.0)
-.github/workflows/  release.yml: builds and publishes a release for a pushed tag
 ```
 
 ## Conventions
@@ -210,11 +209,14 @@ Every command must keep these; `hx --agents-help` promises them to users.
 - A release is the last commit, `release: hx X.Y.Z`, containing only the
   version in the root `Cargo.toml`, the new `CHANGELOG.md` section and
   `Cargo.lock`. A test fails if the version has no changelog section.
-- Publishing a release: once the release commit is on `origin/main`, tag it
-  `vX.Y.Z` and push the tag. `.github/workflows/release.yml` checks that the
-  tag matches the version, builds hx for x86_64 and aarch64 Linux (glibc
-  2.35+, and static musl) and macOS, and creates the GitHub release with the
-  archives `hx-vX.Y.Z-<target>.tar.gz`, a `.sha256` file for each,
-  `SHA256SUMS` and the version's `CHANGELOG.md` section. The Homebrew
-  formula in `hxmn/homebrew-tap` depends on these archive and checksum names. Create and push
-  tags only when the owner asks.
+- Publishing a release, only when the owner asks: once the release commit is on
+  `origin/main` and `make audit` passes, run `make dist` on it. On Linux it
+  builds the archives for x86_64 and aarch64 Linux (glibc 2.35+, and static
+  musl), on a Mac those for macOS, into `target/dist/vX.Y.Z`:
+  `hx-vX.Y.Z-<target>.tar.gz`, a `.sha256` file for each, `SHA256SUMS` and the
+  version's `CHANGELOG.md` section as `notes.md`. Run the binaries, tag the
+  commit `vX.Y.Z`, push the tag, and publish with `gh release create vX.Y.Z
+  --verify-tag --title "hx X.Y.Z" --notes-file notes.md` and the other files.
+  If archives are built on two machines, `SHA256SUMS` must list them all. The
+  Homebrew formula in `hxmn/homebrew-tap` depends on these archive and checksum
+  names and needs the one for macOS on Apple silicon.

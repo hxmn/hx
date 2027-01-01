@@ -7,7 +7,7 @@ ARGS ?=
 PREFIX ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help setup build release format format-check lint clippy conventions deny \
+.PHONY: help setup build release format format-check lint clippy conventions deny dist \
 	audit test test-all e2e e2e-all test-net check run install uninstall docs docs-build clean
 
 help: ## List the targets
@@ -22,6 +22,9 @@ build: ## Debug build of the workspace
 
 release: ## Optimised build; binary at target/release/hx
 	$(CARGO) build --locked --release -p hx
+
+dist: ## Build the release archives this machine can build
+	./scripts/dist.py
 
 format: ## Format all code
 	$(CARGO) fmt --all
