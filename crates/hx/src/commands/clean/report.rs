@@ -67,6 +67,49 @@ pub struct Summary {
     pub failed: usize,
 }
 
+impl Summary {
+    /// Counts one listed thing; returns its status and the error, if any.
+    pub fn add(&mut self, size_bytes: u64, outcome: &Outcome) -> (Status, Option<String>) {
+        self.found += 1;
+        self.found_bytes += size_bytes;
+        match outcome {
+            Outcome::WouldDelete => (Status::WouldDelete, None),
+            Outcome::Deleted => {
+                self.deleted += 1;
+                self.deleted_bytes += size_bytes;
+                (Status::Deleted, None)
+            }
+            Outcome::Failed(message) => {
+                self.failed += 1;
+                (Status::Failed, Some(message.clone()))
+            }
+        }
+    }
+}
+
+impl SkippedEntry {
+    pub fn new(skipped: &Skipped) -> Self {
+        let (reason, detail) = match &skipped.reason {
+            SkipReason::GitTracked => ("git_tracked", None),
+            SkipReason::GitCheckFailed(detail) => ("git_check_failed", Some(detail.clone())),
+        };
+        Self {
+            path: path_text(&skipped.path),
+            reason,
+            detail,
+        }
+    }
+}
+
+impl WarningEntry {
+    pub fn new(warning: &Warning) -> Self {
+        Self {
+            path: path_text(&warning.path),
+            message: warning.message.clone(),
+        }
+    }
+}
+
 /// Everything the report is built from.
 pub struct ReportInput<'a> {
     pub dry_run: bool,
@@ -88,20 +131,7 @@ impl Report {
             .iter()
             .zip(input.outcomes)
             .map(|(artifact, outcome)| {
-                summary.found += 1;
-                summary.found_bytes += artifact.size_bytes;
-                let (status, error) = match outcome {
-                    Outcome::WouldDelete => (Status::WouldDelete, None),
-                    Outcome::Deleted => {
-                        summary.deleted += 1;
-                        summary.deleted_bytes += artifact.size_bytes;
-                        (Status::Deleted, None)
-                    }
-                    Outcome::Failed(message) => {
-                        summary.failed += 1;
-                        (Status::Failed, Some(message.clone()))
-                    }
-                };
+                let (status, error) = summary.add(artifact.size_bytes, outcome);
                 ArtifactEntry {
                     path: path_text(&artifact.path),
                     project: path_text(&artifact.project),
@@ -121,31 +151,8 @@ impl Report {
             roots: input.roots.iter().map(|root| path_text(root)).collect(),
             git_available: !input.git_missing,
             artifacts,
-            skipped: input
-                .skipped
-                .iter()
-                .map(|skip| {
-                    let (reason, detail) = match &skip.reason {
-                        SkipReason::GitTracked => ("git_tracked", None),
-                        SkipReason::GitCheckFailed(detail) => {
-                            ("git_check_failed", Some(detail.clone()))
-                        }
-                    };
-                    SkippedEntry {
-                        path: path_text(&skip.path),
-                        reason,
-                        detail,
-                    }
-                })
-                .collect(),
-            warnings: input
-                .warnings
-                .iter()
-                .map(|warning| WarningEntry {
-                    path: path_text(&warning.path),
-                    message: warning.message.clone(),
-                })
-                .collect(),
+            skipped: input.skipped.iter().map(SkippedEntry::new).collect(),
+            warnings: input.warnings.iter().map(WarningEntry::new).collect(),
             summary,
         }
     }

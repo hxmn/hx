@@ -3,8 +3,9 @@
 mod render;
 mod report;
 
+use std::error::Error;
 use std::ops::ControlFlow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
 
@@ -47,10 +48,7 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     let found = find_artifacts(args, config, output)?;
     let artifacts = &found.artifacts;
 
-    let current_dir = std::env::current_dir().ok().and_then(canonicalize);
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .and_then(canonicalize);
+    let (current_dir, home) = (current_dir(), home_dir());
     let cx = RenderContext {
         now: found.now,
         current_dir: current_dir.as_deref(),
@@ -73,7 +71,14 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
         ControlFlow::Continue(selected) => selected,
         ControlFlow::Break(code) => return Ok(code),
     };
-    let outcomes = delete_selected(artifacts, &selected, output, &cx);
+    let outcomes = delete_selected(
+        artifacts,
+        &selected,
+        output,
+        &cx,
+        |artifact| &artifact.path,
+        hx_clean::delete,
+    );
 
     let report = Report::new(&ReportInput {
         dry_run: mode == RunMode::DryRun,
@@ -101,15 +106,8 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
 
 fn find_artifacts(args: &CleanArgs, config: &Config, output: Output) -> anyhow::Result<Found> {
     let rules = RuleSet::from_config(&config.clean)?;
-    let roots = if args.paths.is_empty() {
-        vec![std::env::current_dir().context("cannot find the current directory")?]
-    } else {
-        args.paths.clone()
-    };
-    let options = ScanOptions {
-        hidden: args.hidden,
-        exclude: default_excludes(),
-    };
+    let roots = chosen_roots(args)?;
+    let options = scan_options(args);
     let progress = output.start_spinner("Scanning for projects…".to_string());
     let scanned = scan(&roots, &rules, &options);
     progress.finish_and_clear();
@@ -141,22 +139,48 @@ fn find_artifacts(args: &CleanArgs, config: &Config, output: Output) -> anyhow::
     })
 }
 
-fn delete_selected(
-    artifacts: &[Artifact],
+fn current_dir() -> Option<PathBuf> {
+    std::env::current_dir().ok().and_then(canonicalize)
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .and_then(canonicalize)
+}
+
+fn chosen_roots(args: &CleanArgs) -> anyhow::Result<Vec<PathBuf>> {
+    if args.paths.is_empty() {
+        let dir = std::env::current_dir().context("cannot find the current directory")?;
+        return Ok(vec![dir]);
+    }
+    Ok(args.paths.clone())
+}
+
+fn scan_options(args: &CleanArgs) -> ScanOptions {
+    ScanOptions {
+        hidden: args.hidden,
+        exclude: default_excludes(),
+    }
+}
+
+fn delete_selected<T, E: Error + 'static>(
+    rows: &[T],
     selected: &[usize],
     output: Output,
     cx: &RenderContext,
+    path: impl Fn(&T) -> &Path,
+    delete: impl Fn(&T) -> Result<(), E>,
 ) -> Vec<Outcome> {
-    let mut outcomes = vec![Outcome::WouldDelete; artifacts.len()];
+    let mut outcomes = vec![Outcome::WouldDelete; rows.len()];
     let progress = output.start_spinner(String::new());
     for (done, &index) in selected.iter().enumerate() {
-        let (Some(artifact), Some(outcome)) = (artifacts.get(index), outcomes.get_mut(index))
-        else {
+        let (Some(row), Some(outcome)) = (rows.get(index), outcomes.get_mut(index)) else {
             continue;
         };
-        let shown = cx.path(&artifact.path);
+        let shown = cx.path(path(row));
         progress.set_message(format!("Deleting {}/{}: {shown}", done + 1, selected.len()));
-        *outcome = match hx_clean::delete(artifact) {
+        *outcome = match delete(row) {
             Ok(()) => Outcome::Deleted,
             Err(err) => {
                 let reason = error_chain(&err);
@@ -177,18 +201,20 @@ fn sort(artifacts: &mut [Artifact]) {
     });
 }
 
-fn print_notes(found: &Found, cx: &RenderContext) {
-    for skip in &found.skipped {
+fn print_skipped(skipped: &[Skipped], tracked: &str, cx: &RenderContext) {
+    for skip in skipped {
         let path = cx.path(&skip.path);
         match &skip.reason {
-            SkipReason::GitTracked => {
-                eprintln!("note: skipped {path}: contains files tracked by git");
-            }
+            SkipReason::GitTracked => eprintln!("note: skipped {path}: {tracked}"),
             SkipReason::GitCheckFailed(detail) => {
                 eprintln!("note: skipped {path}: git check failed: {detail}");
             }
         }
     }
+}
+
+fn print_notes(found: &Found, cx: &RenderContext) {
+    print_skipped(&found.skipped, "contains files tracked by git", cx);
     if found.git_missing {
         eprintln!("warning: git not found; directories were not checked for tracked files");
     }
