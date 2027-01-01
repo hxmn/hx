@@ -311,14 +311,19 @@ hx clone https://github.com/octocat --ssh     # with your ssh key
 **Which repositories.** All that the profile owns, forks and archived ones
 included. GitHub organizations work too, GitLab groups do not.
 
-**Private repositories** are found with a token in `GH_TOKEN` or
-`GITHUB_TOKEN`, or in `GITLAB_TOKEN`, which is sent only to `gitlab.com` or
-the host in `GITLAB_HOST`. The token only lists them: to clone them, git needs
-`--ssh` or a credential helper.
+**Private repositories** are cloned too if you have logged in with
+[`gh`](https://cli.github.com) or [`glab`](https://docs.gitlab.com/cli/):
 
 ```bash
-GH_TOKEN=$(gh auth token) hx clone https://github.com/me --ssh
+gh auth login                                      # once, for GitHub
+glab auth login --hostname git.example.com         # once, for a GitLab server
 ```
+
+hx sets `gh` or `glab` as the credential helper of each private clone, so that
+`hx pull` works there later. Without them, a token in `GH_TOKEN`,
+`GITHUB_TOKEN` or `GITLAB_TOKEN` finds private repositories, and git needs
+`--ssh` or a credential helper of yours to clone them. `GITLAB_TOKEN` is sent
+only to `gitlab.com` or the host in `GITLAB_HOST`.
 
 As with `hx pull`, git cannot ask for a password here. A repository that fails
 is listed with git's message, the others are cloned anyway, and the exit code
