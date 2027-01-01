@@ -19,7 +19,7 @@ as `dhcp`, `dns`, `icmp`, `ip`, `lan`, `mtu`, `nft`, `pf`, `quic`,
 | Term | Meaning |
 |------|---------|
 | age | The time since the last modification. |
-| artifact, item, match | What one row of a listing stands for: in `hx clean`, `hx mac-clean` and `hx dedup`. |
+| artifact, item, match | What one row of a listing stands for: in `hx clean`, `hx mac-clean` and `hx dedup`. With `hx clean --zero-bytes` it is a zero file. |
 | listing | The table a command prints before it acts. |
 | meta flag | A flag that describes hx itself instead of running a command: `--changelog`, `--agents-help`. |
 | note | A line on stderr about something the user may want to know. |
@@ -35,10 +35,12 @@ as `dhcp`, `dns`, `icmp`, `ip`, `lan`, `mtu`, `nft`, `pf`, `quic`,
 | Term | Meaning |
 |------|---------|
 | artifact | A directory that a rule identified as regenerable. |
-| git guard | The check that git tracks no file in an artifact. |
+| git guard | The check that git tracks no file in an artifact, or not the zero file itself. |
 | marker | A file next to a directory that confirms a rule's match. An *inner marker* is inside it. |
 | project | The parent directory of an artifact. |
 | rule | Directory names, and the markers that confirm them. |
+| scanned file | A regular file that a walk found. |
+| zero file | A file that is not empty and has no byte other than zero. |
 
 ## `hx mac-clean`
 
