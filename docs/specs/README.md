@@ -14,6 +14,7 @@ systems it relies on, and formats that other processes or versions read.
 | [SPEC-0007-shuttle-root.md](SPEC-0007-shuttle-root.md) | hx and its root helper, `state.json` |
 | [SPEC-0008-disks.md](SPEC-0008-disks.md) | Block devices, smartctl, diskutil |
 | [SPEC-0009-forges.md](SPEC-0009-forges.md) | The APIs of GitHub and GitLab, gh, glab, curl |
+| [SPEC-0010-media-dates.md](SPEC-0010-media-dates.md) | Dates in photos, videos and file names |
 
 Described elsewhere:
 

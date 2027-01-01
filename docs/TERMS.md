@@ -88,6 +88,22 @@ as `dhcp`, `dns`, `icmp`, `ip`, `lan`, `mtu`, `nft`, `pf`, `quic`,
 | remote repository | A repository on a forge, before it is cloned. |
 | token | The secret that shows a forge who is asking. |
 
+## `hx copy` and `hx move`
+
+| Term | Meaning |
+|------|---------|
+| action | Copy or move. |
+| counter | The number in a name that was taken: `-1` in `IMG_0001-1.jpg`. |
+| date source | Where the date of a file comes from: its metadata, its name or its modification time. |
+| destination | DST, the last path on the command line. |
+| format | What `--format-dir` or `--format-filename` says: text and tokens. |
+| item | One file, symlink or whole directory, and its target. |
+| plan | Every item of a run, before anything is changed. |
+| source | SRC, a path to copy or move; also the path of one item. |
+| target | The path an item gets. |
+| token | A part of a format that stands for something else, such as `%YYYY`. |
+| transfer | Copying or moving. |
+
 ## `hx disk-info`
 
 "Disk info" is the name of the command. In code, the words below are used.
