@@ -36,3 +36,6 @@ Arguments after `--` are patterns: `*`, `?` and `[` match other names.
   `--no-autostash` overrides the setting.
 - Worktrees of one repository share its refs. Two fetches at once fail on
   git's locks.
+- `git clone` takes an empty directory, and refuses any other that exists. It
+  removes what it wrote when it fails or gets Ctrl-C.
+- An address such as `ext::<command>` runs the command.

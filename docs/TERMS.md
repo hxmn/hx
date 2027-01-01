@@ -78,6 +78,15 @@ as `dhcp`, `dns`, `icmp`, `ip`, `lan`, `mtu`, `nft`, `pf`, `quic`,
 | repository | A directory with a `.git` entry. |
 | upstream | The remote branch that a branch follows. |
 
+## `hx clone`
+
+| Term | Meaning |
+|------|---------|
+| forge | A service that hosts git repositories: GitHub or GitLab. |
+| profile | A user or organization on a forge, and the link to it. |
+| remote repository | A repository on a forge, before it is cloned. |
+| token | The secret that shows a forge who is asking. |
+
 ## `hx disk-info`
 
 "Disk info" is the name of the command. In code, the words below are used.
