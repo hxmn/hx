@@ -40,7 +40,7 @@ the machine-oriented reference; `hx --help` is the version for people.
 
 | Command | Purpose |
 |---------|---------|
-| `hx clean` | Find and delete regenerable build and dependency directories. |
+| `hx clean` | Find and delete regenerable build and dependency directories, or files with only zero bytes. |
 | `hx mac-clean` | Find and delete leftovers of uninstalled apps and stale caches, logs, Xcode files and installers in a macOS home directory. |
 | `hx dedup` | Delete files whose content already exists in another directory, or replace them with links to it. |
 | `hx copy` | Copy files and directories, into directories and names built from the date a photo or video was taken if asked to. Never overwrites. |

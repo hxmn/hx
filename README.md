@@ -33,7 +33,7 @@ at once, tell you how your disk is doing, and send all your traffic through an S
 
 | Command | What it does | Try it |
 |---------|--------------|--------|
-| [`hx clean`](#hx-clean) | `target`, `node_modules`, `.venv`, `build` and other directories that tools regenerate: 19 built-in rules across 16 ecosystems | `hx clean ~/sources --dry-run` |
+| [`hx clean`](#hx-clean) | `target`, `node_modules`, `.venv`, `build` and other directories that tools regenerate: 19 built-in rules across 16 ecosystems. With `--zero-bytes`, files that a faulty drive left with only zeros | `hx clean ~/sources --dry-run` |
 | [`hx mac-clean`](#hx-mac-clean) | Leftovers of apps you uninstalled, plus stale caches, logs, Xcode build data and old installers in your macOS home directory | `hx mac-clean --dry-run` |
 | [`hx dedup`](#hx-dedup) | Files whose content already exists in another directory: deleted, or replaced with links to the original | `hx dedup --duplicates ~/import --originals ~/Pictures --dry-run` |
 | [`hx copy`, `hx move`](#hx-copy-and-hx-move) | Like `cp` and `mv`, but sorts and renames photos, videos and other files by date, and never overwrites | `hx copy --format-dir "%YYYY/%YYYY-%MM" ~/MyPhotos ~/SortedPhotos --dry-run` |
@@ -132,6 +132,7 @@ hx clean                             # scan the current directory, then ask
 hx clean ~/sources --older-than 90d  # only projects untouched for 90 days
 hx clean ~/sources --dry-run         # list only, delete nothing
 hx clean --hidden                    # also search inside hidden directories
+hx clean --zero-bytes /mnt/storage   # files with only zero bytes instead
 ```
 
 Ages are a whole number and a unit: `d` days, `w` weeks, `m` months
@@ -144,6 +145,13 @@ git tracks no file inside it. Hidden directories are skipped unless you pass
 Zig, C/C++, .NET, Swift, Elixir, Haskell, Terraform, Dart, OCaml and direnv;
 `hx clean --agents-help` lists them, and the config file can turn them off
 or add your own.
+
+**Files with only zero bytes.** A faulty drive can leave files that have a name
+and a size, but only zeros inside. `hx clean --zero-bytes` finds them, adds up
+their sizes and deletes the ones you confirm. Empty files and files that git
+tracks are left out. Look through the list first: unfinished downloads and new
+disk images can have only zeros too, and a damaged file may have a good copy in
+a backup.
 
 ## `hx mac-clean`
 

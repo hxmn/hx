@@ -472,3 +472,179 @@ fn json_reports_a_failed_deletion() {
     })
     .unwrap();
 }
+
+fn zero_fixture() -> Result<TempDir> {
+    let tmp = tempfile::tempdir()?;
+    let r = tmp.path();
+    write(&r.join("video/trip.mov"), &vec![0; 200_000], 400)?;
+    write(&r.join("photo.jpg"), &[0; 1000], 0)?;
+    write(&r.join(".hidden.jpg"), &[0; 10], 0)?;
+    let mut late = vec![0; 200_000];
+    late.push(1);
+    write(&r.join("late.bin"), &late, 0)?;
+    write(&r.join("text.txt"), b"text\n", 0)?;
+    write(&r.join("empty"), b"", 0)?;
+    write(&r.join("p/Cargo.toml"), b"[package]\n", 0)?;
+    write(&r.join("p/target/app"), b"x\n", 0)?;
+    Ok(tmp)
+}
+
+#[test]
+fn zero_bytes_lists_files_with_their_sizes() {
+    let hx = Hx::new().unwrap();
+    let root = zero_fixture().unwrap();
+    let r = root.path();
+    let out = stdout_of(&mut hx.clean(r, &["--zero-bytes", "--dry-run"]).unwrap()).unwrap();
+    let rows: Vec<&str> = out.lines().collect();
+    assert!(rows[1].contains("195.3 KiB  1 year ago"), "{out}");
+    assert!(rows[1].ends_with("video/trip.mov"), "{out}");
+    assert!(rows[2].ends_with("photo.jpg"), "{out}");
+    assert_eq!(
+        rows[3..],
+        [
+            "",
+            "Found 2 files with only zero bytes (196.3 KiB).",
+            "Dry run: nothing deleted."
+        ]
+    );
+    assert!(r.join("video/trip.mov").exists());
+    assert!(r.join("photo.jpg").exists());
+}
+
+#[test]
+fn zero_bytes_deletes_only_zero_files() {
+    let hx = Hx::new().unwrap();
+    let root = zero_fixture().unwrap();
+    let r = root.path();
+    let out = stdout_of(&mut hx.clean(r, &["--zero-bytes", "--yes"]).unwrap()).unwrap();
+    assert!(out.ends_with("Deleted 2 files (196.3 KiB).\n"), "{out}");
+    assert!(!r.join("video/trip.mov").exists());
+    assert!(!r.join("photo.jpg").exists());
+    for kept in [
+        "video",
+        ".hidden.jpg",
+        "late.bin",
+        "text.txt",
+        "empty",
+        "p/Cargo.toml",
+        "p/target/app",
+    ] {
+        assert!(r.join(kept).exists(), "{kept} was deleted");
+    }
+}
+
+#[test]
+fn zero_bytes_respects_hidden_and_age() {
+    let hx = Hx::new().unwrap();
+    let root = zero_fixture().unwrap();
+    let list = |flag: &[&str]| {
+        let args = [&["--zero-bytes", "--dry-run"], flag].concat();
+        stdout_of(&mut hx.clean(root.path(), &args).unwrap()).unwrap()
+    };
+    let hidden = list(&["--hidden"]);
+    assert!(hidden.contains("Found 3 files"), "{hidden}");
+    assert!(hidden.contains(".hidden.jpg"), "{hidden}");
+    let old = list(&["--older-than", "30d"]);
+    assert!(old.contains("Found 1 file with"), "{old}");
+    assert!(old.contains("trip.mov"), "{old}");
+}
+
+#[test]
+fn zero_bytes_json_lists_files() {
+    let hx = Hx::new().unwrap();
+    let root = zero_fixture().unwrap();
+    let run = |mode: &str| {
+        json_of(
+            &mut hx
+                .clean(root.path(), &["--zero-bytes", "--json", mode])
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let planned = run("--dry-run");
+    let files = planned["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["size_bytes"], 200_000);
+    assert_eq!(files[0]["age_days"], 400);
+    assert_eq!(files[1]["size_bytes"], 1000);
+    assert!(files.iter().all(|f| f["status"] == "would_delete"));
+    assert_eq!(planned["summary"]["found_bytes"], 201_000);
+    assert!(root.path().join("photo.jpg").exists());
+
+    let done = run("--yes");
+    assert_eq!(done["files"][0]["status"], "deleted");
+    assert_eq!(done["summary"]["deleted"], 2);
+    assert_eq!(done["summary"]["deleted_bytes"], 201_000);
+    assert!(!root.path().join("photo.jpg").exists());
+}
+
+#[test]
+fn zero_bytes_keeps_files_that_git_tracks() {
+    if !git_installed() {
+        eprintln!("git not installed; skipping");
+        return;
+    }
+    let hx = Hx::new().unwrap();
+    let root = zero_fixture().unwrap();
+    let r = root.path();
+    for args in [&["init", "-q"][..], &["add", "photo.jpg"]] {
+        let status = Process::new("git").arg("-C").arg(r).args(args).status();
+        assert!(status.unwrap().success(), "git {args:?} failed");
+    }
+    let assert = hx
+        .clean(r, &["--zero-bytes", "--yes"])
+        .unwrap()
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("photo.jpg: tracked by git"));
+    let out = String::from_utf8_lossy(&assert.get_output().stdout);
+    assert!(out.contains("Deleted 1 file "), "{out}");
+    assert!(r.join("photo.jpg").exists());
+    assert!(!r.join("video/trip.mov").exists());
+}
+
+#[test]
+fn zero_bytes_without_matches_says_so() {
+    let hx = Hx::new().unwrap();
+    let root = fixture().unwrap();
+    hx.clean(root.path(), &["--zero-bytes", "--dry-run"])
+        .unwrap()
+        .assert()
+        .success()
+        .stdout("No files with only zero bytes found.\n");
+}
+
+#[test]
+fn zero_bytes_without_terminal_requires_a_mode_flag() {
+    let hx = Hx::new().unwrap();
+    let root = zero_fixture().unwrap();
+    hx.clean(root.path(), &["--zero-bytes"])
+        .unwrap()
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("not running in a terminal"));
+    assert!(root.path().join("photo.jpg").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn zero_bytes_reports_failed_deletions() {
+    let hx = Hx::new().unwrap();
+    let root = zero_fixture().unwrap();
+    let r = root.path();
+    let ran = with_read_only(&r.join("video"), || {
+        hx.clean(r, &["--zero-bytes", "--yes"])
+            .unwrap()
+            .assert()
+            .code(1)
+            .stdout(predicate::str::contains(
+                "Deleted 1 file (1000 B); 1 failed.",
+            ))
+            .stderr(predicate::str::contains("error: cannot delete"));
+    })
+    .unwrap();
+    if ran {
+        assert!(r.join("video/trip.mov").exists());
+        assert!(!r.join("photo.jpg").exists());
+    }
+}

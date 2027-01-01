@@ -158,17 +158,17 @@ impl Report {
     }
 }
 
-fn path_text(path: &Path) -> String {
+pub fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn unix_seconds(time: SystemTime) -> Option<u64> {
+pub fn unix_seconds(time: SystemTime) -> Option<u64> {
     time.duration_since(SystemTime::UNIX_EPOCH)
         .ok()
         .map(|d| d.as_secs())
 }
 
-fn age_days(time: SystemTime, now: SystemTime) -> u64 {
+pub fn age_days(time: SystemTime, now: SystemTime) -> u64 {
     now.duration_since(time).unwrap_or(Duration::ZERO).as_secs() / 86_400
 }
 

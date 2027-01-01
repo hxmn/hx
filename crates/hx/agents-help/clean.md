@@ -5,10 +5,14 @@ Finds directories that tools can regenerate (`target`, `node_modules`,
 long ago its project was last modified, and deletes the confirmed ones.
 Deletion is permanent; there is no trash and no undo.
 
+With `--zero-bytes` it finds files that are not empty but have only zero
+bytes instead, as a faulty drive leaves them. See "Files with only zero
+bytes" below.
+
 ### Synopsis
 
 ```
-hx clean [PATH]... [--older-than <AGE>] [--hidden] [--dry-run | --yes] [--json]
+hx clean [PATH]... [--zero-bytes] [--older-than <AGE>] [--hidden] [--dry-run | --yes] [--json]
 ```
 
 ### Arguments and flags
@@ -16,11 +20,12 @@ hx clean [PATH]... [--older-than <AGE>] [--hidden] [--dry-run | --yes] [--json]
 | Flag | Effect |
 |------|--------|
 | `PATH...` | Directories to scan recursively. Default: the current directory. |
-| `--older-than <AGE>` | Keep only projects last modified at least AGE ago. AGE is a whole number and a unit: `d` days, `w` weeks, `m` months (30 days), `y` years (365 days). Examples: `30d`, `8w`, `6m`, `1y`. Note that `m` is months, not minutes. |
+| `--zero-bytes` | Look for files with only zero bytes instead of directories. |
+| `--older-than <AGE>` | Keep only projects, or with `--zero-bytes` files, last modified at least AGE ago. AGE is a whole number and a unit: `d` days, `w` weeks, `m` months (30 days), `y` years (365 days). Examples: `30d`, `8w`, `6m`, `1y`. Note that `m` is months, not minutes. |
 | `--dry-run`, `-n` | List what would be deleted. Deletes nothing. |
 | `--yes`, `-y` | Delete everything listed, without asking. Cannot be combined with `--dry-run`. |
 | `--json` | Print one JSON report on stdout instead of the table. Requires `--dry-run` or `--yes`. |
-| `--hidden` | Also search inside hidden directories. Off by default so tool-managed trees such as `~/.cache` or `~/.nvm` are left alone. |
+| `--hidden` | Also search inside hidden directories. Off by default so tool-managed trees such as `~/.cache` or `~/.nvm` are left alone. With `--zero-bytes`, hidden files are left out too without it. |
 
 Outside a terminal, one of `--dry-run` or `--yes` is required. Without it the
 command exits with code 2 and deletes nothing.
@@ -124,6 +129,52 @@ smaller than reported.
 - `git_available` is `false` when git could not be started; the tracked-file
   check was then not applied.
 - The exit code is 1 when `summary.failed` is greater than 0.
+
+### Files with only zero bytes
+
+`hx clean --zero-bytes` lists a file only when all of these hold:
+
+1. It is not empty and every byte in it is zero. Empty files are not listed.
+2. Git does not track it. Tracked files are reported as skipped and never
+   deleted; `git restore` brings back one that was damaged.
+3. It is a regular file, not a symlink, and is not hidden or inside a hidden
+   directory (unless `--hidden`) or a version-control directory. Unlike the
+   search for directories, it does enter `node_modules` and the like.
+
+Such a file is not always damage: unfinished downloads that reserve their
+space, new disk images and swap files have only zero bytes too, and hx cannot
+tell. Show the user the list before you pass `--yes`.
+
+Every file is read, up to its first byte that is not zero. Right before it is
+deleted it is read again, and kept if it has other content by then. Files that
+are only partly zero are not found. Sizes are the length of the file, not its
+disk usage. Directories that become empty stay. The `[clean]` config section
+does not apply.
+
+The JSON report has `files` in place of `artifacts`; everything else is as
+above. `warnings` lists files and directories that could not be read.
+
+```json
+{
+  "schema_version": 1,
+  "dry_run": true,
+  "roots": ["/mnt/storage"],
+  "git_available": true,
+  "files": [
+    {
+      "path": "/mnt/storage/photos/IMG_0412.jpg",
+      "size_bytes": 4300800,
+      "last_modified_unix": 1764000000,
+      "age_days": 371,
+      "status": "would_delete",
+      "error": null
+    }
+  ],
+  "skipped": [],
+  "warnings": [],
+  "summary": { "found": 1, "found_bytes": 4300800, "deleted": 0, "deleted_bytes": 0, "failed": 0 }
+}
+```
 
 ### Configuration
 

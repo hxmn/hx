@@ -46,7 +46,7 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Find and delete regenerable build and dependency directories
+    /// Find and delete regenerable build and dependency directories, or files with only zero bytes
     Clean(CleanArgs),
     /// Find and delete leftovers of uninstalled apps and stale files in a macOS home directory
     #[command(name = "mac-clean")]
@@ -103,9 +103,13 @@ Examples:
   hx clean ~/sources            scan another directory
   hx clean --older-than 90d     only projects untouched for 90 days
   hx clean --dry-run            list only, delete nothing
+  hx clean --zero-bytes /mnt/x  files that a faulty drive left with only zeros
 
 A directory is offered only if a marker file confirms what it is (for
 example Cargo.toml next to target) and git tracks nothing inside it.
+With --zero-bytes, files are offered instead: those that are not empty, have
+only zero bytes and are not tracked by git. Unfinished downloads and new disk
+images can look like that too: read the list before you confirm.
 Deletion is permanent.")]
 #[expect(clippy::struct_excessive_bools, reason = "each is a flag of its own")]
 pub struct CleanArgs {
@@ -113,7 +117,11 @@ pub struct CleanArgs {
     #[arg(value_name = "PATH")]
     pub paths: Vec<PathBuf>,
 
-    /// Only projects not modified for at least AGE: a number and d, w, m or y (30d, 8w, 6m, 1y)
+    /// Look for files with only zero bytes instead, as a faulty drive leaves them
+    #[arg(long)]
+    pub zero_bytes: bool,
+
+    /// Only projects (or files) not modified for at least AGE: a number and d, w, m or y (30d, 8w, 6m, 1y)
     #[arg(long, value_name = "AGE", value_parser = parse_age)]
     pub older_than: Option<Duration>,
 
@@ -129,7 +137,7 @@ pub struct CleanArgs {
     #[arg(long)]
     pub json: bool,
 
-    /// Also search inside hidden directories (names starting with a dot)
+    /// Also search inside hidden directories (names starting with a dot) and, with --zero-bytes, list hidden files
     #[arg(long)]
     pub hidden: bool,
 }

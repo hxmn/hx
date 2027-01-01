@@ -6,6 +6,13 @@ All notable changes to hx are documented in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `hx clean --zero-bytes` finds files that are not empty but have only zero
+  bytes, as a faulty drive leaves them, lists them with their sizes and deletes
+  the ones you confirm. Files that git tracks are kept, and every file is read
+  once more right before it is deleted.
+
 ## [0.5.0] - 2027-01-01
 
 ### Added

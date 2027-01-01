@@ -1,7 +1,9 @@
-//! `hx clean`: lists regenerable directories and deletes the confirmed ones.
+//! `hx clean`: lists regenerable directories, or files with only zero bytes,
+//! and deletes the confirmed ones.
 
 mod render;
 mod report;
+mod zero;
 
 use std::error::Error;
 use std::ops::ControlFlow;
@@ -45,6 +47,9 @@ pub fn run(args: &CleanArgs, config: &Config) -> anyhow::Result<ExitCode> {
     let mode = resolve_run_mode(args.dry_run, args.yes, args.json, is_interactive())
         .unwrap_or_else(|message| usage_error(message));
     let output = Output::new(args.json);
+    if args.zero_bytes {
+        return zero::run(args, &mode, output);
+    }
     let found = find_artifacts(args, config, output)?;
     let artifacts = &found.artifacts;
 

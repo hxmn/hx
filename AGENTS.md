@@ -7,8 +7,8 @@ from a user's point of view, see `README.md` and `hx --agents-help`.
 
 hx (Hyper eXperience) is a Rust CLI that automates routine
 developer-environment tasks. `hx clean` finds and deletes regenerable build
-and dependency directories. `hx mac-clean` finds and deletes leftovers of
-uninstalled apps and stale files in a macOS home directory. `hx dedup`
+and dependency directories, or files with only zero bytes. `hx mac-clean`
+finds and deletes leftovers of uninstalled apps and stale files in a macOS home directory. `hx dedup`
 deletes files whose content already exists in another directory, or replaces
 them with links. `hx copy` and `hx move` work like `cp` and `mv` and can sort files
 by date. `hx pull` fetches git repositories and fast-forwards their
@@ -48,7 +48,7 @@ crates/hx/          binary: clap types, dispatch, rendering, prompts, exit codes
   src/main.rs         meta flags first, then config, then the command
   src/config.rs       root Config assembled from each command's section
   src/meta/           --changelog, --full-changelog, --agents-help
-  src/commands/<cmd>/ one module per command (clean: mod, render, report;
+  src/commands/<cmd>/ one module per command (clean: mod, render, report, zero;
                       mac_clean: mod, dirs, render, report;
                       dedup: mod, ask, dirs, render, report;
                       transfer: mod, render, report, for copy and move;
@@ -61,7 +61,8 @@ crates/hx/          binary: clap types, dispatch, rendering, prompts, exit codes
   tests/e2e/          end-to-end tests, one module per file in docs/scenarios/
 crates/hx-core/     shared helpers: human-readable formatting, config loading, comparing files,
                     running git
-crates/hx-clean/    domain logic of hx clean: rules, scan, filter, git guard, measure, delete
+crates/hx-clean/    domain logic of hx clean: rules, scan, filter, git guard, measure, delete,
+                    zero files
 crates/hx-mac-clean/ domain logic of hx mac-clean: locations, installed apps, scan, delete
 crates/hx-dedup/    domain logic of hx dedup: walk, hash, hash cache, find, apply
 crates/hx-transfer/ domain logic of hx copy and hx move: dates, formats, plan, carry
