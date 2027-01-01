@@ -136,13 +136,12 @@ impl Walker<'_> {
     }
 }
 
-/// Finds the artifacts below `roots`. A root that does not exist or is not a
-/// directory is an error; unreadable directories below a root become warnings.
+/// The canonical paths of `roots`, sorted, without those inside another one.
 ///
 /// # Errors
 ///
 /// Fails when a root does not exist or is not a directory.
-pub fn scan(roots: &[PathBuf], rules: &RuleSet, options: &ScanOptions) -> Result<Scan, ScanError> {
+pub fn resolve_roots(roots: &[PathBuf]) -> Result<Vec<PathBuf>, ScanError> {
     let mut canonical: Vec<PathBuf> = Vec::new();
     for root in roots {
         let path = fs::canonicalize(root).map_err(|source| ScanError::InvalidRoot {
@@ -161,16 +160,26 @@ pub fn scan(roots: &[PathBuf], rules: &RuleSet, options: &ScanOptions) -> Result
             kept.push(root);
         }
     }
+    Ok(kept)
+}
 
+/// Finds the artifacts below `roots`. A root that does not exist or is not a
+/// directory is an error; unreadable directories below a root become warnings.
+///
+/// # Errors
+///
+/// Fails when a root does not exist or is not a directory.
+pub fn scan(roots: &[PathBuf], rules: &RuleSet, options: &ScanOptions) -> Result<Scan, ScanError> {
+    let roots = resolve_roots(roots)?;
     let mut walker = Walker {
         rules,
         options,
         scan: Scan::default(),
     };
-    for root in &kept {
+    for root in &roots {
         walker.walk(root);
     }
-    walker.scan.roots = kept;
+    walker.scan.roots = roots;
     Ok(walker.scan)
 }
 
