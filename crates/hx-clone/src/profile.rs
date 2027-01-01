@@ -20,6 +20,15 @@ impl Forge {
             Self::GitLab => "GitLab",
         }
     }
+
+    /// The command line program of the forge, which knows the user's login.
+    #[must_use]
+    pub fn login_program(self) -> &'static str {
+        match self {
+            Self::GitHub => "gh",
+            Self::GitLab => "glab",
+        }
+    }
 }
 
 /// A user or organization on a forge.

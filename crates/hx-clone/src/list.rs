@@ -18,6 +18,8 @@ pub struct RemoteRepository {
     pub https_url: String,
     /// Where to clone it from over SSH.
     pub ssh_url: String,
+    /// Not everybody may read it.
+    pub is_private: bool,
 }
 
 /// Asks the forge for all repositories that `profile` owns, sorted by name.
@@ -115,6 +117,7 @@ struct GitHubRepository {
     name: String,
     clone_url: String,
     ssh_url: String,
+    private: bool,
 }
 
 impl From<GitHubRepository> for RemoteRepository {
@@ -123,6 +126,7 @@ impl From<GitHubRepository> for RemoteRepository {
             name: repository.name,
             https_url: repository.clone_url,
             ssh_url: repository.ssh_url,
+            is_private: repository.private,
         }
     }
 }
@@ -132,6 +136,7 @@ struct GitLabProject {
     path: String,
     http_url_to_repo: String,
     ssh_url_to_repo: String,
+    visibility: Option<String>,
 }
 
 impl From<GitLabProject> for RemoteRepository {
@@ -140,6 +145,7 @@ impl From<GitLabProject> for RemoteRepository {
             name: project.path,
             https_url: project.http_url_to_repo,
             ssh_url: project.ssh_url_to_repo,
+            is_private: project.visibility.as_deref() != Some("public"),
         }
     }
 }

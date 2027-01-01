@@ -29,12 +29,14 @@ nothing limits them. Ask the user before you clone a large profile.
 - `github.com` is GitHub, and a link to an organization works like one to a
   user. Every other host is asked as a GitLab server. GitLab groups and GitHub
   Enterprise Server are not supported.
-- Without a token only public repositories are found. hx reads `GH_TOKEN` or
-  `GITHUB_TOKEN` for GitHub, and `GITLAB_TOKEN` for the host in `GITLAB_HOST`,
-  else `gitlab.com`. `GH_TOKEN=$(gh auth token) hx clone <LINK>` uses the
-  login of `gh`.
-- The token only lists repositories. To clone private ones, git needs `--ssh`
-  or a credential helper.
+- Private ones need a login or a token. hx takes the first of: `GH_TOKEN` or
+  `GITHUB_TOKEN` for GitHub, or `GITLAB_TOKEN` for the host in `GITLAB_HOST`,
+  else `gitlab.com`; the user's login in `gh` for GitHub, or in `glab` for the
+  host of the link. Links with `http://` to a GitLab server use neither.
+- Without either, only public repositories are found, and a note on stderr says
+  so, but not with `--json`. A login or token that is not valid is an error.
+- GitHub lists private repositories only of the user who is logged in and of
+  organizations.
 
 ### What happens to each one
 
@@ -42,6 +44,11 @@ nothing limits them. Ask the user before you clone a large profile.
 at once, and a failure does not stop the others. Git and ssh cannot ask for a
 password, a passphrase or an unknown host key; the repository fails instead.
 Submodules are not cloned.
+
+A private repository cloned over HTTPS gets `gh` or `glab` as the credential
+helper in its `.git/config` if the user has a login there, so later pulls and
+pushes work. With only a token from a variable, git needs `--ssh` or a
+credential helper of the user.
 
 | `status` | Meaning |
 |----------|---------|
@@ -65,15 +72,18 @@ profile could not be read. In the second case there is no report.
       "name": "Hello-World",
       "path": "/home/u/sources/Hello-World",
       "url": "https://github.com/octocat/Hello-World.git",
+      "private": false,
       "status": "cloned",
       "error": null
     }
   ],
-  "summary": { "found": 1, "cloned": 1, "skipped": 0, "failed": 0 }
+  "summary": { "found": 1, "private": 0, "cloned": 1, "skipped": 0, "failed": 0 }
 }
 ```
 
 - `forge` is `github` or `gitlab`.
 - `repositories` is sorted by `name` and has every repository of the profile
   that hx may see.
+- `private` is true for everything that not everybody may read, so also for
+  internal GitLab projects. In `summary` it counts them.
 - `error` holds git's own message for `failed`.

@@ -8,7 +8,8 @@ to git. The git configuration of the machine is not read. The tests end early
 where git or curl is not installed.
 
 GitHub is always at `github.com`, so its side is covered by unit tests in
-`crates/hx-clone/src/list/tests.rs`.
+`crates/hx-clone/src/list/tests.rs`. So are the logins of `gh` and `glab`, which
+are used only over HTTPS, in `crates/hx-clone/src/token.rs`.
 
 ## Scenarios
 

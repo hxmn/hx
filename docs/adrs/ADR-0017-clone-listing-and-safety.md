@@ -4,7 +4,8 @@
 - Date: 2027-01-01
 - Choices: [CHOICE-0008](../choices/CHOICE-0008-clone-protocol.md),
   [CHOICE-0009](../choices/CHOICE-0009-clone-which-repositories.md),
-  [CHOICE-0010](../choices/CHOICE-0010-clone-existing-directories.md)
+  [CHOICE-0010](../choices/CHOICE-0010-clone-existing-directories.md),
+  [CHOICE-0011](../choices/CHOICE-0011-clone-login-in-git-config.md)
 
 ## Context
 
@@ -31,13 +32,21 @@ addresses come from a server, which for a self-hosted GitLab can be anyone's.
 ### Tokens
 
 - From the variables that `gh` and `glab` read: `GH_TOKEN`, `GITHUB_TOKEN` and
-  `GITLAB_TOKEN`. hx has no setting for it, so that no secret ends up in a
-  config file.
+  `GITLAB_TOKEN`. Else from the user's login in these programs, if they are
+  installed. hx has no setting for it, so that no secret ends up in a config
+  file.
+- hx asks them as git does, with `auth git-credential`. Both answer in the same
+  form, and only for a host the user has logged in to.
+- A login that the forge refuses is an error. Listing the public repositories
+  instead would hide that the private ones are missing. Without any token hx
+  lists those, and a note says so.
 - `GITLAB_TOKEN` is sent only to the host in `GITLAB_HOST`, else `gitlab.com`,
   and only over HTTPS. Otherwise a link to a foreign server would collect it.
 - curl reads it from stdin. Other users can see the arguments of a process.
-- git does not get it. Cloning uses the user's ssh keys and credential helpers,
-  as `hx pull` will later.
+- hx does not give it to git. Cloning uses the user's ssh keys and credential
+  helpers, as `hx pull` will later. A private repository cloned over HTTPS gets
+  `gh` or `glab` as a credential helper in its own configuration, for the host
+  of the profile, if there is a login.
 
 ### Cloning
 
@@ -63,13 +72,16 @@ ones do not count, so that the command can be repeated to get what is new.
 - `curl` is needed besides `git`.
 - Without a token only public repositories are found, and GitHub allows 60
   requests an hour. A run takes two for up to 100 repositories.
-- With a token, private repositories are listed but still need `--ssh` or a
-  credential helper to be cloned.
+- With a token from a variable and no login, private repositories are listed but
+  still need `--ssh` or a credential helper to be cloned.
+- Private repositories of other GitHub users are not listed, even if the user
+  may read them: GitHub has no list of them by owner.
 
 ## Alternatives considered
 
 - An HTTP library (`ureq`): one tool less to need, but about ten more crates
   and a second set of certificates next to that of the system.
-- `gh` and `glab`: they handle the login, but few have both.
+- Listing with `gh` and `glab` themselves: it would work only for those who have
+  them, and public repositories need no login.
 - Giving the token to git: private repositories would work without a credential
   helper, but the next `hx pull` would fail on them.

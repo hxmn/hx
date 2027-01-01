@@ -232,9 +232,9 @@ Examples:
   hx clone https://github.com/octocat --ssh     with your ssh key
 
 A repository that is already there is skipped and not changed; `hx pull`
-updates it. Private repositories are found with a token in GH_TOKEN,
-GITHUB_TOKEN or GITLAB_TOKEN. Git cannot ask for passwords here: use an ssh
-agent or a credential helper.")]
+updates it. Private repositories are found if you have logged in with gh or
+glab, or with a token in GH_TOKEN, GITHUB_TOKEN or GITLAB_TOKEN. Git cannot
+ask for passwords here.")]
 pub struct CloneArgs {
     /// Link to a profile on GitHub, gitlab.com or your own GitLab server
     #[arg(value_name = "LINK")]

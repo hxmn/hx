@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::profile::{Forge, Profile};
-use crate::token::Token;
+use crate::token::{Token, TokenSource};
 
 const CURL_ARGS: &[&str] = &[
     // It must be first: docs/specs/SPEC-0009-forges.md
@@ -50,10 +50,10 @@ pub enum ApiError {
         user: String,
     },
     /// The token is wrong or has expired.
-    #[error("the token in {variable} is not valid for {host}")]
+    #[error("{}", bad_token_text(*origin, host))]
     BadToken {
-        /// The environment variable it is from.
-        variable: &'static str,
+        /// Where it is from.
+        origin: TokenSource,
         /// The host of the profile.
         host: String,
     },
@@ -171,9 +171,19 @@ fn group_hint(forge: Forge) -> &'static str {
     }
 }
 
+fn bad_token_text(origin: TokenSource, host: &str) -> String {
+    match origin {
+        TokenSource::Variable(name) => format!("the token in {name} is not valid for {host}"),
+        TokenSource::Login(program) => format!(
+            "the login of {program} is not valid for {host}: \
+             run `{program} auth login --hostname {host}`"
+        ),
+    }
+}
+
 fn bad_token(profile: &Profile, token: &Token) -> ApiError {
     ApiError::BadToken {
-        variable: token.variable,
+        origin: token.source,
         host: profile.host.clone(),
     }
 }
@@ -218,13 +228,18 @@ mod tests {
             ),
             "github.com refused with status 403: API rate limit exceeded"
         );
-        let token = Token {
-            variable: "GH_TOKEN",
-            secret: "x".into(),
+        let bad_token = |source| {
+            let secret = "x".into();
+            read(github, Some(&Token { source, secret }), 401, "{}")
         };
         assert_eq!(
-            read(github, Some(&token), 401, "{}"),
+            bad_token(TokenSource::Variable("GH_TOKEN")),
             "the token in GH_TOKEN is not valid for github.com"
+        );
+        assert_eq!(
+            bad_token(TokenSource::Login("gh")),
+            "the login of gh is not valid for github.com: \
+             run `gh auth login --hostname github.com`"
         );
     }
 
@@ -242,7 +257,7 @@ mod tests {
     fn a_token_cannot_add_options_for_curl() {
         let config = |secret: &str| {
             token_config(&Token {
-                variable: "GH_TOKEN",
+                source: TokenSource::Login("gh"),
                 secret: secret.into(),
             })
         };

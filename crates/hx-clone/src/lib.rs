@@ -10,7 +10,7 @@ pub mod profile;
 pub mod token;
 
 pub use api::ApiError;
-pub use clone::{CloneError, Outcome, Protocol, Repository, clone_all};
+pub use clone::{CloneError, CloneOptions, Outcome, Protocol, Repository, clone_all};
 pub use list::{RemoteRepository, list_repositories};
 pub use profile::{Forge, Profile, ProfileError};
-pub use token::Token;
+pub use token::{Token, TokenSource};

@@ -68,6 +68,7 @@ fn fixture() -> Result<Option<Fixture>> {
             "name": format!("The {name}"),
             "http_url_to_repo": format!("http://{host}/{bare}"),
             "ssh_url_to_repo": format!("git@{host}:{bare}"),
+            "visibility": "public",
         }));
     }
     let list = serde_json::to_string(&projects)?;
@@ -231,6 +232,7 @@ fn json_lists_every_repository() {
     assert!(first["path"].as_str().unwrap().ends_with("/one"));
     let url = format!("http://{}/one.git", fixture.host);
     assert_eq!(first["url"], url.as_str());
+    assert_eq!(first["private"], false);
     assert_eq!(report["summary"]["cloned"], 2);
 }
 

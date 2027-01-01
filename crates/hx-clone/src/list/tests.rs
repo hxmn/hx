@@ -4,7 +4,7 @@ type Answers<'a> = &'a [(&'a str, u16, &'a str)];
 
 fn with_client<T>(link: &str, has_token: bool, answers: Answers, run: impl Fn(&Client) -> T) -> T {
     let token = Token {
-        variable: "GH_TOKEN",
+        source: crate::token::TokenSource::Login("gh"),
         secret: "x".into(),
     };
     run(&Client {
@@ -66,8 +66,8 @@ fn an_organization_has_an_endpoint_of_its_own() {
 
 #[test]
 fn pages_are_read_until_one_brings_nothing_new() {
-    let first = r#"[{"path":"b","name":"The B","http_url_to_repo":"hb","ssh_url_to_repo":"sb"}]"#;
-    let second = r#"[{"path":"a","name":"The A","http_url_to_repo":"ha","ssh_url_to_repo":"sa"}]"#;
+    let first = r#"[{"path":"b","name":"The B","http_url_to_repo":"hb","ssh_url_to_repo":"sb","visibility":"internal"}]"#;
+    let second = r#"[{"path":"a","name":"The A","http_url_to_repo":"ha","ssh_url_to_repo":"sa","visibility":"public"}]"#;
     let answers = [
         ("/p?x=1&per_page=100&page=1", 200, first),
         ("/p?x=1&per_page=100&page=2", 200, second),
@@ -76,17 +76,18 @@ fn pages_are_read_until_one_brings_nothing_new() {
     let repos = with_client("https://gitlab.com/u", false, &answers, |client| {
         client.read_pages::<GitLabProject>("/p?x=1").unwrap()
     });
-    let repo = |name: &str| RemoteRepository {
+    let repo = |name: &str, is_private| RemoteRepository {
         name: name.to_string(),
         https_url: format!("h{name}"),
         ssh_url: format!("s{name}"),
+        is_private,
     };
-    assert_eq!(repos, [repo("a"), repo("b")]);
+    assert_eq!(repos, [repo("a", false), repo("b", true)]);
 }
 
 #[test]
 fn a_page_of_github_is_read() {
-    let first = r#"[{"name":"a","clone_url":"h","ssh_url":"s","fork":true}]"#;
+    let first = r#"[{"name":"a","clone_url":"h","ssh_url":"s","private":true}]"#;
     let answers = [
         ("/p?x=1&per_page=100&page=1", 200, first),
         ("/p?x=1&per_page=100&page=2", 200, "[]"),
@@ -96,4 +97,5 @@ fn a_page_of_github_is_read() {
     });
     assert_eq!(repos.len(), 1);
     assert_eq!(repos[0].https_url, "h");
+    assert!(repos[0].is_private);
 }

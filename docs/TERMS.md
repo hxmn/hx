@@ -83,6 +83,7 @@ as `dhcp`, `dns`, `icmp`, `ip`, `lan`, `mtu`, `nft`, `pf`, `quic`,
 | Term | Meaning |
 |------|---------|
 | forge | A service that hosts git repositories: GitHub or GitLab. |
+| login | The account of the user that `gh` or `glab` knows at a host. |
 | profile | A user or organization on a forge, and the link to it. |
 | remote repository | A repository on a forge, before it is cloned. |
 | token | The secret that shows a forge who is asking. |

@@ -13,7 +13,7 @@ systems it relies on, and formats that other processes or versions read.
 | [SPEC-0006-shuttle-protocol.md](SPEC-0006-shuttle-protocol.md) | hx and its server helper |
 | [SPEC-0007-shuttle-root.md](SPEC-0007-shuttle-root.md) | hx and its root helper, `state.json` |
 | [SPEC-0008-disks.md](SPEC-0008-disks.md) | Block devices, smartctl, diskutil |
-| [SPEC-0009-forges.md](SPEC-0009-forges.md) | The APIs of GitHub and GitLab, curl |
+| [SPEC-0009-forges.md](SPEC-0009-forges.md) | The APIs of GitHub and GitLab, gh, glab, curl |
 
 Described elsewhere:
 

@@ -30,7 +30,7 @@ fn shown_path(repository: &Repository, cx: &RenderContext) -> String {
     cx.path(&repository.path).escape_debug().to_string()
 }
 
-/// `3 repositories: 1 cloned, 2 skipped (already there).`
+/// `3 repositories, 1 private: 1 cloned, 2 skipped (already there).`
 pub fn summary_line(summary: &Summary) -> String {
     if summary.found == 0 {
         return "No repositories found.".to_string();
@@ -44,8 +44,12 @@ pub fn summary_line(summary: &Summary) -> String {
     .filter(|(count, _)| *count > 0)
     .map(|(count, name)| format!("{count} {name}"))
     .collect();
+    let private = match summary.private {
+        0 => String::new(),
+        count => format!(", {count} private"),
+    };
     format!(
-        "{}: {}.",
+        "{}{private}: {}.",
         plural(summary.found, "repository", "repositories"),
         counts.join(", ")
     )
@@ -77,6 +81,7 @@ mod tests {
             name: name.to_string(),
             path: PathBuf::from("/s").join(name),
             url: String::new(),
+            is_private: name == "a",
             outcome,
         }
     }
@@ -100,7 +105,7 @@ mod tests {
         );
         assert_eq!(
             summary_line(&Summary::new(&repos)),
-            "3 repositories: 1 cloned, 1 skipped (already there), 1 failed."
+            "3 repositories, 1 private: 1 cloned, 1 skipped (already there), 1 failed."
         );
         assert_eq!(
             error_lines(&repos, &cx),

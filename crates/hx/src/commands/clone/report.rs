@@ -20,6 +20,7 @@ pub struct RepositoryEntry {
     pub name: String,
     pub path: String,
     pub url: String,
+    pub private: bool,
     pub status: &'static str,
     pub error: Option<String>,
 }
@@ -27,6 +28,7 @@ pub struct RepositoryEntry {
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Summary {
     pub found: usize,
+    pub private: usize,
     pub cloned: usize,
     pub skipped: usize,
     pub failed: usize,
@@ -36,6 +38,7 @@ impl Summary {
     pub fn new(repositories: &[Repository]) -> Self {
         let mut summary = Self {
             found: repositories.len(),
+            private: repositories.iter().filter(|repo| repo.is_private).count(),
             ..Self::default()
         };
         for repo in repositories {
@@ -79,6 +82,7 @@ fn repository_entry(repository: &Repository) -> RepositoryEntry {
         name: repository.name.clone(),
         path: repository.path.to_string_lossy().into_owned(),
         url: repository.url.clone(),
+        private: repository.is_private,
         status: status_name(&repository.outcome),
         error: match &repository.outcome {
             Outcome::Failed { message } => Some(message.clone()),
