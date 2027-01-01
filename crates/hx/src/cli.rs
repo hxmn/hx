@@ -10,6 +10,7 @@ use hx_dedup::Mode;
 use hx_mac_clean::ItemKind;
 use hx_shuttle::config::{parse_dead_after, parse_network};
 use hx_shuttle::ssh::Destination;
+use hx_transfer::Format;
 use ipnet::Ipv4Net;
 
 #[derive(Debug, Parser)]
@@ -52,6 +53,36 @@ pub enum Command {
     MacClean(MacCleanArgs),
     /// Delete files whose content already exists in another directory, or replace them with links
     Dedup(DedupArgs),
+    /// Copy files, into directories and names built from their date if you like
+    #[command(after_help = "\
+Examples:
+  hx copy notes.txt ~/backup              like cp
+  hx copy ~/project ~/backup              like cp -r, hidden files included
+  hx copy --format-dir \"%YYYY/%YYYY-%MM\" ~/MyPhotos ~/SortedPhotos
+  hx copy --format-filename \"%YYYY-%MM-%DD_%name\" ~/MyPhotos ~/Renamed
+  hx copy --format-dir %YYYY ~/MyPhotos ~/SortedPhotos --dry-run
+
+Tokens: %YYYY %YY %MM %DD (date), %HH %mm %ss (time), %name, %ext, and %% for
+a percent sign. The date is when a photo or video was taken, else a date in
+the file name, else the modification time. No file is ever overwritten: a
+taken name gets a counter (IMG_1-1.jpg), and a file that is already there with
+the same content is skipped.")]
+    Copy(TransferArgs),
+    /// Move files, into directories and names built from their date if you like
+    #[command(after_help = "\
+Examples:
+  hx move draft.txt final.txt             like mv
+  hx move ~/Downloads/album ~/Music       like mv, but merges existing directories
+  hx move --format-dir \"%YYYY/%YYYY-%MM\" ~/Camera ~/Photos
+  hx move --format-dir %YYYY ~/Photos ~/Photos     sort a directory in place
+  hx move --format-dir %YYYY ~/Camera ~/Photos --dry-run
+
+Tokens: %YYYY %YY %MM %DD (date), %HH %mm %ss (time), %name, %ext, and %% for
+a percent sign. The date is when a photo or video was taken, else a date in
+the file name, else the modification time. No file is ever overwritten: a
+taken name gets a counter (IMG_1-1.jpg), and a file that is already there with
+the same content is skipped and stays where it is.")]
+    Move(TransferArgs),
     /// Fetch every git repository below a directory and fast-forward its current branch
     Pull(PullArgs),
     /// Clone every repository of a GitHub or GitLab profile, except those that are already there
@@ -191,6 +222,37 @@ pub struct DedupArgs {
     pub yes: bool,
 
     /// Print one JSON report on stdout (requires --dry-run or --yes)
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct TransferArgs {
+    /// Files and directories
+    #[arg(value_name = "SRC", required = true)]
+    pub sources: Vec<PathBuf>,
+
+    /// Directory to put them in, or the new name. With a format always a directory
+    #[arg(value_name = "DST")]
+    pub destination: PathBuf,
+
+    /// Put each file into a directory below DST, such as "%YYYY/%YYYY-%MM"
+    #[arg(long, value_name = "FORMAT", value_parser = Format::parse_dir)]
+    pub format_dir: Option<Format>,
+
+    /// Rename each file, such as "%YYYY-%MM-%DD_%name"; the extension is kept
+    #[arg(long, value_name = "FORMAT", value_parser = Format::parse_name)]
+    pub format_filename: Option<Format>,
+
+    /// With a format, also take hidden files. Without one they are always included
+    #[arg(long)]
+    pub hidden: bool,
+
+    /// List where everything would go and change nothing
+    #[arg(short = 'n', long)]
+    pub dry_run: bool,
+
+    /// Print one JSON report on stdout
     #[arg(long)]
     pub json: bool,
 }

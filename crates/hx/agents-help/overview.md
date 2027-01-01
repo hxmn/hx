@@ -43,6 +43,8 @@ the machine-oriented reference; `hx --help` is the version for people.
 | `hx clean` | Find and delete regenerable build and dependency directories. |
 | `hx mac-clean` | Find and delete leftovers of uninstalled apps and stale caches, logs, Xcode files and installers in a macOS home directory. |
 | `hx dedup` | Delete files whose content already exists in another directory, or replace them with links to it. |
+| `hx copy` | Copy files and directories, into directories and names built from the date a photo or video was taken if asked to. Never overwrites. |
+| `hx move` | The same, but moves. |
 | `hx pull` | Fetch every git repository below a directory and fast-forward its current branch. Never merges, rebases or stashes. |
 | `hx clone` | Clone every repository of a GitHub or GitLab profile. Skips those that are already there. |
 | `hx disk-info` | Show everything about a disk: its layers, free space, drive and health. Can test it; never writes to it. |

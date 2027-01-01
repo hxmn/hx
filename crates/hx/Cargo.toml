@@ -25,6 +25,7 @@ hx-mac-clean.workspace = true
 hx-pull.workspace = true
 hx-shuttle.workspace = true
 hx-shuttle-root.workspace = true
+hx-transfer.workspace = true
 indicatif.workspace = true
 inquire.workspace = true
 ipnet.workspace = true

@@ -8,3 +8,4 @@ mod scenario_0005_pull;
 mod scenario_0006_shuttle;
 mod scenario_0007_disk_info;
 mod scenario_0008_clone;
+mod scenario_0009_copy_move;

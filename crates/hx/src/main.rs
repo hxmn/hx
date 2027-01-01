@@ -9,6 +9,7 @@ mod ui;
 use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser};
+use hx_transfer::Action;
 
 use cli::{Cli, Command};
 use meta::agents_help::{reference_text, requested_topic};
@@ -60,6 +61,14 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Dedup(args) => {
             config()?;
             commands::dedup::run(&args)
+        }
+        Command::Copy(args) => {
+            config()?;
+            commands::transfer::run(&args, Action::Copy)
+        }
+        Command::Move(args) => {
+            config()?;
+            commands::transfer::run(&args, Action::Move)
         }
         Command::Pull(args) => {
             config()?;

@@ -116,6 +116,28 @@ fn dedup_section_documents_every_flag_and_mode() {
 }
 
 #[test]
+fn transfer_section_documents_every_flag_token_and_name() {
+    let cli = Cli::command();
+    for name in ["copy", "move"] {
+        let command = cli.find_subcommand(name).unwrap();
+        for flag in long_flags(command) {
+            assert!(
+                TRANSFER.contains(&flag),
+                "copy-move.md does not mention {flag}"
+            );
+        }
+    }
+    let tokens = hx_transfer::Token::ALL.map(hx_transfer::Token::name);
+    for name in tokens.iter().chain(crate::commands::transfer::REPORT_NAMES) {
+        let name = format!("`{name}`");
+        assert!(
+            TRANSFER.contains(&name),
+            "copy-move.md does not list {name}"
+        );
+    }
+}
+
+#[test]
 fn pull_section_documents_every_flag_status_and_reason() {
     let cli = Cli::command();
     let pull = cli.find_subcommand("pull").unwrap();
@@ -190,6 +212,7 @@ fn overview_topic_includes_every_section() {
     assert!(text.contains("\n## hx clean\n"));
     assert!(text.contains("\n## hx mac-clean\n"));
     assert!(text.contains("\n## hx dedup\n"));
+    assert!(text.contains("\n## hx copy and hx move\n"));
     assert!(text.contains("\n## hx pull\n"));
     assert!(text.contains("\n## hx clone\n"));
     assert!(text.contains("\n## hx disk-info\n"));

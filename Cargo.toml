@@ -63,6 +63,7 @@ hx-disk-info = { path = "crates/hx-disk-info" }
 hx-pull = { path = "crates/hx-pull" }
 hx-shuttle-root = { path = "crates/hx-shuttle-root" }
 hx-shuttle = { path = "crates/hx-shuttle" }
+hx-transfer = { path = "crates/hx-transfer" }
 tempfile = "3.27"
 assert_cmd = "2.2"
 predicates = { version = "3.1", default-features = false }

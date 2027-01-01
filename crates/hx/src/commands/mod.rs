@@ -5,6 +5,7 @@ pub mod disk_info;
 pub mod mac_clean;
 pub mod pull;
 pub mod shuttle;
+pub mod transfer;
 
 use std::path::PathBuf;
 

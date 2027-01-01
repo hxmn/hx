@@ -938,6 +938,7 @@ dependencies = [
  "hx-pull",
  "hx-shuttle",
  "hx-shuttle-root",
+ "hx-transfer",
  "indicatif",
  "inquire",
  "ipnet",

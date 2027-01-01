@@ -19,6 +19,13 @@ All notable changes to hx are documented in this file. The format follows
   repositories are found and cloned with your login in `gh` or `glab`, or found
   with a token in `GH_TOKEN`, `GITHUB_TOKEN` or `GITLAB_TOKEN`. `--ssh` clones
   over SSH, and `--json` prints a report.
+- `hx copy` and `hx move` work like `cp -r` and `mv`, but never overwrite a
+  file: a taken name gets a counter (`IMG_1-1.jpg`), and a file that is there
+  already with the same content is skipped. `--format-dir "%YYYY/%YYYY-%MM"`
+  sorts photos and videos into directories by the date they were taken, and
+  `--format-filename` renames them. Files without that date use the one in
+  their name, else their modification time. `--dry-run` shows where everything
+  would go, and `--json` prints a report.
 - `hx disk-info <DEVICE>` shows everything about a disk on Linux and macOS: the
   layers from the drive to the file system, free space, the drive, and its
   health with the reasons for the verdict. It warns about a volume that is lost

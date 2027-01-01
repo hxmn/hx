@@ -10,6 +10,7 @@ const OVERVIEW: &str = include_str!("../../agents-help/overview.md");
 const CLEAN: &str = include_str!("../../agents-help/clean.md");
 const MAC_CLEAN: &str = include_str!("../../agents-help/mac-clean.md");
 const DEDUP: &str = include_str!("../../agents-help/dedup.md");
+const TRANSFER: &str = include_str!("../../agents-help/copy-move.md");
 const PULL: &str = include_str!("../../agents-help/pull.md");
 const CLONE: &str = include_str!("../../agents-help/clone.md");
 const DISK_INFO: &str = include_str!("../../agents-help/disk-info.md");
@@ -23,6 +24,7 @@ pub enum Topic {
     Clean,
     MacClean,
     Dedup,
+    Transfer,
     Pull,
     Clone,
     DiskInfo,
@@ -37,7 +39,7 @@ pub fn requested_topic(args: &[OsString]) -> Option<Topic> {
     }
     let matches = Cli::command()
         .no_binary_name(true)
-        .mut_subcommands(|command| command.mut_args(|arg| arg.required(false)))
+        .ignore_errors(true)
         .try_get_matches_from(args)
         .ok()?;
     matches
@@ -50,6 +52,7 @@ fn command_topic(name: Option<&str>) -> Topic {
         Some("clean") => Topic::Clean,
         Some("mac-clean") => Topic::MacClean,
         Some("dedup") => Topic::Dedup,
+        Some("copy" | "move") => Topic::Transfer,
         Some("pull") => Topic::Pull,
         Some("clone") => Topic::Clone,
         Some("disk-info") => Topic::DiskInfo,
@@ -62,12 +65,13 @@ pub fn reference_text(topic: Topic) -> String {
     match topic {
         Topic::Overview => {
             format!(
-                "{OVERVIEW}\n{CLEAN}\n{MAC_CLEAN}\n{DEDUP}\n{PULL}\n{CLONE}\n{DISK_INFO}\n{SHUTTLE}"
+                "{OVERVIEW}\n{CLEAN}\n{MAC_CLEAN}\n{DEDUP}\n{TRANSFER}\n{PULL}\n{CLONE}\n{DISK_INFO}\n{SHUTTLE}"
             )
         }
         Topic::Clean => CLEAN.to_string(),
         Topic::MacClean => MAC_CLEAN.to_string(),
         Topic::Dedup => DEDUP.to_string(),
+        Topic::Transfer => TRANSFER.to_string(),
         Topic::Pull => PULL.to_string(),
         Topic::Clone => CLONE.to_string(),
         Topic::DiskInfo => DISK_INFO.to_string(),
