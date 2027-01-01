@@ -944,6 +944,7 @@ name = "hx-dedup"
 version = "0.4.0"
 dependencies = [
  "blake3",
+ "hx-core",
  "rayon",
  "serde",
  "serde_json",

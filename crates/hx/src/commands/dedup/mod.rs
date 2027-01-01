@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
 
+use hx_core::files::remove_emptied_dirs;
 use hx_dedup::{
     CACHE_FILE_NAME, FindOptions, Found, HashCache, Match, Mode, Progress, apply, find_matches,
-    remove_emptied_dirs,
 };
 
 use crate::cli::{DedupArgs, usage_error};

@@ -159,25 +159,3 @@ fn temporary_name_is_hidden_and_next_to_the_file() {
         Some(PathBuf::from("/d/sub/.IMG 1.jpg.hx-dedup-tmp"))
     );
 }
-
-#[test]
-fn emptied_directories_are_removed_up_to_the_root() {
-    let t = trees();
-    let root = &t.duplicates;
-    for dir in ["a/b/c", "keep/full", "was-empty", "a/also-empty"] {
-        fs::create_dir_all(root.join(dir)).unwrap();
-    }
-    fs::write(root.join("keep/full/x"), "x").unwrap();
-    fs::write(root.join("keep/y"), "y").unwrap();
-    let deleted = [
-        root.join("a/b/c/f1"),
-        root.join("keep/f2"),
-        root.join("top"),
-    ];
-    assert_eq!(remove_emptied_dirs(root, &deleted), 2);
-    assert!(!root.join("a/b").exists());
-    assert!(root.join("a/also-empty").is_dir());
-    assert!(root.join("was-empty").is_dir());
-    assert!(root.join("keep/full/x").exists());
-    assert!(root.is_dir());
-}

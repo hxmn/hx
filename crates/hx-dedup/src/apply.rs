@@ -1,12 +1,12 @@
 //! Deleting a duplicate, or replacing it with a link to its original
 //! (ADR-0008).
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::hash::has_same_content;
+use hx_core::files::has_same_content;
+
 use crate::model::{Match, Mode, device_and_inode};
 
 /// Why a duplicate was left as it was.
@@ -115,26 +115,6 @@ fn symlink(_target: &Path, _link: &Path) -> io::Result<()> {
         io::ErrorKind::Unsupported,
         "symlinks are not supported on this system",
     ))
-}
-
-/// Removes the directories below `root` that deleting `deleted` left empty,
-/// but not `root` itself. Returns how many were removed.
-#[must_use]
-pub fn remove_emptied_dirs(root: &Path, deleted: &[PathBuf]) -> usize {
-    let mut dirs: BTreeSet<&Path> = deleted.iter().filter_map(|path| path.parent()).collect();
-    let mut removed = 0;
-    while let Some(dir) = dirs.pop_last() {
-        if dir == root || !dir.starts_with(root) {
-            continue;
-        }
-        if fs::remove_dir(dir).is_ok() {
-            removed += 1;
-            if let Some(parent) = dir.parent() {
-                dirs.insert(parent);
-            }
-        }
-    }
-    removed
 }
 
 #[cfg(test)]
