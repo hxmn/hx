@@ -6,6 +6,8 @@ All notable changes to hx are documented in this file. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
 ### Added
 
 - `hx pull` finds the git repositories below the current directory, fetches
