@@ -1,5 +1,5 @@
-//! Finding the files below the duplicates directory whose content exists
-//! below an originals directory (ADR-0008).
+//! Finding the files whose content exists below an originals directory
+//! (ADR-0008), or a second time below the same directory (ADR-0020).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -10,20 +10,20 @@ use rayon::prelude::*;
 
 use crate::cache::{CacheError, HashCache};
 use crate::hash::{Hash, hash_file};
-use crate::model::{Match, ScannedFile, Warning};
+use crate::model::{Dirs, Match, ScannedFile, Warning};
+use crate::single::find_in_dir;
 use crate::walk::walk;
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(30);
 
 const BATCH_SIZE: usize = 256;
 
-/// What to compare. Both kinds of directory must be canonical and must not
-/// overlap (see [`overlapping_dir`]).
+/// What to compare.
+#[derive(Debug, Clone, Copy)]
 pub struct FindOptions<'a> {
-    /// Where the files to remove are.
-    pub duplicates: &'a Path,
-    /// Where the files to keep are.
-    pub originals: &'a [PathBuf],
+    /// Canonical directories. Separate ones must not overlap (see
+    /// [`overlapping_dir`]).
+    pub dirs: &'a Dirs,
     /// Also look at hidden files and inside hidden directories.
     pub hidden: bool,
     /// Smaller files are left out on both sides.
@@ -49,9 +49,11 @@ pub struct Found {
     pub matches: Vec<Match>,
     /// What could not be read, from walks and hashing, sorted by path.
     pub warnings: Vec<Warning>,
-    /// Files of at least the minimum size below the duplicates directory.
+    /// Files of at least the minimum size below the duplicates directory, or
+    /// below the single directory.
     pub duplicate_files: usize,
-    /// The same below the originals directories.
+    /// The same below the originals directories. Equal to `duplicate_files`
+    /// for a single directory.
     pub original_files: usize,
     /// Files read to compute their hash.
     pub hashed: usize,
@@ -80,11 +82,27 @@ pub fn find_matches(
     cache: &mut HashCache,
     progress: &(dyn Fn(Progress) + Sync),
 ) -> Found {
+    match options.dirs {
+        Dirs::Single(dir) => find_in_dir(dir, options, cache, progress),
+        Dirs::Separate {
+            duplicates,
+            originals,
+        } => find_across(duplicates, originals, options, cache, progress),
+    }
+}
+
+fn find_across(
+    duplicates_dir: &Path,
+    originals_dirs: &[PathBuf],
+    options: &FindOptions,
+    cache: &mut HashCache,
+    progress: &(dyn Fn(Progress) + Sync),
+) -> Found {
     let mut found = Found::default();
-    let duplicates = walk(options.duplicates, options.hidden);
+    let duplicates = walk(duplicates_dir, options.hidden);
     found.warnings.extend(duplicates.warnings);
     let mut originals: Vec<ScannedFile> = Vec::new();
-    for root in options.originals {
+    for root in originals_dirs {
         let walked = walk(root, options.hidden);
         originals.extend(walked.files);
         found.warnings.extend(walked.warnings);
@@ -98,8 +116,8 @@ pub fn find_matches(
         .chain(&originals)
         .map(|file| file.path.as_path())
         .collect();
-    let mut roots = vec![options.duplicates.to_path_buf()];
-    roots.extend(options.originals.iter().cloned());
+    let mut roots = vec![duplicates_dir.to_path_buf()];
+    roots.extend(originals_dirs.iter().cloned());
     cache.prune(&roots, |path| seen.contains(path));
 
     let large = |file: &&ScannedFile| file.size >= options.min_size;
@@ -159,7 +177,7 @@ pub fn find_matches(
     found
 }
 
-fn hash_all<'a>(
+pub(crate) fn hash_all<'a>(
     files: impl Iterator<Item = &'a ScannedFile>,
     cache: &mut HashCache,
     progress: &(dyn Fn(Progress) + Sync),
@@ -240,11 +258,16 @@ mod tests {
         fs::write(path, text).unwrap();
     }
 
+    fn dirs(trees: &Trees) -> Dirs {
+        Dirs::Separate {
+            duplicates: trees.duplicates.clone(),
+            originals: vec![trees.originals.clone()],
+        }
+    }
+
     fn run(trees: &Trees, cache: &mut HashCache) -> Found {
-        let originals = [trees.originals.clone()];
         let options = FindOptions {
-            duplicates: &trees.duplicates,
-            originals: &originals,
+            dirs: &dirs(trees),
             hidden: false,
             min_size: 1,
         };
@@ -325,10 +348,8 @@ mod tests {
         write(&t.duplicates, ".hidden", "h");
         let found = run(&t, &mut HashCache::new());
         assert_eq!(found.matches, []);
-        let originals = [t.originals.clone()];
         let options = FindOptions {
-            duplicates: &t.duplicates,
-            originals: &originals,
+            dirs: &dirs(&t),
             hidden: true,
             min_size: 0,
         };
@@ -367,10 +388,8 @@ mod tests {
         write(&t.originals, "a", "alpha");
         write(&t.duplicates, "a", "alpha");
         let seen = Mutex::new(Vec::new());
-        let originals = [t.originals.clone()];
         let options = FindOptions {
-            duplicates: &t.duplicates,
-            originals: &originals,
+            dirs: &dirs(&t),
             hidden: false,
             min_size: 1,
         };

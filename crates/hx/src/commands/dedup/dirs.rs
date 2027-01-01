@@ -2,18 +2,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use hx_dedup::{Mode, overlapping_dir};
+use hx_dedup::{Dirs, Mode, overlapping_dir};
 
 use crate::cli::usage_error;
 
-/// The canonical duplicates and originals directories. A missing directory
-/// is a runtime error; overlapping directories, and directories on other
-/// file systems with `--mode hardlink`, are usage errors.
-pub fn check_dirs(
-    duplicates: &Path,
-    originals: &[PathBuf],
-    mode: Mode,
-) -> anyhow::Result<(PathBuf, Vec<PathBuf>)> {
+/// The same directories in canonical form. A missing directory is a runtime
+/// error; overlapping directories, and directories on other file systems with
+/// `--mode hardlink`, are usage errors.
+pub fn check_dirs(dirs: &Dirs, mode: Mode) -> anyhow::Result<Dirs> {
+    let (duplicates, originals) = match dirs {
+        Dirs::Single(dir) => return Ok(Dirs::Single(canonicalize_dir(dir)?)),
+        Dirs::Separate {
+            duplicates,
+            originals,
+        } => (duplicates, originals),
+    };
     let duplicates = canonicalize_dir(duplicates)?;
     let originals = originals
         .iter()
@@ -29,7 +32,10 @@ pub fn check_dirs(
     if mode == Mode::Hardlink {
         check_same_device(&duplicates, &originals)?;
     }
-    Ok((duplicates, originals))
+    Ok(Dirs::Separate {
+        duplicates,
+        originals,
+    })
 }
 
 fn canonicalize_dir(dir: &Path) -> anyhow::Result<PathBuf> {

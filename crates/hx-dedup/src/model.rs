@@ -1,7 +1,7 @@
 //! The values `hx dedup` works with.
 
 use std::fs::Metadata;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// What happens to a duplicate.
@@ -39,6 +39,41 @@ impl Mode {
     /// `delete, symlink, hardlink`
     pub fn names() -> String {
         Mode::ALL.map(Mode::name).join(", ")
+    }
+}
+
+/// The directories a run works on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Dirs {
+    /// One directory whose files are compared with each other.
+    Single(PathBuf),
+    /// Files to remove in one place, and files to keep in others.
+    Separate {
+        /// Where the files to remove are.
+        duplicates: PathBuf,
+        /// Where the files to keep are.
+        originals: Vec<PathBuf>,
+    },
+}
+
+impl Dirs {
+    /// The only directory in which anything is changed.
+    #[must_use]
+    pub fn duplicates(&self) -> &Path {
+        match self {
+            Dirs::Single(dir) => dir,
+            Dirs::Separate { duplicates, .. } => duplicates,
+        }
+    }
+
+    /// Where the files to keep are. For [`Dirs::Single`] that is the same
+    /// directory.
+    #[must_use]
+    pub fn originals(&self) -> &[PathBuf] {
+        match self {
+            Dirs::Single(dir) => std::slice::from_ref(dir),
+            Dirs::Separate { originals, .. } => originals,
+        }
     }
 }
 
@@ -129,6 +164,13 @@ mod tests {
         assert_eq!(Mode::from_name("copy"), None);
         assert_eq!(Mode::names(), "delete, symlink, hardlink");
         assert_eq!(Mode::default(), Mode::Delete);
+    }
+
+    #[test]
+    fn a_single_directory_holds_both_sides() {
+        let dirs = Dirs::Single(PathBuf::from("/d"));
+        assert_eq!(dirs.duplicates(), Path::new("/d"));
+        assert_eq!(dirs.originals(), [PathBuf::from("/d")]);
     }
 
     #[test]

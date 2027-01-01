@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
+use hx_dedup::Dirs;
 
 /// One answer to a directory question.
 #[derive(Debug, PartialEq, Eq)]
@@ -17,10 +18,7 @@ pub trait AskDir {
 /// The directories to work on, once complete.
 #[derive(Debug, PartialEq, Eq)]
 pub enum DedupDirs {
-    Complete {
-        duplicates: PathBuf,
-        originals: Vec<PathBuf>,
-    },
+    Complete(Dirs),
     /// A directory is missing and there is no one to ask.
     Missing,
     Cancelled,
@@ -37,10 +35,10 @@ pub fn ask_missing_dirs(
     asker: Option<&mut dyn AskDir>,
 ) -> anyhow::Result<DedupDirs> {
     if let (Some(duplicates), false) = (&duplicates, originals.is_empty()) {
-        return Ok(DedupDirs::Complete {
+        return Ok(DedupDirs::Complete(Dirs::Separate {
             duplicates: duplicates.clone(),
             originals,
-        });
+        }));
     }
     let Some(asker) = asker else {
         return Ok(DedupDirs::Missing);
@@ -62,10 +60,10 @@ pub fn ask_missing_dirs(
     } else {
         originals
     };
-    Ok(DedupDirs::Complete {
+    Ok(DedupDirs::Complete(Dirs::Separate {
         duplicates,
         originals,
-    })
+    }))
 }
 
 /// An answer as a path: surrounding blanks dropped, and a leading `~` or

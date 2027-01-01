@@ -26,10 +26,10 @@ fn dir(path: &str) -> DirAnswer {
 }
 
 fn complete_dirs(duplicates: &str, originals: &[&str]) -> DedupDirs {
-    DedupDirs::Complete {
+    DedupDirs::Complete(Dirs::Separate {
         duplicates: PathBuf::from(duplicates),
         originals: originals.iter().map(PathBuf::from).collect(),
-    }
+    })
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::{Value, json};
+use std::path::PathBuf;
 
 fn found_match(duplicate: &str, original: &str, size: u64) -> Match {
     Match {
@@ -81,8 +82,10 @@ fn the_report_has_the_documented_keys() {
     let report = Report::new(&ReportInput {
         dry_run: false,
         mode: Mode::Delete,
-        duplicates: Path::new("/d"),
-        originals: &[PathBuf::from("/o")],
+        dirs: &Dirs::Separate {
+            duplicates: PathBuf::from("/d"),
+            originals: vec![PathBuf::from("/o")],
+        },
         cache: Some(Path::new("/home/u/.cache/hx/dedup-hashes.json")),
         found: &found,
         outcomes: &outcomes,
@@ -143,8 +146,10 @@ fn a_dry_run_without_a_cache_is_reported() {
     let report = Report::new(&ReportInput {
         dry_run: true,
         mode: Mode::Hardlink,
-        duplicates: Path::new("/d"),
-        originals: &[PathBuf::from("/o1"), PathBuf::from("/o2")],
+        dirs: &Dirs::Separate {
+            duplicates: PathBuf::from("/d"),
+            originals: vec![PathBuf::from("/o1"), PathBuf::from("/o2")],
+        },
         cache: None,
         found: &found,
         outcomes: &[Outcome::Planned],

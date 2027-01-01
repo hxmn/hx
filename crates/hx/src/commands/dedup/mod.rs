@@ -13,7 +13,8 @@ use std::time::SystemTime;
 
 use hx_core::files::remove_emptied_dirs;
 use hx_dedup::{
-    CACHE_FILE_NAME, FindOptions, Found, HashCache, Match, Mode, Progress, apply, find_matches,
+    CACHE_FILE_NAME, Dirs, FindOptions, Found, HashCache, Match, Mode, Progress, apply,
+    find_matches,
 };
 
 use crate::cli::{DedupArgs, usage_error};
@@ -37,11 +38,11 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
     let output = Output::new(args.json);
 
     let can_ask = terminals && output.human;
-    let (duplicates, originals) = match complete_dirs(args, home.clone(), can_ask)? {
+    let dirs = match complete_dirs(args, home.clone(), can_ask)? {
         ControlFlow::Continue(dirs) => dirs,
         ControlFlow::Break(code) => return Ok(code),
     };
-    let (duplicates, originals) = dirs::check_dirs(&duplicates, &originals, action)?;
+    let dirs = dirs::check_dirs(&dirs, action)?;
 
     let cache_path = hx_core::dirs::cache_dir(
         env::var_os("XDG_CACHE_HOME").as_deref(),
@@ -49,8 +50,7 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
     )
     .map(|dir| dir.join(CACHE_FILE_NAME));
     let options = FindOptions {
-        duplicates: &duplicates,
-        originals: &originals,
+        dirs: &dirs,
         hidden: args.hidden,
         min_size: args.min_size,
     };
@@ -81,16 +81,18 @@ pub fn run(args: &DedupArgs) -> anyhow::Result<ExitCode> {
         ControlFlow::Continue(selected) => selected,
         ControlFlow::Break(code) => return Ok(code),
     };
-    let outcomes = apply_selected(action, &duplicates, matches, &selected, output, &cx);
-    let removed_dirs = remove_emptied_dirs(&duplicates, &deleted_files(action, matches, &outcomes));
+    let outcomes = apply_selected(action, dirs.duplicates(), matches, &selected, output, &cx);
+    let removed_dirs = remove_emptied_dirs(
+        dirs.duplicates(),
+        &deleted_files(action, matches, &outcomes),
+    );
 
     let summary = Summary::new(matches, &outcomes);
     if !output.human {
         print_json(&Report::new(&ReportInput {
             dry_run: run_mode == RunMode::DryRun,
             mode: action,
-            duplicates: &duplicates,
-            originals: &originals,
+            dirs: &dirs,
             cache: cache_path.as_deref(),
             found: &found,
             outcomes: &outcomes,
@@ -117,15 +119,12 @@ fn complete_dirs(
     args: &DedupArgs,
     home: Option<PathBuf>,
     can_ask: bool,
-) -> anyhow::Result<ControlFlow<ExitCode, (PathBuf, Vec<PathBuf>)>> {
+) -> anyhow::Result<ControlFlow<ExitCode, Dirs>> {
     let mut asker = TerminalAsker { home };
     let asker = can_ask.then_some(&mut asker as &mut dyn AskDir);
     Ok(
         match ask::ask_missing_dirs(args.duplicates.clone(), args.originals.clone(), asker)? {
-            DedupDirs::Complete {
-                duplicates,
-                originals,
-            } => ControlFlow::Continue((duplicates, originals)),
+            DedupDirs::Complete(dirs) => ControlFlow::Continue(dirs),
             DedupDirs::Missing => usage_error(
                 "pass --duplicates <DIR> and --originals <DIR>, or run in a terminal to be asked",
             ),

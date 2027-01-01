@@ -1,6 +1,6 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use hx_dedup::{Found, Match, Mode, Warning};
+use hx_dedup::{Dirs, Found, Match, Mode, Warning};
 use serde::Serialize;
 
 /// What happened to one listed duplicate.
@@ -79,8 +79,7 @@ pub struct WarningEntry {
 pub struct ReportInput<'a> {
     pub dry_run: bool,
     pub mode: Mode,
-    pub duplicates: &'a Path,
-    pub originals: &'a [PathBuf],
+    pub dirs: &'a Dirs,
     pub cache: Option<&'a Path>,
     pub found: &'a Found,
     /// `outcomes[i]` belongs to `found.matches[i]`.
@@ -110,8 +109,13 @@ impl Report {
             schema_version: 1,
             dry_run: input.dry_run,
             mode: input.mode.name(),
-            duplicates: path_text(input.duplicates),
-            originals: input.originals.iter().map(|dir| path_text(dir)).collect(),
+            duplicates: path_text(input.dirs.duplicates()),
+            originals: input
+                .dirs
+                .originals()
+                .iter()
+                .map(|dir| path_text(dir))
+                .collect(),
             cache: input.cache.map(path_text),
             files,
             warnings: found.warnings.iter().map(warning_entry).collect(),
