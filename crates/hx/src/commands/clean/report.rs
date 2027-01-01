@@ -132,7 +132,7 @@ impl Report {
                         }
                     };
                     SkippedEntry {
-                        path: path_text(&skip.artifact.path),
+                        path: path_text(&skip.path),
                         reason,
                         detail,
                     }
@@ -196,7 +196,7 @@ mod tests {
             Outcome::Failed("Permission denied".into()),
         ];
         let skipped = [Skipped {
-            artifact: artifact("/s/legacy/build", "gradle", 0, None),
+            path: PathBuf::from("/s/legacy/build"),
             reason: SkipReason::GitTracked,
         }];
         let warnings = [Warning {
@@ -268,7 +268,7 @@ mod tests {
         let now = SystemTime::now();
         let artifacts = [artifact("/s/p/target", "rust", 1, Some(now + DAY))];
         let skipped = [Skipped {
-            artifact: artifact("/s/q/target", "rust", 0, None),
+            path: PathBuf::from("/s/q/target"),
             reason: SkipReason::GitCheckFailed("fatal: not a git repository".into()),
         }];
         let report = Report::new(&ReportInput {

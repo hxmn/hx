@@ -23,17 +23,17 @@ pub struct Artifact {
 /// Why a candidate was not offered for deletion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkipReason {
-    /// Git tracks at least one file in it.
+    /// Git tracks it, or at least one file in it.
     GitTracked,
-    /// Git could not say whether it tracks files in it; the text says why.
+    /// Git could not say whether it tracks it; the text says why.
     GitCheckFailed(String),
 }
 
-/// An artifact that is not offered.
+/// A candidate that is not offered.
 #[derive(Debug, Clone)]
 pub struct Skipped {
-    /// The artifact.
-    pub artifact: Artifact,
+    /// Absolute path of the candidate.
+    pub path: PathBuf,
     /// Why it is not offered.
     pub reason: SkipReason,
 }

@@ -127,7 +127,7 @@ fn find_artifacts(args: &CleanArgs, config: &Config, output: Output) -> anyhow::
         kept: mut artifacts,
         skipped,
         git_missing,
-    } = check_git(scanned.artifacts);
+    } = check_git(scanned.artifacts, |artifact| &artifact.path);
     measure(&mut artifacts);
     progress.finish_and_clear();
     sort(&mut artifacts);
@@ -179,7 +179,7 @@ fn sort(artifacts: &mut [Artifact]) {
 
 fn print_notes(found: &Found, cx: &RenderContext) {
     for skip in &found.skipped {
-        let path = cx.path(&skip.artifact.path);
+        let path = cx.path(&skip.path);
         match &skip.reason {
             SkipReason::GitTracked => {
                 eprintln!("note: skipped {path}: contains files tracked by git");

@@ -5,16 +5,16 @@ use std::process::{Command, Stdio};
 
 use rayon::prelude::*;
 
-use crate::model::{Artifact, SkipReason, Skipped};
+use crate::model::{SkipReason, Skipped};
 
-/// What git knows about a directory.
+/// What git knows about a file or directory.
 #[derive(Debug, PartialEq, Eq)]
 pub enum GitStatus {
     /// No directory above it is a repository.
     NotARepository,
-    /// It is in a repository, and git tracks no file in it.
+    /// It is in a repository, and git tracks neither it nor a file in it.
     Untracked,
-    /// Git tracks at least one file in it.
+    /// Git tracks it, or at least one file in it.
     Tracked,
     /// There is no git on this machine.
     GitMissing,
@@ -22,28 +22,30 @@ pub enum GitStatus {
     Failed(String),
 }
 
-/// The nearest ancestor of `project` (itself included) that holds a `.git`
+/// The nearest ancestor of `dir` (itself included) that holds a `.git`
 /// entry.
-pub fn find_repository_root(project: &Path) -> Option<PathBuf> {
-    project
-        .ancestors()
+pub fn find_repository_root(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors()
         .find(|dir| dir.join(".git").symlink_metadata().is_ok())
         .map(Path::to_path_buf)
 }
 
-/// Asks git whether it tracks any file inside `project/dir_name`.
+/// Asks git whether it tracks `path`, or any file inside it.
 #[must_use]
-pub fn read_git_status(project: &Path, dir_name: &str) -> GitStatus {
-    if find_repository_root(project).is_none() {
+pub fn read_git_status(path: &Path) -> GitStatus {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return GitStatus::Failed("the path has no name".to_string());
+    };
+    if find_repository_root(parent).is_none() {
         return GitStatus::NotARepository;
     }
     let output = Command::new("git")
-        // A directory name can hold glob characters: docs/specs/SPEC-0001-git.md
+        // A name can hold glob characters: docs/specs/SPEC-0001-git.md
         .arg("--literal-pathspecs")
         .arg("-C")
-        .arg(project)
+        .arg(parent)
         .args(["ls-files", "-z", "--"])
-        .arg(dir_name)
+        .arg(name)
         // Set when hx runs from a git hook or alias: docs/specs/SPEC-0001-git.md
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
@@ -61,32 +63,37 @@ pub fn read_git_status(project: &Path, dir_name: &str) -> GitStatus {
     }
 }
 
-/// The artifacts, split by whether they are safe to offer.
-#[derive(Debug, Default)]
-pub struct GitCheck {
+/// The candidates, split by whether they are safe to offer.
+#[derive(Debug)]
+pub struct GitCheck<T> {
     /// Safe to offer.
-    pub kept: Vec<Artifact>,
+    pub kept: Vec<T>,
     /// Held back, each with the reason.
     pub skipped: Vec<Skipped>,
-    /// The `git` binary could not be started, so kept artifacts inside
+    /// The `git` binary could not be started, so kept candidates inside
     /// repositories were not checked.
     pub git_missing: bool,
 }
 
-/// Splits `artifacts` into those safe to offer and those git tracks files
-/// in. The input order is kept in both lists.
+/// Splits `candidates` into those safe to offer and those git tracks, or
+/// tracks files in. `path` says where a candidate is. The input order is kept
+/// in both lists.
 #[must_use]
-pub fn check_git(artifacts: Vec<Artifact>) -> GitCheck {
-    let statuses: Vec<(Artifact, GitStatus)> = artifacts
+pub fn check_git<T: Send>(candidates: Vec<T>, path: impl Fn(&T) -> &Path + Sync) -> GitCheck<T> {
+    let statuses: Vec<(T, GitStatus)> = candidates
         .into_par_iter()
-        .map(|artifact| {
-            let status = read_git_status(&artifact.project, &artifact.dir_name);
-            (artifact, status)
+        .map(|candidate| {
+            let status = read_git_status(path(&candidate));
+            (candidate, status)
         })
         .collect();
 
-    let mut check = GitCheck::default();
-    for (artifact, status) in statuses {
+    let mut check = GitCheck {
+        kept: Vec::new(),
+        skipped: Vec::new(),
+        git_missing: false,
+    };
+    for (candidate, status) in statuses {
         let reason = match status {
             GitStatus::NotARepository | GitStatus::Untracked => None,
             GitStatus::GitMissing => {
@@ -97,8 +104,11 @@ pub fn check_git(artifacts: Vec<Artifact>) -> GitCheck {
             GitStatus::Failed(detail) => Some(SkipReason::GitCheckFailed(detail)),
         };
         match reason {
-            None => check.kept.push(artifact),
-            Some(reason) => check.skipped.push(Skipped { artifact, reason }),
+            None => check.kept.push(candidate),
+            Some(reason) => check.skipped.push(Skipped {
+                path: path(&candidate).to_path_buf(),
+                reason,
+            }),
         }
     }
     check
@@ -124,19 +134,8 @@ mod tests {
         assert!(ok, "git {args:?} failed");
     }
 
-    fn artifact(project: &Path, dir_name: &str) -> Artifact {
-        Artifact {
-            path: project.join(dir_name),
-            dir_name: dir_name.into(),
-            rule: "test".into(),
-            project: project.to_path_buf(),
-            last_modified: None,
-            size_bytes: 0,
-        }
-    }
-
     #[test]
-    fn only_untracked_directories_pass_the_git_guard() {
+    fn only_untracked_paths_pass_the_git_guard() {
         if !git_installed() {
             eprintln!("git not installed; skipping");
             return;
@@ -144,7 +143,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let plain = tmp.path().join("plain");
         fs::create_dir_all(plain.join("target")).unwrap();
-        assert_eq!(read_git_status(&plain, "target"), GitStatus::NotARepository);
+        assert_eq!(
+            read_git_status(&plain.join("target")),
+            GitStatus::NotARepository
+        );
 
         let repo = tmp.path().join("repo");
         fs::create_dir_all(repo.join("sub/pkg/dist")).unwrap();
@@ -155,16 +157,23 @@ mod tests {
         git(&repo, &["init", "-q"]);
         git(&repo, &["add", "sub/pkg/dist/app.js"]);
         let pkg = repo.join("sub/pkg");
-        assert_eq!(read_git_status(&pkg, "dist"), GitStatus::Tracked);
-        assert_eq!(read_git_status(&pkg, "node_modules"), GitStatus::Untracked);
-        assert_eq!(read_git_status(&pkg, "di*t"), GitStatus::Untracked);
+        assert_eq!(read_git_status(&pkg.join("dist")), GitStatus::Tracked);
+        assert_eq!(
+            read_git_status(&pkg.join("dist/app.js")),
+            GitStatus::Tracked
+        );
+        assert_eq!(
+            read_git_status(&pkg.join("node_modules")),
+            GitStatus::Untracked
+        );
+        assert_eq!(read_git_status(&pkg.join("di*t")), GitStatus::Untracked);
         assert_eq!(find_repository_root(&pkg), Some(repo.clone()));
 
         let broken = tmp.path().join("broken");
         fs::create_dir_all(broken.join("target")).unwrap();
         fs::write(broken.join(".git"), "gitdir: /nonexistent/place\n").unwrap();
         assert!(matches!(
-            read_git_status(&broken, "target"),
+            read_git_status(&broken.join("target")),
             GitStatus::Failed(_)
         ));
     }
@@ -186,15 +195,15 @@ mod tests {
         git(&repo, &["init", "-q"]);
         git(&repo, &["add", "build/out.txt"]);
 
-        let check = check_git(vec![
-            artifact(&plain, "target"),
-            artifact(&repo, "node_modules"),
-            artifact(&repo, "build"),
-        ]);
-        let kept: Vec<&str> = check.kept.iter().map(|a| a.dir_name.as_str()).collect();
-        assert_eq!(kept, ["target", "node_modules"]);
+        let paths = [
+            plain.join("target"),
+            repo.join("node_modules"),
+            repo.join("build"),
+        ];
+        let check = check_git(paths.to_vec(), |path| path);
+        assert_eq!(check.kept, paths[..2]);
         assert_eq!(check.skipped.len(), 1);
-        assert_eq!(check.skipped[0].artifact.dir_name, "build");
+        assert_eq!(check.skipped[0].path, paths[2]);
         assert_eq!(check.skipped[0].reason, SkipReason::GitTracked);
         assert!(!check.git_missing);
     }
